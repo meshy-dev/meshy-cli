@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/meshy-dev/meshy-cli/internal/credential"
+	"github.com/meshy-dev/meshy-cli/internal/version"
 )
 
 // Open sends a GET whose answer is a Server-Sent Events stream and returns
@@ -23,7 +24,13 @@ func (x *Executor) Open(ctx context.Context, cred credential.Credential, c Call)
 	if err != nil {
 		return nil, err
 	}
-	setHeaders(req, cred, c)
+	for k, vs := range c.Header {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
+	req.Header.Set("Authorization", "Bearer "+cred.Secret)
+	req.Header.Set("User-Agent", version.UserAgent())
 	req.Header.Set("Accept", "text/event-stream")
 
 	resp, err := x.httpClient().Do(req)

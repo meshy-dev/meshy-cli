@@ -99,7 +99,20 @@ func (x *Executor) Do(ctx context.Context, cred credential.Credential, c Call) (
 	if err != nil {
 		return nil, err
 	}
-	setHeaders(req, cred, c)
+	// Without GetBody the transport cannot resend a body it has started to
+	// write; it may still resend a request it wrote nothing of.
+	req.GetBody = nil
+	for k, vs := range c.Header {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
+	req.Header.Set("Authorization", "Bearer "+cred.Secret)
+	req.Header.Set("User-Agent", version.UserAgent())
+	req.Header.Set("Accept", "application/json")
+	if c.Body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 
 	start := time.Now()
 	resp, err := x.httpClient().Do(req)
@@ -125,21 +138,6 @@ func (x *Executor) Do(ctx context.Context, cred credential.Credential, c Call) (
 		return nil, &SendError{Sent: true, Err: fmt.Errorf("the %d response body exceeds %d bytes", resp.StatusCode, maxBodyBytes)}
 	}
 	return &Response{Status: resp.StatusCode, Header: resp.Header, Body: b}, nil
-}
-
-// setHeaders adds the call's headers and those every request carries.
-func setHeaders(req *http.Request, cred credential.Credential, c Call) {
-	for k, vs := range c.Header {
-		for _, v := range vs {
-			req.Header.Add(k, v)
-		}
-	}
-	req.Header.Set("Authorization", "Bearer "+cred.Secret)
-	req.Header.Set("User-Agent", version.UserAgent())
-	req.Header.Set("Accept", "application/json")
-	if c.Body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
 }
 
 // describeSendError says what went wrong in words: the URL is dropped (the

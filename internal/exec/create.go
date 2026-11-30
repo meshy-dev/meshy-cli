@@ -120,9 +120,6 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 		e.Message += "; the request was not sent, nothing was submitted"
 		return definite(operations.NotSubmitted, 0, e)
 	}
-	if ctx.Err() != nil {
-		return nil, nil, notSent(ctx.Err())
-	}
 	resp, err := x.Do(ctx, cred, call)
 	if err != nil {
 		if se, ok := errors.AsType[*SendError](err); ok && !se.Sent {

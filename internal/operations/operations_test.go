@@ -321,3 +321,19 @@ func TestProcessAliveAfterExit(t *testing.T) {
 		t.Errorf("process %d still counts as alive after it exited", cmd.Process.Pid)
 	}
 }
+
+// Two ids can share a file name; a second one must not take over the
+// first one's record.
+func TestBeginRefusesAnIDThatSharesAnotherOnesFile(t *testing.T) {
+	s := newStore(t)
+	if _, _, err := s.Begin("a b", ident); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := s.Begin("a_b", ident)
+	if e := outErr(t, err); e.Code != output.CodeOperationConflict || !strings.Contains(e.Message, "a b") {
+		t.Fatalf("error %+v", e)
+	}
+	if rec, err := s.Read("a b"); err != nil || rec.OperationID != "a b" {
+		t.Errorf("the first record was replaced: %+v %v", rec, err)
+	}
+}

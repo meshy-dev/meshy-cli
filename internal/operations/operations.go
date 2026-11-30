@@ -122,9 +122,16 @@ func Dir(getenv func(string) string) (string, error) {
 // Otherwise it writes a started record.
 func (s *Store) Begin(id string, ident Identity) (rec *Record, existing bool, err error) {
 	err = s.locked(func() error {
-		old, err := s.read(id)
+		old, err := readFile(s.path(id))
 		if err != nil {
 			return err
+		}
+		if old != nil && old.OperationID != id {
+			return &output.Error{
+				Code: output.CodeOperationConflict,
+				Message: fmt.Sprintf("operation id %s is stored in the same journal file as operation %s; nothing was submitted. Use another --operation-id",
+					id, old.OperationID),
+			}
 		}
 		if old != nil {
 			rec, existing = old, true
@@ -396,7 +403,7 @@ func readFile(path string) (*Record, error) {
 }
 
 // write replaces path with rec through a temporary file in the same
-// directory, so a reader never sees half a record.
+// directory (created with mode 0600), so a reader never sees half a record.
 func (s *Store) write(path string, rec *Record) error {
 	b, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
@@ -415,9 +422,6 @@ func (s *Store) write(path string, rec *Record) error {
 	cerr := tmp.Close()
 	if werr == nil {
 		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Chmod(tmp.Name(), 0o600)
 	}
 	if werr == nil {
 		werr = os.Rename(tmp.Name(), path)

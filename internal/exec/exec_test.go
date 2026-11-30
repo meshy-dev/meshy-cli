@@ -656,3 +656,16 @@ func TestRetryAfter(t *testing.T) {
 func credentialFromEnv() credential.Credential {
 	return credential.Credential{Secret: testKey, Kind: credential.APIKey, Source: credential.SourceEnv}
 }
+
+func TestDotPathArgumentsAreRefused(t *testing.T) {
+	for _, id := range []string{".", ".."} {
+		_, err := BuildCall(command(t, "tasks", "get"), catalog.Request{Path: map[string]string{"id": id}})
+		if e := asError(t, err); e.Code != output.CodeUsage {
+			t.Errorf("%q: %+v", id, e)
+		}
+	}
+	call, err := BuildCall(command(t, "tasks", "get"), catalog.Request{Path: map[string]string{"id": "../../v1/balance"}})
+	if err != nil || call.Path != "/v2/tasks/..%2F..%2Fv1%2Fbalance" {
+		t.Errorf("path %q %v", call.Path, err)
+	}
+}

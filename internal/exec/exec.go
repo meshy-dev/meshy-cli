@@ -165,7 +165,11 @@ func decode(c *catalog.Command, call Call, cred credential.Credential, resp *Res
 func BuildCall(c *catalog.Command, req catalog.Request) (Call, error) {
 	call := Call{Method: c.Method, Path: c.HTTPPath, Query: url.Values{}, Header: http.Header{}}
 	for _, a := range c.Args {
-		call.Path = strings.ReplaceAll(call.Path, "{"+a.Field+"}", url.PathEscape(req.Path[a.Field]))
+		v := req.Path[a.Field]
+		if v == "." || v == ".." {
+			return Call{}, output.Errorf(output.CodeUsage, "%s: <%s> cannot be %q", c.Name(), a.Name, v)
+		}
+		call.Path = strings.ReplaceAll(call.Path, "{"+a.Field+"}", url.PathEscape(v))
 	}
 	hasBody := false
 	for i := range c.Params {
