@@ -18,6 +18,7 @@ package auth
 // also go through this machine's key store (Keychain, DPAPI).
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -335,6 +336,46 @@ func TestInterop088ConcurrentWriters(t *testing.T) {
 		}
 	}
 	t.Logf("%d Go writes ran while 0.8.8 wrote 5 times", len(saved))
+}
+
+// A lock 0.8.8 holds makes this CLI wait: both take the same lock file.
+func TestInterop088HoldsTheSameLock(t *testing.T) {
+	pkg := tsPackage(t)
+	getenv, dir := testEnv(t)
+	path := filepath.Join(dir, "credentials.v2.json")
+	holder := exec.Command("node", script("hold-lock.mjs"), pkg, path)
+	stdin, err := holder.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := holder.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Wait()
+	defer stdin.Close()
+	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != "locked\n" {
+		t.Fatalf("0.8.8 lock holder said %q, %v", line, err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		s := &Store{Path: path, Keyring: &Keyring{Getenv: getenv}}
+		_, err := s.SaveProfile(t.Context(), "default", Profile{Kind: KindAPIKey, APIKey: "msy_waited_for_088_000000"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("Go wrote while 0.8.8 held the lock (err %v)", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	stdin.Close() // 0.8.8 releases the lock
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 }
 
 // After this CLI moves a pre-0.8 file, 0.8.8 reads the moved login from the
