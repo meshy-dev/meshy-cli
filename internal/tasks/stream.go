@@ -24,18 +24,15 @@ type FollowOptions struct {
 	// IdleTimeout ends the stream when no bytes arrive for this long. Any
 	// bytes count, so the server's keep-alive events reset it.
 	IdleTimeout time.Duration
-	// MaxEventBytes bounds one event; zero means DefaultMaxEventBytes.
-	MaxEventBytes int
 	// OnTask is called with each task event, in order. An error it returns
 	// ends Follow with that error.
 	OnTask func(*Task) error
 	// OnUnknownEvent is called with the name of an event that is neither a
 	// task nor an error; the event is skipped.
 	OnUnknownEvent func(name string)
-	// ErrorEvent maps an error event to the envelope error: status is the
-	// event's status_code, the HTTP status the same problem gets on a JSON
-	// route, and body is its data, a v2 error body. Nil uses a plain
-	// mapping by status.
+	// ErrorEvent maps an error event to the envelope error, and is
+	// required: status is the event's status_code, the HTTP status the same
+	// problem gets on a JSON route, and body is its data, a v2 error body.
 	ErrorEvent func(status int, body []byte) *output.Error
 }
 
@@ -117,7 +114,7 @@ func Follow(ctx context.Context, open Open, opts FollowOptions) (FollowResult, e
 			"the stream answered with content type %q instead of text/event-stream", resp.Header.Get("Content-Type")))
 	}
 
-	parser := newSSEParser(opts.MaxEventBytes)
+	parser := newSSEParser(DefaultMaxEventBytes)
 	// handle processes one event; done reports whether the stream is over.
 	handle := func(ev Event) (done bool, err error) {
 		switch ev.Name {
@@ -196,22 +193,14 @@ func Follow(ctx context.Context, open Open, opts FollowOptions) (FollowResult, e
 	}
 }
 
-// errorEvent maps an error event's data with mapErr, or by its status when
-// mapErr is nil.
+// errorEvent maps an error event's data with mapErr. Data that is not a
+// JSON object is not an error body: the stream itself is broken.
 func errorEvent(data []byte, mapErr func(int, []byte) *output.Error) *output.Error {
 	var body struct {
-		Message    string `json:"message"`
-		StatusCode int    `json:"status_code"`
+		StatusCode int `json:"status_code"`
 	}
 	if json.Unmarshal(data, &body) != nil {
 		return output.Errorf(output.CodeProtocol, "a stream error event is not a JSON object: %s", excerpt(data))
 	}
-	if mapErr != nil {
-		return mapErr(body.StatusCode, data)
-	}
-	code := output.CodeServer
-	if body.StatusCode > 0 {
-		code = output.CodeForHTTPStatus(body.StatusCode)
-	}
-	return &output.Error{Code: code, HTTPStatus: body.StatusCode, Message: "the stream sent an error: " + body.Message}
+	return mapErr(body.StatusCode, data)
 }

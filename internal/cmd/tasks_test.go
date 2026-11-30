@@ -591,13 +591,34 @@ func TestTasksStreamRefusedBeforeItOpens(t *testing.T) {
 }
 
 func TestCreateWait(t *testing.T) {
+	inProgress := reply{body: task("IN_PROGRESS", 50, ""), retryAfter: "5"}
 	cases := map[string]struct {
-		final   string
-		code    int
-		errCode any
+		gets     []reply
+		args     []string
+		code     int
+		errCode  any
+		status   string
+		requests []string // method @offset
+		check    func(t *testing.T, env map[string]any)
 	}{
-		"SUCCEEDED": {final: task("SUCCEEDED", 100, `,"output":{"rigged_character_glb_url":"https://assets.test/r.glb"}`), code: 0},
-		"FAILED":    {final: task("FAILED", 0, `,"task_error":{"message":"no humanoid"}`), code: output.ExitGeneric, errCode: "task_failed"},
+		"SUCCEEDED": {
+			gets:   []reply{inProgress, {body: task("SUCCEEDED", 100, `,"output":{"rigged_character_glb_url":"https://assets.test/r.glb"}`)}},
+			status: "SUCCEEDED", requests: []string{"POST @0s", "GET @0s", "GET @5s"},
+		},
+		"FAILED": {
+			gets: []reply{inProgress, {body: task("FAILED", 0, `,"task_error":{"message":"no humanoid"}`)}},
+			code: output.ExitGeneric, errCode: "task_failed", status: "FAILED", requests: []string{"POST @0s", "GET @0s", "GET @5s"},
+		},
+		"--timeout is the wait's budget": {
+			gets: []reply{inProgress, inProgress, inProgress, inProgress}, args: []string{"--timeout", "12"},
+			code: output.ExitTimedOut, errCode: "timed_out", status: "IN_PROGRESS",
+			requests: []string{"POST @0s", "GET @0s", "GET @5s", "GET @10s"},
+			check: func(t *testing.T, env map[string]any) {
+				if field(env, "result.wait.elapsed_seconds") != 12.0 || field(env, "result.next.wait") != "meshy tasks wait "+taskID {
+					t.Errorf("result.wait %v, next %v; want the 12s budget spent and the wait command", field(env, "result.wait"), field(env, "result.next"))
+				}
+			},
+		},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -608,26 +629,30 @@ func TestCreateWait(t *testing.T) {
 					w.WriteHeader(http.StatusAccepted)
 					io.WriteString(w, task("PENDING", 0, ""))
 				})
-				m.gets = []reply{{body: task("IN_PROGRESS", 50, ""), retryAfter: "5"}, {body: c.final}}
-				r := runMock(t, t.Context(), m, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait", "--format", "json")
+				m.gets = c.gets
+				args := append([]string{"rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait", "--format", "json"}, c.args...)
+				r := runMock(t, t.Context(), m, args...)
 				env := r.envelope(t)
 				if r.code != c.code || field(env, "error.code") != c.errCode {
 					t.Fatalf("exit %d, envelope %v", r.code, env)
 				}
+				// The task exists whatever the wait's outcome.
 				if field(env, "result.submission.state") != "accepted" || field(env, "result.submission.task_id") != taskID || field(env, "result.task_id") != taskID {
 					t.Errorf("result.submission = %v", field(env, "result.submission"))
 				}
-				var final map[string]any
-				_ = json.Unmarshal([]byte(c.final), &final)
-				if field(env, "result.task.status") != final["status"] {
-					t.Errorf("result.task = %v, want the final task", field(env, "result.task"))
+				if field(env, "result.task.status") != c.status {
+					t.Errorf("result.task = %v, want status %s", field(env, "result.task"), c.status)
 				}
-				var methods []string
+				var requests []string
 				for _, l := range m.log() {
-					methods = append(methods, strings.Fields(l)[0])
+					f := strings.Fields(l)
+					requests = append(requests, f[0]+" "+f[len(f)-1])
 				}
-				if !slices.Equal(methods, []string{"POST", "GET", "GET"}) {
-					t.Errorf("requests = %v, want one POST then the polls", m.log())
+				if !slices.Equal(requests, c.requests) {
+					t.Errorf("requests = %v, want %v", requests, c.requests)
+				}
+				if c.check != nil {
+					c.check(t, env)
 				}
 			})
 		})

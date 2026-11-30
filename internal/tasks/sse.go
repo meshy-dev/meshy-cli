@@ -36,9 +36,6 @@ type sseParser struct {
 }
 
 func newSSEParser(maxEventBytes int) *sseParser {
-	if maxEventBytes <= 0 {
-		maxEventBytes = DefaultMaxEventBytes
-	}
 	return &sseParser{max: maxEventBytes}
 }
 

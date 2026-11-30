@@ -10,7 +10,7 @@ import (
 // is 0) and returns every event, ending the stream.
 func parseAll(t *testing.T, input string, n int) []Event {
 	t.Helper()
-	p := newSSEParser(0)
+	p := newSSEParser(DefaultMaxEventBytes)
 	var got []Event
 	b := []byte(input)
 	if n == 0 {
@@ -68,7 +68,7 @@ func TestSSEParser(t *testing.T) {
 }
 
 func TestSSEParserCRAtChunkEnd(t *testing.T) {
-	p := newSSEParser(0)
+	p := newSSEParser(DefaultMaxEventBytes)
 	ev, _ := p.feed([]byte("data:a\r"))
 	if len(ev) != 0 {
 		t.Fatalf("dispatched before the line ended: %q", ev)
