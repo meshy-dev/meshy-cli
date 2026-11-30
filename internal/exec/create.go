@@ -1,0 +1,242 @@
+package exec
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+
+	"github.com/meshy-dev/meshy-cli/internal/catalog"
+	"github.com/meshy-dev/meshy-cli/internal/credential"
+	"github.com/meshy-dev/meshy-cli/internal/operations"
+	"github.com/meshy-dev/meshy-cli/internal/output"
+	"github.com/meshy-dev/meshy-cli/internal/version"
+)
+
+// CreateResult is the result of a create: the task the API returned, and
+// the journal record of the submission.
+type CreateResult struct {
+	// Task is the task object as the API returned it; null on a replay,
+	// which sends nothing (get the task with meshy tasks get).
+	Task       json.RawMessage        `json:"task"`
+	Submission operations.Submission `json:"submission"`
+}
+
+// createdTask is the part of a create response the CLI reads.
+type createdTask struct {
+	ID string `json:"id"`
+}
+
+// create sends a POST exactly once: it journals the request, sends it, and
+// records what came back. The POST is never sent again, by this run or by
+// a later run with the same --operation-id. When the outcome cannot be
+// known (no response once the request was written, a 5xx, a 3xx, or a 2xx
+// without a task id) the error is submission_unknown, exit 10.
+func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cred credential.Credential, operationID string) (any, []output.Warning, error) {
+	base, err := x.BaseURL()
+	if err != nil {
+		return nil, nil, err
+	}
+	dir, err := operations.Dir(x.Getenv)
+	if err != nil {
+		return nil, nil, output.Errorf(output.CodeLocalIO, "cannot locate the operations journal: %v; nothing was submitted", err)
+	}
+	store := &operations.Store{Root: dir, PID: os.Getpid(), CLIVersion: version.Version, Now: x.Now}
+	id := operationID
+	if id == "" {
+		id = newOperationID()
+	}
+	origin := credential.Origin(base)
+	fingerprint, verified := cred.Identity(origin)
+	ident := operations.Identity{
+		Resource:              c.Name(),
+		Endpoint:              c.HTTPPath,
+		APIOrigin:             origin,
+		CredentialFingerprint: fingerprint,
+		CredentialVerified:    verified,
+		PayloadFingerprint:    payloadFingerprint(call),
+	}
+
+	rec, existing, err := store.Begin(id, ident)
+	if err != nil {
+		if e, ok := errors.AsType[*output.Error](err); ok && e.Code == output.CodeLocalIO {
+			e.Message += "; nothing was submitted"
+		}
+		return nil, nil, err
+	}
+	if existing {
+		return replay(rec)
+	}
+
+	unknownState := func(reason string, status int, cause error) error {
+		var warnings []output.Warning
+		if _, err := store.Update(id, operations.Patch{State: operations.Unknown, HTTPStatus: status, Error: reason}); err != nil {
+			warnings = append(warnings, journalWarning(err))
+		}
+		e := &output.Error{
+			Code:       output.CodeSubmissionUnknown,
+			Message:    fmt.Sprintf("%s was sent but its outcome is unknown (%s); the server may or may not have created a task", c.Name(), reason),
+			HTTPStatus: status,
+			Recovery:   &output.Recovery{Action: "reconcile", Command: "meshy tasks list"},
+			Hint:       resolveHint(id, rec.StartedAt),
+			Result:     CreateResult{Task: nil, Submission: operations.Submission{State: operations.Unknown, OperationID: id}},
+			Warnings:   warnings,
+			Err:        cause,
+		}
+		if isInterrupt(cause) {
+			e.Code = output.CodeInterrupted
+			e.Message = fmt.Sprintf("interrupted while %s was in flight; the server may or may not have created a task (operation %s)", c.Name(), id)
+		}
+		return e
+	}
+	// definite records an outcome in which the server created no task.
+	definite := func(state operations.State, status int, e *output.Error) error {
+		if _, err := store.Update(id, operations.Patch{State: state, HTTPStatus: status, Error: e.Message}); err != nil {
+			e.Warnings = append(e.Warnings, journalWarning(err))
+		}
+		e.Result = CreateResult{Submission: operations.Submission{State: state, OperationID: id}}
+		return e
+	}
+
+	notSent := func(cause error) error {
+		if isInterrupt(cause) {
+			return definite(operations.NotSubmitted, 0, &output.Error{
+				Code: output.CodeInterrupted, Message: "interrupted before the request was sent; nothing was submitted", Err: cause,
+			})
+		}
+		e := SendFailure(call, cause)
+		e.Message += "; the request was not sent, nothing was submitted"
+		return definite(operations.NotSubmitted, 0, e)
+	}
+	if ctx.Err() != nil {
+		return nil, nil, notSent(ctx.Err())
+	}
+	resp, err := x.Do(ctx, cred, call)
+	if err != nil {
+		if se, ok := errors.AsType[*SendError](err); ok && !se.Sent {
+			return nil, nil, notSent(err)
+		}
+		return nil, nil, unknownState(err.Error(), 0, err)
+	}
+
+	switch {
+	case resp.Status >= 400 && resp.Status < 500:
+		return nil, nil, definite(operations.Rejected, resp.Status, ResponseError(call, resp, cred, SpecRoute))
+	case resp.Status < 200 || resp.Status > 299:
+		return nil, nil, unknownState(fmt.Sprintf("HTTP %d", resp.Status), resp.Status, nil)
+	}
+	var task createdTask
+	if err := json.Unmarshal(resp.Body, &task); err != nil || strings.TrimSpace(task.ID) == "" {
+		return nil, nil, unknownState(fmt.Sprintf("the %d response holds no task id: %s", resp.Status, clip(string(resp.Body), 200)), resp.Status, err)
+	}
+
+	requestID := resp.Header.Get("X-Request-Id")
+	sub := operations.Submission{State: operations.Accepted, OperationID: id, TaskID: &task.ID, RequestID: optional(requestID)}
+	if _, err := store.Update(id, operations.Patch{State: operations.Accepted, TaskID: task.ID, RequestID: requestID, HTTPStatus: resp.Status}); err != nil {
+		// The server has the task; its id must survive. A local write
+		// failure is local_io, never an unknown submission.
+		return nil, nil, &output.Error{
+			Code:    output.CodeLocalIO,
+			Message: fmt.Sprintf("task %s was created, but the operation journal could not be updated: %v", task.ID, err),
+			Hint:    fmt.Sprintf("The journal still says started; once it is writable, record the task with: meshy operations resolve %s --task-id %s", id, task.ID),
+			Result:  CreateResult{Task: resp.Body, Submission: sub},
+			Err:     err,
+		}
+	}
+	return CreateResult{Task: resp.Body, Submission: sub}, nil, nil
+}
+
+// replay answers a create whose --operation-id has a record for the same
+// request, without sending anything.
+func replay(rec *operations.Record) (any, []output.Warning, error) {
+	sub := operations.SubmissionOf(rec)
+	switch rec.State {
+	case operations.Accepted:
+		if rec.TaskID != nil {
+			sub.Replayed = true
+			return CreateResult{Submission: sub}, []output.Warning{{
+				Code:    "operation_replayed",
+				Message: fmt.Sprintf("operation %s was already accepted as task %s on %s; no new request was sent", rec.OperationID, *rec.TaskID, rec.UpdatedAt),
+			}}, nil
+		}
+	case operations.Started, operations.Unknown:
+		return nil, nil, &output.Error{
+			Code:     output.CodeSubmissionUnknown,
+			Message:  fmt.Sprintf("operation %s is recorded as %s since %s; reconcile it before submitting again (nothing was sent now)", rec.OperationID, rec.State, rec.UpdatedAt),
+			Recovery: &output.Recovery{Action: "reconcile", Command: "meshy tasks list"},
+			Hint:     resolveHint(rec.OperationID, rec.StartedAt),
+			Result:   CreateResult{Submission: sub},
+		}
+	}
+	detail := "no detail"
+	if rec.Error != nil {
+		detail = *rec.Error
+	}
+	return nil, nil, &output.Error{
+		Code: output.CodeOperationConflict,
+		Message: fmt.Sprintf("operation %s was already %s on %s (%s); use a new --operation-id to submit again, or release this one with: meshy operations resolve %s --not-created",
+			rec.OperationID, rec.State, rec.UpdatedAt, detail, rec.OperationID),
+		Result: CreateResult{Submission: sub},
+	}
+}
+
+// resolveHint says how to close out an operation whose outcome is unknown.
+func resolveHint(id, startedAt string) string {
+	return fmt.Sprintf("Look for a task created around %s in `meshy tasks list`, then record what you found: "+
+		"`meshy operations resolve %s --task-id <task-id>` binds the task (a replay of this --operation-id returns it); "+
+		"`meshy operations resolve %s --not-created` releases the id when there is none. Do not create again before that.", startedAt, id, id)
+}
+
+func journalWarning(err error) output.Warning {
+	return output.Warning{Code: "journal_write_failed", Message: "operation journal update failed: " + err.Error()}
+}
+
+// payloadFingerprint is a digest of what a call sends besides the
+// credential: path, query, headers and body. The body is the CLI's own
+// encoding of the request, whose object keys are sorted, so the same
+// request always has the same digest.
+func payloadFingerprint(c Call) string {
+	headers := map[string][]string{}
+	for k, v := range c.Header {
+		headers[http.CanonicalHeaderKey(k)] = v
+	}
+	b, _ := json.Marshal(struct {
+		Method string              `json:"method"`
+		Path   string              `json:"path"`
+		Query  string              `json:"query"`
+		Header map[string][]string `json:"header"`
+		Body   json.RawMessage     `json:"body"`
+	}{c.Method, c.Path, c.Query.Encode(), headers, nullIfEmpty(c.Body)})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func nullIfEmpty(b []byte) json.RawMessage {
+	if b == nil {
+		return json.RawMessage("null")
+	}
+	return b
+}
+
+// newOperationID is a random UUID (version 4).
+func newOperationID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b[:])
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
