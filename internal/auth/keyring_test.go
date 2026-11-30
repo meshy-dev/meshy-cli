@@ -212,6 +212,32 @@ func TestOSKeyStoreSealsAndOpens(t *testing.T) {
 	}
 }
 
+// Storing a key where another process stored one a moment earlier keeps
+// that one, or what the other process sealed could not be opened again.
+func TestOSKeyStoreKeepsAKeyStoredMeanwhile(t *testing.T) {
+	getenv, dir := osKeyringEnv(t)
+	store := PlatformKeyStore(getenv, runtime.GOOS)
+	if store == StoreSecretService {
+		t.Skip("secret-tool store always replaces the item")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	first := []byte("0123456789abcdef0123456789abcdef")
+	second := []byte("fedcba9876543210fedcba9876543210")
+	b := backends[store]
+	if err := b.set(dir, first, getenv); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.set(dir, second, getenv); err != nil {
+		t.Fatalf("second set: %v", err)
+	}
+	got, err := b.get(dir, getenv)
+	if err != nil || string(got) != string(first) {
+		t.Fatalf("%s holds %q, %v; want the first key", store, got, err)
+	}
+}
+
 // The DPAPI blob this CLI writes is the one Windows PowerShell's
 // ProtectedData (what the 0.x releases run) writes, both ways.
 func TestDPAPIMatchesPowerShell(t *testing.T) {

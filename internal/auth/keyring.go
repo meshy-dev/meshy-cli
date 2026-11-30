@@ -170,7 +170,11 @@ func (keychain) set(_ string, key []byte, getenv func(string) string) error {
 	// `security -i` reads the command from stdin, so the key never appears
 	// in a process listing. It reports failures on stderr with exit 0, which
 	// is why the caller reads the key back instead of trusting the exit code.
-	cmd := fmt.Sprintf("add-generic-password -U -s %s -a %s -w %s\n", serviceName(getenv), account, base64.StdEncoding.EncodeToString(key))
+	// No -U (which 0.x passes): set runs only after a lookup found no key,
+	// and a key another process added since must not be replaced, or what
+	// that process sealed with it could not be opened again; the add fails
+	// and the read-back returns that key instead.
+	cmd := fmt.Sprintf("add-generic-password -s %s -a %s -w %s\n", serviceName(getenv), account, base64.StdEncoding.EncodeToString(key))
 	_, _, err := run(security, []string{"-i"}, cmd)
 	return err
 }
@@ -234,7 +238,12 @@ func (dpapiStore) set(dir string, key []byte, _ func(string) string) error {
 	if err != nil {
 		return err
 	}
-	return writeNewFile(dpapiKeyPath(dir), base64.StdEncoding.EncodeToString(sealed))
+	// Another process wrote one first: the read-back uses that key.
+	err = writeNewFile(dpapiKeyPath(dir), base64.StdEncoding.EncodeToString(sealed))
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	return err
 }
 
 // writeNewFile creates file with 0600, failing with fs.ErrExist rather than
@@ -331,10 +340,10 @@ func (k *Keyring) readKey(store KeyStore, dir string) ([]byte, error) {
 	return key, nil
 }
 
-// sealingKey is the key a new seal uses, created on first use. Callers hold
-// the credentials lock, so two processes never mint competing keys for one
-// directory; the key is read back after creation so the value used is the
-// value stored.
+// sealingKey is the key a new seal uses, created on first use. A key is
+// only ever added where none is found, never replaced, and it is read back
+// after creation, so the value used is the value stored even when another
+// process created one at the same moment.
 func (k *Keyring) sealingKey(dir string) (KeyStore, []byte, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", nil, err
@@ -416,7 +425,7 @@ func (k *Keyring) Open(dir, sealed string) (string, error) {
 	}
 	gcm, err := newGCM(key)
 	if err != nil {
-		return "", err
+		return "", &UnreadableError{Detail: fmt.Sprintf("its %s key is unusable", store), Err: err}
 	}
 	plain, err := gcm.Open(nil, raw[:ivBytes], raw[ivBytes:], nil)
 	if err != nil {
