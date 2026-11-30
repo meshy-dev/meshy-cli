@@ -220,14 +220,16 @@ func TestFollowErrorEvent(t *testing.T) {
 
 		// Data that is not JSON is no error body: a protocol failure, and
 		// the mapper is not asked.
-		gotStatus = -1
-		bad := pipeOpen("text/event-stream", func(ctx context.Context, w *io.PipeWriter) {
-			write(w, "event:error\ndata:oops\n\n")
-			<-ctx.Done()
-		})
-		res, _ = Follow(t.Context(), bad, opts)
-		if res.End != EndError || res.Err == nil || res.Err.Code != output.CodeProtocol || gotStatus != -1 {
-			t.Errorf("non-JSON error event = %+v (mapper saw status %d), want a protocol error", res, gotStatus)
+		for _, data := range []string{"oops", "null", "[]"} {
+			gotStatus = -1
+			bad := pipeOpen("text/event-stream", func(ctx context.Context, w *io.PipeWriter) {
+				write(w, "event:error\ndata:"+data+"\n\n")
+				<-ctx.Done()
+			})
+			res, _ = Follow(t.Context(), bad, opts)
+			if res.End != EndError || res.Err == nil || res.Err.Code != output.CodeProtocol || gotStatus != -1 {
+				t.Errorf("error event data %q = %+v (mapper saw status %d), want a protocol error", data, res, gotStatus)
+			}
 		}
 	})
 }

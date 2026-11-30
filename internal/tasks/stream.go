@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -199,8 +200,9 @@ func errorEvent(data []byte, mapErr func(int, []byte) *output.Error) *output.Err
 	var body struct {
 		StatusCode int `json:"status_code"`
 	}
-	if json.Unmarshal(data, &body) != nil {
-		return output.Errorf(output.CodeProtocol, "a stream error event is not a JSON object: %s", excerpt(data))
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '{' || json.Unmarshal(trimmed, &body) != nil {
+		return output.Errorf(output.CodeProtocol, "a stream error event is not a JSON object: %s", excerpt(trimmed))
 	}
-	return mapErr(body.StatusCode, data)
+	return mapErr(body.StatusCode, trimmed)
 }
