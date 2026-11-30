@@ -1,0 +1,32 @@
+{
+  "schema_version": "meshy.cli/v2",
+  "command": "retexture.create",
+  "ok": true,
+  "result": {
+    "dry_run": true,
+    "request": {
+      "method": "POST",
+      "url": "http://api.test/openapi/v2/retexture",
+      "headers": {
+        "X-Meshy-Metadata": "user=alex"
+      },
+      "body": {
+        "enable_pbr": true,
+        "input_task_id": "0193a1b2-0000-7000-8000-0000000000aa",
+        "target_formats": [
+          "glb",
+          "fbx"
+        ],
+        "texture_model": "meshy-6",
+        "texture_prompt": "weathered bronze"
+      }
+    }
+  },
+  "error": null,
+  "warnings": [
+    {
+      "code": "unknown_value",
+      "message": "--texture-model: \"meshy-6\" is not one of the known values (\"meshy-7\", \"meshy-n1\", \"meshy-6-lite\"); sending it anyway"
+    }
+  ]
+}

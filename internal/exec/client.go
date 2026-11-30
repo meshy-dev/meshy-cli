@@ -137,11 +137,19 @@ func (x *Executor) Do(ctx context.Context, cred credential.Credential, c Call) (
 	return &Response{Status: resp.StatusCode, Header: resp.Header, Body: b}, nil
 }
 
-// describeSendError names a timeout as one, with the limit that applied.
+// describeSendError says what went wrong in words: the URL is dropped (the
+// caller names the call), a timeout names the limit that applied, and a
+// closed connection says so.
 func describeSendError(err error, read time.Duration) error {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		err = ue.Err
+	}
 	var ne net.Error
-	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()):
 		return fmt.Errorf("no response within %s (%s): %w", read, ReadTimeoutEnv, err)
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+		return fmt.Errorf("the connection closed before a response arrived: %w", err)
 	}
 	return err
 }

@@ -14,10 +14,12 @@ import (
 // timings the 0.x releases use, so the two versions exclude each other. A
 // lock older than lockStale was left by a process that died, and is broken.
 const (
-	lockTimeout = 10 * time.Second
-	lockStale   = 60 * time.Second
-	lockPoll    = 25 * time.Millisecond
+	lockStale = 60 * time.Second
+	lockPoll  = 25 * time.Millisecond
 )
+
+// lockTimeout is how long to wait for a held lock; tests shorten it.
+var lockTimeout = 10 * time.Second
 
 // locked runs fn holding the journal lock.
 func (s *Store) locked(fn func() error) error {

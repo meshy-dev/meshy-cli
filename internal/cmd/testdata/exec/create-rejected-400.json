@@ -1,0 +1,26 @@
+{
+  "schema_version": "meshy.cli/v2",
+  "command": "remesh.create",
+  "ok": false,
+  "result": {
+    "task": null,
+    "submission": {
+      "state": "rejected",
+      "operation_id": "op-create-rejected-400",
+      "task_id": null
+    }
+  },
+  "error": {
+    "code": "validation",
+    "message": "POST /v2/remesh returned 400: target_polycount must be at most 300000",
+    "http_status": 400,
+    "retryable": false,
+    "recovery": null,
+    "details": {
+      "code": "parameter_out_of_range",
+      "doc_url": "https://docs.meshy.ai/api/v2/errors#parameter_out_of_range",
+      "type": "invalid_input"
+    }
+  },
+  "warnings": []
+}

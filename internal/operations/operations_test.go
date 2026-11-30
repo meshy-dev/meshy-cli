@@ -1,0 +1,323 @@
+package operations
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/meshy-dev/meshy-cli/internal/output"
+)
+
+func newStore(t *testing.T) *Store {
+	t.Helper()
+	clock := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	return &Store{
+		Root:       t.TempDir(),
+		PID:        4242,
+		CLIVersion: "1.0.0-test",
+		Now: func() time.Time {
+			clock = clock.Add(time.Second)
+			return clock
+		},
+		Alive: func(int) bool { return false },
+	}
+}
+
+var ident = Identity{
+	Resource:              "rigging.create",
+	Endpoint:              "/v2/rigging",
+	APIOrigin:             "https://api.meshy.ai",
+	CredentialFingerprint: "cred",
+	CredentialVerified:    true,
+	PayloadFingerprint:    "payload",
+}
+
+func outErr(t *testing.T, err error) *output.Error {
+	t.Helper()
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok {
+		t.Fatalf("error %T %v is not an *output.Error", err, err)
+	}
+	return e
+}
+
+func TestBeginWritesAStartedRecordInTheZeroXFormat(t *testing.T) {
+	s := newStore(t)
+	rec, existing, err := s.Begin("op-1", ident)
+	if err != nil || existing {
+		t.Fatal(existing, err)
+	}
+	b, err := os.ReadFile(filepath.Join(s.Root, "op-1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys map[string]any
+	json.Unmarshal(b, &keys)
+	// Every key the 0.x releases write, and no other: they read these
+	// files too.
+	want := []string{"api_origin", "cli_version", "credential_fingerprint", "endpoint", "error", "http_status", "operation_id",
+		"payload_fingerprint", "pid", "request_id", "resource", "schema_version", "started_at", "state", "task_id", "updated_at"}
+	got := make([]string, 0, len(keys))
+	for k := range keys {
+		got = append(got, k)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("keys %v, want %v", got, want)
+	}
+	if rec.State != Started || rec.StartedAt != "2026-11-30T12:00:01.000Z" || rec.PID != 4242 || keys["task_id"] != nil {
+		t.Errorf("record %+v", rec)
+	}
+	if info, _ := os.Stat(filepath.Join(s.Root, "op-1.json")); info.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {
+		t.Errorf("record mode %v is readable by others", info.Mode())
+	}
+}
+
+func TestBeginWithAnExistingID(t *testing.T) {
+	cases := map[string]struct {
+		change  func(*Identity)
+		differs []string
+	}{
+		"same request":      {func(*Identity) {}, nil},
+		"another payload":   {func(i *Identity) { i.PayloadFingerprint = "other" }, []string{"payload"}},
+		"another command":   {func(i *Identity) { i.Resource = "remesh.create" }, []string{"resource"}},
+		"another site":      {func(i *Identity) { i.APIOrigin = "https://api.meshy.cn" }, []string{"origin"}},
+		"another key":       {func(i *Identity) { i.CredentialFingerprint = "other" }, []string{"credential"}},
+		"unverified caller": {func(i *Identity) { i.CredentialVerified = false }, []string{"credential_unverified"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := newStore(t)
+			if _, _, err := s.Begin("op-1", ident); err != nil {
+				t.Fatal(err)
+			}
+			again := ident
+			tc.change(&again)
+			rec, existing, err := s.Begin("op-1", again)
+			if !existing || rec == nil || rec.OperationID != "op-1" {
+				t.Fatalf("existing %v record %+v", existing, rec)
+			}
+			if tc.differs == nil {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			e := outErr(t, err)
+			if e.Code != output.CodeOperationConflict {
+				t.Fatalf("error %+v", e)
+			}
+			if got := e.Result.(map[string]any)["conflict"].([]string); !slices.Equal(got, tc.differs) {
+				t.Errorf("conflict %v, want %v", got, tc.differs)
+			}
+		})
+	}
+}
+
+func TestUpdate(t *testing.T) {
+	s := newStore(t)
+	s.Begin("op-1", ident)
+	rec, err := s.Update("op-1", Patch{State: Accepted, TaskID: "task-1", RequestID: "req-1", HTTPStatus: 202})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := s.Read("op-1")
+	if err != nil || *read.TaskID != "task-1" || *read.RequestID != "req-1" || *read.HTTPStatus != 202 || read.State != Accepted ||
+		read.UpdatedAt == read.StartedAt || read.UpdatedAt != rec.UpdatedAt {
+		t.Fatalf("record %+v %v", read, err)
+	}
+	if _, err := s.Update("op-missing", Patch{State: Unknown}); outErr(t, err).Code != output.CodeLocalIO {
+		t.Errorf("updating a missing record: %v", err)
+	}
+}
+
+func TestReadAndListRecordsTheZeroXReleasesWrote(t *testing.T) {
+	s := newStore(t)
+	fixture, err := os.ReadFile(filepath.Join("testdata", "zero-x_op_1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(s.Root, "zero-x_op_1.json"), fixture, 0o600)
+	rec, err := s.Read("zero-x op/1")
+	if err != nil || rec.State != Unknown || *rec.HTTPStatus != 503 || rec.Resource != "text-to-3d" {
+		t.Fatalf("record %+v %v", rec, err)
+	}
+	// Another id whose file name is the same is not this record.
+	if _, err := s.Read("zero-x_op_1"); outErr(t, err).Code != output.CodeNotFound {
+		t.Errorf("read under a colliding id: %v", err)
+	}
+
+	s.Begin("op-new", ident)
+	os.WriteFile(filepath.Join(s.Root, "garbage.json"), []byte("{"), 0o600)
+	recs, unreadable, err := s.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 2 || recs[0].OperationID != "zero-x op/1" || recs[1].OperationID != "op-new" {
+		t.Errorf("records %+v, want the older one first", recs)
+	}
+	if len(unreadable) != 1 || filepath.Base(unreadable[0]) != "garbage.json" {
+		t.Errorf("unreadable %v", unreadable)
+	}
+}
+
+func TestListOfNoJournal(t *testing.T) {
+	recs, unreadable, err := (&Store{Root: filepath.Join(t.TempDir(), "none")}).List()
+	if err != nil || recs == nil || len(recs) != 0 || unreadable != nil {
+		t.Fatalf("%v %v %v", recs, unreadable, err)
+	}
+}
+
+func TestResolve(t *testing.T) {
+	cases := map[string]struct {
+		state    State
+		taskID   string // empty: --not-created
+		alive    bool
+		force    bool
+		conflict bool
+		want     State // the record's state after; "" when it was released
+	}{
+		"unknown, task found":           {state: Unknown, taskID: "t-9", want: Accepted},
+		"unknown, no task":              {state: Unknown, want: ""},
+		"started by a dead process":     {state: Started, taskID: "t-9", want: Accepted},
+		"started by a live process":     {state: Started, taskID: "t-9", alive: true, conflict: true},
+		"started by a live one, forced": {state: Started, alive: true, force: true, want: ""},
+		"accepted, same task":           {state: Accepted, taskID: "t-1", want: Accepted},
+		"accepted, another task":        {state: Accepted, taskID: "t-9", conflict: true},
+		"accepted, not created":         {state: Accepted, conflict: true},
+		"rejected, task found":          {state: Rejected, taskID: "t-9", conflict: true},
+		"rejected, released":            {state: Rejected, want: ""},
+		"not submitted, released":       {state: NotSubmitted, want: ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := newStore(t)
+			s.Alive = func(pid int) bool { return tc.alive && pid == 4242 }
+			s.Begin("op-1", ident)
+			if tc.state != Started {
+				task := ""
+				if tc.state == Accepted {
+					task = "t-1"
+				}
+				s.Update("op-1", Patch{State: tc.state, TaskID: task})
+			}
+			res, err := s.Resolve("op-1", tc.taskID, tc.force)
+			if tc.conflict {
+				if e := outErr(t, err); e.Code != output.CodeOperationConflict {
+					t.Fatalf("error %+v", e)
+				}
+				if rec, _ := s.Read("op-1"); rec.State != tc.state {
+					t.Errorf("a refused resolve changed the record to %s", rec.State)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.PreviousState != tc.state {
+				t.Errorf("previous state %s", res.PreviousState)
+			}
+			if tc.want == "" {
+				if res.Resolution != "not_created" || res.Record != nil || res.ArchivedTo == nil {
+					t.Fatalf("result %+v", res)
+				}
+				if _, err := s.Read("op-1"); outErr(t, err).Code != output.CodeNotFound {
+					t.Errorf("the id was not released: %v", err)
+				}
+				b, err := os.ReadFile(*res.ArchivedTo)
+				if err != nil || !strings.Contains(string(b), `"as": "not_created"`) || filepath.Dir(*res.ArchivedTo) != filepath.Join(s.Root, "resolved") {
+					t.Errorf("archive %s: %s %v", *res.ArchivedTo, b, err)
+				}
+				// The id is free: the same operation id starts afresh.
+				if _, existing, err := s.Begin("op-1", ident); existing || err != nil {
+					t.Errorf("begin after release: %v %v", existing, err)
+				}
+				return
+			}
+			rec, err := s.Read("op-1")
+			if err != nil || rec.State != tc.want || *rec.TaskID != tc.taskID || res.Resolution != "created" {
+				t.Fatalf("record %+v result %+v %v", rec, res, err)
+			}
+		})
+	}
+	if _, err := newStore(t).Resolve("op-none", "", false); outErr(t, err).Code != output.CodeNotFound {
+		t.Errorf("resolving a missing operation: %v", err)
+	}
+}
+
+// The vectors are the 0.x releases' safeSegment, so both versions find the
+// same file for an id.
+func TestFileSegmentMatchesTheZeroXReleases(t *testing.T) {
+	cases := map[string]string{
+		"zero-x op/1":            "zero-x_op_1",
+		"..a..b..":               "a..b",
+		"CON":                    "_CON",
+		"con.txt":                "_con.txt",
+		"a  b//c":                "a_b_c",
+		"":                       "op",
+		"ok-id_1.2":              "ok-id_1.2",
+		"é漢字":                    "_",
+		strings.Repeat("x", 130): strings.Repeat("x", 120),
+	}
+	for in, want := range cases {
+		if got := fileSegment(in); got != want {
+			t.Errorf("fileSegment(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestLock(t *testing.T) {
+	s := newStore(t)
+	lock := filepath.Join(s.Root, "locks", "operations.lock")
+	os.MkdirAll(filepath.Dir(lock), 0o700)
+
+	t.Run("a lock left by a dead process is broken", func(t *testing.T) {
+		os.WriteFile(lock, nil, 0o600)
+		old := time.Now().Add(-2 * time.Minute)
+		os.Chtimes(lock, old, old)
+		if _, _, err := s.Begin("op-stale", ident); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(lock); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("lock left behind: %v", err)
+		}
+	})
+	t.Run("a held lock times out as local_io", func(t *testing.T) {
+		defer func(d time.Duration) { lockTimeout = d }(lockTimeout)
+		lockTimeout = 50 * time.Millisecond
+		os.WriteFile(lock, nil, 0o600)
+		defer os.Remove(lock)
+		_, _, err := s.Begin("op-held", ident)
+		if e := outErr(t, err); e.Code != output.CodeLocalIO || !strings.Contains(e.Message, lock) {
+			t.Fatalf("error %+v", e)
+		}
+		if _, err := s.Read("op-held"); outErr(t, err).Code != output.CodeNotFound {
+			t.Error("a record was written without the lock")
+		}
+	})
+}
+
+func TestProcessAlive(t *testing.T) {
+	if !processAlive(os.Getppid()) {
+		t.Error("the parent process is not alive")
+	}
+	if (&Store{}).alive(os.Getpid()) {
+		t.Error("the current process counts as another live process")
+	}
+}
+
+func TestProcessAliveAfterExit(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if processAlive(cmd.Process.Pid) {
+		t.Errorf("process %d still counts as alive after it exited", cmd.Process.Pid)
+	}
+}

@@ -24,7 +24,7 @@ import (
 type CreateResult struct {
 	// Task is the task object as the API returned it; null on a replay,
 	// which sends nothing (get the task with meshy tasks get).
-	Task       json.RawMessage        `json:"task"`
+	Task       json.RawMessage       `json:"task"`
 	Submission operations.Submission `json:"submission"`
 }
 
@@ -74,7 +74,12 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 		return replay(rec)
 	}
 
-	unknownState := func(reason string, status int, cause error) error {
+	unknownState := func(reason string, resp *Response, cause error) error {
+		status := 0
+		var details any
+		if resp != nil {
+			status, details = resp.Status, ResponseError(call, resp, cred, SpecRoute).Details
+		}
 		var warnings []output.Warning
 		if _, err := store.Update(id, operations.Patch{State: operations.Unknown, HTTPStatus: status, Error: reason}); err != nil {
 			warnings = append(warnings, journalWarning(err))
@@ -85,6 +90,7 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 			HTTPStatus: status,
 			Recovery:   &output.Recovery{Action: "reconcile", Command: "meshy tasks list"},
 			Hint:       resolveHint(id, rec.StartedAt),
+			Details:    details,
 			Result:     CreateResult{Task: nil, Submission: operations.Submission{State: operations.Unknown, OperationID: id}},
 			Warnings:   warnings,
 			Err:        cause,
@@ -122,18 +128,18 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 		if se, ok := errors.AsType[*SendError](err); ok && !se.Sent {
 			return nil, nil, notSent(err)
 		}
-		return nil, nil, unknownState(err.Error(), 0, err)
+		return nil, nil, unknownState(err.Error(), nil, err)
 	}
 
 	switch {
 	case resp.Status >= 400 && resp.Status < 500:
 		return nil, nil, definite(operations.Rejected, resp.Status, ResponseError(call, resp, cred, SpecRoute))
 	case resp.Status < 200 || resp.Status > 299:
-		return nil, nil, unknownState(fmt.Sprintf("HTTP %d", resp.Status), resp.Status, nil)
+		return nil, nil, unknownState(fmt.Sprintf("HTTP %d", resp.Status), resp, nil)
 	}
 	var task createdTask
 	if err := json.Unmarshal(resp.Body, &task); err != nil || strings.TrimSpace(task.ID) == "" {
-		return nil, nil, unknownState(fmt.Sprintf("the %d response holds no task id: %s", resp.Status, clip(string(resp.Body), 200)), resp.Status, err)
+		return nil, nil, unknownState(fmt.Sprintf("the %d response holds no task id: %s", resp.Status, clip(string(resp.Body), 200)), &Response{Status: resp.Status}, err)
 	}
 
 	requestID := resp.Header.Get("X-Request-Id")

@@ -151,7 +151,7 @@ func (s *Store) Begin(id string, ident Identity) (rec *Record, existing bool, er
 }
 
 func conflictWith(old *Record, id string, ident Identity) error {
-	result := map[string]any{"submission": submissionOf(old)}
+	result := map[string]any{"submission": SubmissionOf(old)}
 	if !ident.CredentialVerified {
 		result["conflict"] = []string{"credential_unverified"}
 		return &output.Error{
@@ -296,7 +296,7 @@ func (s *Store) Resolve(id, taskID string, force bool) (*ResolveResult, error) {
 			return &output.Error{
 				Code:    output.CodeOperationConflict,
 				Message: fmt.Sprintf(format, args...),
-				Result:  map[string]any{"submission": submissionOf(rec)},
+				Result:  map[string]any{"submission": SubmissionOf(rec)},
 			}
 		}
 		created := taskID != ""
@@ -349,12 +349,10 @@ type Submission struct {
 	Replayed bool `json:"replayed,omitempty"`
 }
 
-func submissionOf(r *Record) Submission {
+// SubmissionOf is the submission a record stands for.
+func SubmissionOf(r *Record) Submission {
 	return Submission{State: r.State, OperationID: r.OperationID, TaskID: r.TaskID}
 }
-
-// SubmissionOf is the submission a record stands for.
-func SubmissionOf(r *Record) Submission { return submissionOf(r) }
 
 func (s *Store) notFound(id string) error {
 	return &output.Error{

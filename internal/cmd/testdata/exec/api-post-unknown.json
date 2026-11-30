@@ -1,0 +1,24 @@
+{
+  "schema_version": "meshy.cli/v2",
+  "command": "api",
+  "ok": false,
+  "result": null,
+  "error": {
+    "code": "submission_unknown",
+    "message": "POST /v2/remesh was sent but its outcome is unknown (HTTP 503); it may have created a task",
+    "http_status": 503,
+    "retryable": false,
+    "recovery": {
+      "action": "reconcile",
+      "automatic": false,
+      "command": "meshy tasks list"
+    },
+    "hint": "Check meshy tasks list for a task created just now before sending the request again.",
+    "details": {
+      "code": "service_unavailable",
+      "doc_url": null,
+      "type": "service_unavailable"
+    }
+  },
+  "warnings": []
+}

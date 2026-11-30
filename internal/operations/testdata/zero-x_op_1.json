@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "operation_id": "zero-x op/1",
+  "state": "unknown",
+  "resource": "text-to-3d",
+  "endpoint": "/v2/text-to-3d",
+  "api_origin": "https://api.meshy.ai",
+  "credential_fingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "payload_fingerprint": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "started_at": "2026-11-20T08:00:00.000Z",
+  "updated_at": "2026-11-20T08:00:01.000Z",
+  "task_id": null,
+  "request_id": null,
+  "http_status": 503,
+  "error": "HTTP 503",
+  "pid": 57311,
+  "cli_version": "0.8.8"
+}
