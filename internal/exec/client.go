@@ -99,6 +99,9 @@ func (x *Executor) Do(ctx context.Context, cred credential.Credential, c Call) (
 	if err != nil {
 		return nil, err
 	}
+	// Without GetBody the transport cannot resend a body it has started to
+	// write; it may still resend a request it wrote nothing of.
+	req.GetBody = nil
 	for k, vs := range c.Header {
 		for _, v := range vs {
 			req.Header.Add(k, v)
