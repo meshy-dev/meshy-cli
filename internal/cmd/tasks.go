@@ -282,7 +282,8 @@ type streamResult struct {
 type streamInfo struct {
 	Events int `json:"events"`
 	// Ended is how the stream ended: terminal, timeout, idle_timeout,
-	// disconnected, error, interrupted or protocol.
+	// disconnected, error, interrupted or protocol; empty when the request
+	// that opens it failed (the error says why).
 	Ended          tasks.End `json:"ended"`
 	ElapsedSeconds float64   `json:"elapsed_seconds"`
 }
