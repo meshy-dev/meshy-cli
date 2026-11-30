@@ -61,6 +61,11 @@ type Invocation struct {
 	// started is set once a command's action runs; an untyped error before
 	// that came from parsing the command line.
 	started bool
+	// streaming is set by a command that follows a stream; events counts
+	// the ndjson event lines it printed. Its envelope is then the stream's
+	// last line.
+	streaming bool
+	events    int
 }
 
 type invocationKey struct{}
@@ -234,7 +239,25 @@ func (inv *Invocation) resolveFormat() (output.Format, error) {
 }
 
 func (inv *Invocation) printer() output.Printer {
-	return output.Printer{Format: inv.Format, Stdout: inv.Stdout, Stderr: inv.Stderr}
+	p := output.Printer{Format: inv.Format, Stdout: inv.Stdout, Stderr: inv.Stderr}
+	if inv.streaming {
+		p.Outcome = inv.events + 1
+	}
+	return p
+}
+
+// startStream marks the running command as one that follows a stream: in
+// ndjson, its envelope comes last, after the lines streamEvent prints.
+func (inv *Invocation) startStream() { inv.streaming = true }
+
+// streamEvent prints one event line of the stream when the format is
+// ndjson; other formats print only the final envelope.
+func (inv *Invocation) streamEvent(event string, result any) error {
+	if inv.Format != output.NDJSON {
+		return nil
+	}
+	inv.events++
+	return inv.printer().Event(inv.Command, event, inv.events, result)
 }
 
 // commandName is the dotted path below the root ("tasks.get"), or the root's

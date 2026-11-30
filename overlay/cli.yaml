@@ -18,6 +18,11 @@ cli_flags:
   # On generated commands.
   - name: dry-run
   - name: operation-id
+  # On creates (wait, timeout), tasks wait (timeout) and tasks stream
+  # (timeout, idle-timeout).
+  - name: wait
+  - name: timeout
+  - name: idle-timeout
 
 # Hand-written commands. No generated command may take one of these paths.
 commands:
@@ -26,6 +31,7 @@ commands:
   - operations list
   - operations show
   - operations resolve
+  - tasks wait
 
 # Per operation:
 #   exclusive: groups of fields of which a request may send at most one. Only

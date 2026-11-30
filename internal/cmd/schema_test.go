@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/catalog/build"
 )
 
@@ -96,7 +97,11 @@ func TestOverlayReservesTheCommandTree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	root := newRoot(&Invocation{}, builtins()...)
+	cat, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := newRoot(&Invocation{}, append(builtins(), apiCommands(cat)...)...)
 	root.InitDefaultHelpFlag()
 	defined := map[string]bool{}
 	root.Flags().VisitAll(func(f *pflag.Flag) { defined[f.Name] = true })
@@ -110,8 +115,11 @@ func TestOverlayReservesTheCommandTree(t *testing.T) {
 	var walk func(c *cobra.Command)
 	walk = func(c *cobra.Command) {
 		for _, sub := range c.Commands() {
-			path := strings.Join(strings.Fields(sub.CommandPath())[1:], " ")
-			if !sub.HasSubCommands() && !slices.Contains(commands, path) {
+			words := strings.Fields(sub.CommandPath())[1:]
+			path := strings.Join(words, " ")
+			// A hand-written command is any leaf that is not generated,
+			// tasks wait under the generated tasks group included.
+			if !sub.HasSubCommands() && cat.Find(words) == nil && !slices.Contains(commands, path) {
 				t.Errorf("command %q is not listed under commands in overlay/cli.yaml", path)
 			}
 			walk(sub)

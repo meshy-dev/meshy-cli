@@ -1,0 +1,672 @@
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/meshy-dev/meshy-cli/internal/catalog"
+	"github.com/meshy-dev/meshy-cli/internal/exec"
+	"github.com/meshy-dev/meshy-cli/internal/output"
+)
+
+// These tests run the real command tree and executor against a mock API
+// served in-process, inside a synctest bubble: time is fake, so a 10s
+// Retry-After costs nothing and the times below are exact.
+
+// handlerTransport serves each request with h in-process. The body streams
+// as the handler writes it, and the request's context ending aborts a read,
+// as on a real connection.
+type handlerTransport struct{ h http.Handler }
+
+func (t handlerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	pr, pw := io.Pipe()
+	w := &pipeResponse{header: http.Header{}, body: pw, ready: make(chan struct{})}
+	context.AfterFunc(req.Context(), func() { pr.CloseWithError(req.Context().Err()) })
+	go func() {
+		t.h.ServeHTTP(w, req)
+		w.WriteHeader(http.StatusOK)
+		pw.Close()
+	}()
+	select {
+	case <-w.ready:
+		return &http.Response{StatusCode: w.status, Header: w.header, Body: pr, Request: req}, nil
+	case <-req.Context().Done():
+		return nil, req.Context().Err()
+	}
+}
+
+type pipeResponse struct {
+	header http.Header
+	body   *io.PipeWriter
+	status int
+	once   sync.Once
+	ready  chan struct{}
+}
+
+func (w *pipeResponse) Header() http.Header { return w.header }
+func (w *pipeResponse) WriteHeader(status int) {
+	w.once.Do(func() { w.status = status; close(w.ready) })
+}
+func (w *pipeResponse) Write(b []byte) (int, error) {
+	w.WriteHeader(http.StatusOK)
+	return w.body.Write(b)
+}
+func (w *pipeResponse) Flush() {}
+
+const taskID = "0193d3c0-0000-7000-8000-000000000001"
+
+func task(status string, progress int, extra string) string {
+	return fmt.Sprintf(`{"id":%q,"type":"rig","status":%q,"progress":%d,"output":null%s}`, taskID, status, progress, extra)
+}
+
+// reply is one scripted answer to GET /v2/tasks/{id}.
+type reply struct {
+	status     int // HTTP status; 0 means 200
+	body       string
+	retryAfter string
+	hang       bool // no answer until the request is abandoned
+}
+
+// mockAPI records requests (with their time since the run started) and
+// answers them from scripts.
+type mockAPI struct {
+	mu       sync.Mutex
+	start    time.Time
+	gets     []reply
+	requests []string // "METHOD /path?query @offset"
+	mux      *http.ServeMux
+}
+
+func newMockAPI() *mockAPI {
+	m := &mockAPI{start: time.Now(), mux: http.NewServeMux()}
+	m.mux.HandleFunc("GET /v2/tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
+		m.mu.Lock()
+		n := m.count("GET /v2/tasks/" + taskID)
+		var rep reply
+		if n <= len(m.gets) {
+			rep = m.gets[n-1]
+		} else {
+			rep = reply{status: 500, body: `{"type":"server_error","code":"internal_error","message":"unscripted"}`}
+		}
+		m.mu.Unlock()
+		if rep.hang {
+			<-r.Context().Done()
+			return
+		}
+		if rep.retryAfter != "" {
+			w.Header().Set("Retry-After", rep.retryAfter)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if rep.status != 0 {
+			w.WriteHeader(rep.status)
+		}
+		io.WriteString(w, rep.body)
+	})
+	return m
+}
+
+// count is how many requests start with prefix, this one included.
+func (m *mockAPI) count(prefix string) int {
+	n := 0
+	for _, r := range m.requests {
+		if strings.HasPrefix(r, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func (m *mockAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	m.mu.Lock()
+	line := r.Method + " " + r.URL.Path
+	if r.URL.RawQuery != "" {
+		line += "?" + r.URL.RawQuery
+	}
+	m.requests = append(m.requests, fmt.Sprintf("%s @%s", line, time.Since(m.start)))
+	m.mu.Unlock()
+	if got := r.Header.Get("Authorization"); got != "Bearer msy_test" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	m.mux.ServeHTTP(w, r)
+}
+
+func (m *mockAPI) log() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.requests)
+}
+
+// runMock runs the CLI against h with an API key and a fresh config dir.
+func runMock(t *testing.T, ctx context.Context, h http.Handler, args ...string) run {
+	t.Helper()
+	env := map[string]string{
+		"MESHY_API_KEY":     "msy_test",
+		"MESHY_BASE_URL_V2": "http://api.test/v2",
+		"MESHY_CONFIG_DIR":  t.TempDir(),
+	}
+	saved := newExecutor
+	newExecutor = func(inv *Invocation) *exec.Executor {
+		x := exec.New(inv.Getenv, inv.Globals.Profile, inv.Log)
+		x.Transport = handlerTransport{h}
+		return x
+	}
+	defer func() { newExecutor = saved }()
+	cat, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	code := execute(ctx, Options{
+		Args:   args,
+		Stdout: &out,
+		Stderr: &errOut,
+		Getenv: func(k string) string { return env[k] },
+	}, append(builtins(), apiCommands(cat)...)...)
+	return run{code, out.String(), errOut.String()}
+}
+
+// field digs a dotted path out of a decoded envelope.
+func field(v any, path string) any {
+	for _, k := range strings.Split(path, ".") {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		v = m[k]
+	}
+	return v
+}
+
+func TestTasksGetResultIsTheTaskObject(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMockAPI()
+		body := task("IN_PROGRESS", 42, `,"future_field":{"x":[1,2]}`)
+		m.gets = []reply{{body: body, retryAfter: "5"}}
+		r := runMock(t, t.Context(), m, "tasks", "get", taskID, "--format", "json")
+		env := r.envelope(t)
+		if r.code != 0 || env["command"] != "tasks.get" {
+			t.Fatalf("exit %d, envelope %v", r.code, env)
+		}
+		got, _ := json.Marshal(field(env, "result.task"))
+		var want any
+		_ = json.Unmarshal([]byte(body), &want)
+		wantB, _ := json.Marshal(want)
+		if !bytes.Equal(got, wantB) {
+			t.Errorf("result.task = %s, want the API object %s", got, wantB)
+		}
+	})
+}
+
+func TestTasksListPassesPagingAndKeepsTheListShape(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMockAPI()
+		m.mux.HandleFunc("GET /v2/tasks", func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, `{"data":[`+task("SUCCEEDED", 100, "")+`],"has_more":true}`)
+		})
+		r := runMock(t, t.Context(), m, "tasks", "list", "--page-num", "2", "--page-size", "5", "--sort-by", "+created_at", "--type", "rig", "--format", "json")
+		env := r.envelope(t)
+		if r.code != 0 {
+			t.Fatalf("exit %d: %s", r.code, r.stdout)
+		}
+		if got := m.log(); len(got) != 1 || !strings.HasPrefix(got[0], "GET /v2/tasks?page_num=2&page_size=5&sort_by=%2Bcreated_at&type=rig ") {
+			t.Errorf("requests = %v", got)
+		}
+		if field(env, "result.has_more") != true || len(field(env, "result.data").([]any)) != 1 {
+			t.Errorf("result = %v, want {data, has_more} as the API sent it", env["result"])
+		}
+	})
+}
+
+func TestTasksDelete(t *testing.T) {
+	cases := map[string]struct {
+		status  int
+		body    string
+		code    int
+		deleted bool
+	}{
+		"deleted":            {status: 200, code: 0, deleted: true},
+		"running task (409)": {status: 409, body: `{"type":"conflict","code":"task_in_progress","message":"Task is IN_PROGRESS and cannot be deleted.","doc_url":null}`, code: output.ExitConflict},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newMockAPI()
+				m.mux.HandleFunc("DELETE /v2/tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(c.status)
+					io.WriteString(w, c.body)
+				})
+				r := runMock(t, t.Context(), m, "tasks", "delete", taskID, "--format", "json")
+				env := r.envelope(t)
+				if r.code != c.code || field(env, "result.task_id") != taskID || field(env, "result.deleted") != c.deleted {
+					t.Errorf("exit %d, result %v; want exit %d, deleted %v", r.code, env["result"], c.code, c.deleted)
+				}
+				if c.code == output.ExitConflict {
+					if got := field(env, "error.recovery.command"); got != "meshy tasks wait "+taskID {
+						t.Errorf("recovery command = %v, want tasks wait", got)
+					}
+					if got := field(env, "error.details.code"); got != "task_in_progress" {
+						t.Errorf("details.code = %v", got)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestTasksWait(t *testing.T) {
+	failed := task("FAILED", 0, `,"task_error":{"message":"The model could not be rigged."}`)
+	cases := map[string]struct {
+		gets    []reply
+		args    []string
+		code    int
+		errCode string
+		status  any // result.task.status; nil for no task
+		polls   float64
+		at      []string // offsets of the GETs
+		check   func(t *testing.T, env map[string]any, r run)
+	}{
+		"follows Retry-After to SUCCEEDED": {
+			gets:   []reply{{body: task("PENDING", 0, ""), retryAfter: "10"}, {body: task("IN_PROGRESS", 50, ""), retryAfter: "5"}, {body: task("SUCCEEDED", 100, "")}},
+			status: "SUCCEEDED", polls: 3, at: []string{"0s", "10s", "15s"},
+			check: func(t *testing.T, env map[string]any, r run) {
+				if field(env, "result.wait.elapsed_seconds") != 15.0 || field(env, "result.next") != nil || field(env, "result.wait.timed_out") != false {
+					t.Errorf("result.wait/next = %v / %v", field(env, "result.wait"), field(env, "result.next"))
+				}
+			},
+		},
+		"FAILED ends with task_failed": {
+			gets: []reply{{body: failed}}, code: output.ExitGeneric, errCode: "task_failed", status: "FAILED", polls: 1, at: []string{"0s"},
+			check: func(t *testing.T, env map[string]any, r run) {
+				if msg, _ := field(env, "error.message").(string); !strings.Contains(msg, "The model could not be rigged.") {
+					t.Errorf("message = %q, want the task's error", msg)
+				}
+			},
+		},
+		"CANCELED ends with task_failed": {
+			gets: []reply{{body: task("CANCELED", 0, "")}}, code: output.ExitGeneric, errCode: "task_failed", status: "CANCELED", polls: 1, at: []string{"0s"},
+		},
+		"deadline with the last status": {
+			gets: []reply{{body: task("IN_PROGRESS", 10, ""), retryAfter: "5"}, {body: task("IN_PROGRESS", 20, ""), retryAfter: "5"}, {body: task("IN_PROGRESS", 30, ""), retryAfter: "5"}},
+			args: []string{"--timeout", "12"}, code: output.ExitTimedOut, errCode: "timed_out", status: "IN_PROGRESS", polls: 3, at: []string{"0s", "5s", "10s"},
+			check: func(t *testing.T, env map[string]any, r run) {
+				if field(env, "result.wait.elapsed_seconds") != 12.0 || field(env, "result.wait.timed_out") != true {
+					t.Errorf("result.wait = %v, want timed out after exactly 12s", field(env, "result.wait"))
+				}
+				if field(env, "error.recovery.command") != "meshy tasks wait "+taskID || field(env, "result.next.wait") != "meshy tasks wait "+taskID {
+					t.Errorf("recovery %v, next %v", field(env, "error.recovery"), field(env, "result.next"))
+				}
+			},
+		},
+		"no answer within the deadline": {
+			gets: []reply{{hang: true}}, args: []string{"--timeout", "30"}, code: output.ExitTimedOut, errCode: "timed_out", polls: 0, at: []string{"0s"},
+			check: func(t *testing.T, env map[string]any, r run) {
+				if field(env, "result.task_id") != taskID || field(env, "result.wait.elapsed_seconds") != 30.0 {
+					t.Errorf("result = %v", env["result"])
+				}
+			},
+		},
+		"503 retried at the next poll": {
+			gets:   []reply{{status: 503, body: `{"type":"service_unavailable","code":"service_unavailable","message":"busy","doc_url":null}`, retryAfter: "3"}, {body: task("SUCCEEDED", 100, "")}},
+			status: "SUCCEEDED", polls: 1, at: []string{"0s", "3s"},
+			check: func(t *testing.T, env map[string]any, r run) {
+				if field(env, "result.wait.failed_polls") != 1.0 || field(env, "result.wait.last_poll_error.http_status") != 503.0 {
+					t.Errorf("result.wait = %v", field(env, "result.wait"))
+				}
+				if w, _ := env["warnings"].([]any); len(w) != 1 || field(w[0], "code") != "poll_retried" {
+					t.Errorf("warnings = %v, want poll_retried", env["warnings"])
+				}
+			},
+		},
+		"404 ends the wait": {
+			gets: []reply{{status: 404, body: `{"type":"not_found","code":"task_not_found","message":"Task not found","doc_url":null}`}},
+			code: output.ExitNotFound, errCode: "not_found", polls: 0, at: []string{"0s"},
+			check: func(t *testing.T, env map[string]any, r run) {
+				if field(env, "result.task_id") != taskID || field(env, "error.details.code") != "task_not_found" {
+					t.Errorf("envelope = %v", env)
+				}
+			},
+		},
+		"a body that is not a task ends the wait": {
+			gets: []reply{{body: `{"data":[]}`}}, code: output.ExitGeneric, errCode: "protocol", polls: 0, at: []string{"0s"},
+		},
+		"--timeout 0 reads once": {
+			gets: []reply{{body: task("IN_PROGRESS", 10, ""), retryAfter: "5"}}, args: []string{"--timeout", "0"},
+			code: output.ExitTimedOut, errCode: "timed_out", status: "IN_PROGRESS", polls: 1, at: []string{"0s"},
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newMockAPI()
+				m.gets = c.gets
+				r := runMock(t, t.Context(), m, append([]string{"tasks", "wait", taskID, "--format", "json"}, c.args...)...)
+				env := r.envelope(t)
+				if r.code != c.code {
+					t.Errorf("exit %d, want %d\n%s", r.code, c.code, r.stdout)
+				}
+				if got, _ := field(env, "error.code").(string); got != c.errCode {
+					t.Errorf("error.code = %q, want %q", got, c.errCode)
+				}
+				if got := field(env, "result.task.status"); got != c.status {
+					t.Errorf("result.task.status = %v, want %v", got, c.status)
+				}
+				if got := field(env, "result.wait.polls"); c.errCode != "not_found" && c.errCode != "protocol" && got != c.polls {
+					t.Errorf("result.wait.polls = %v, want %v", got, c.polls)
+				}
+				var at []string
+				for _, l := range m.log() {
+					at = append(at, l[strings.LastIndex(l, "@")+1:])
+				}
+				if !slices.Equal(at, c.at) {
+					t.Errorf("GETs at %v, want %v", at, c.at)
+				}
+				if c.check != nil {
+					c.check(t, env, r)
+				}
+			})
+		})
+	}
+}
+
+func TestTasksWaitInterrupted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMockAPI()
+		m.gets = []reply{{body: task("IN_PROGRESS", 10, ""), retryAfter: "15"}}
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(7*time.Second, cancel)
+		r := runMock(t, ctx, m, "tasks", "wait", taskID, "--format", "json")
+		env := r.envelope(t)
+		if r.code != output.ExitInterrupted || field(env, "error.code") != "interrupted" || field(env, "result.task.status") != "IN_PROGRESS" {
+			t.Errorf("exit %d, envelope %v", r.code, env)
+		}
+		if field(env, "error.recovery.command") != "meshy tasks wait "+taskID {
+			t.Errorf("recovery = %v", field(env, "error.recovery"))
+		}
+		if n := len(m.log()); n != 1 {
+			t.Errorf("%d requests, want 1 (and no DELETE)", n)
+		}
+	})
+}
+
+func TestTasksWaitShowsProgressOnTerminals(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMockAPI()
+		m.gets = []reply{{body: task("IN_PROGRESS", 50, ""), retryAfter: "5"}, {body: task("IN_PROGRESS", 50, ""), retryAfter: "5"}, {body: task("SUCCEEDED", 100, "")}}
+		r := runMock(t, t.Context(), m, "tasks", "wait", taskID, "--format", "pretty")
+		want := "task " + taskID + ": IN_PROGRESS 50%\ntask " + taskID + ": SUCCEEDED 100%\n"
+		if r.code != 0 || r.stderr != want {
+			t.Errorf("exit %d, stderr %q, want %q", r.code, r.stderr, want)
+		}
+		// Scripts see no progress.
+		m = newMockAPI()
+		m.gets = []reply{{body: task("IN_PROGRESS", 50, ""), retryAfter: "5"}, {body: task("SUCCEEDED", 100, "")}}
+		r = runMock(t, t.Context(), m, "tasks", "wait", taskID, "--format", "json")
+		if r.stderr != "" {
+			t.Errorf("json run wrote %q on stderr", r.stderr)
+		}
+	})
+}
+
+// streamHandler answers GET /v2/tasks/{id}/stream with script.
+func streamHandler(m *mockAPI, script func(ctx context.Context, w io.Writer)) {
+	m.mux.HandleFunc("GET /v2/tasks/{id}/stream", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Accept") != "text/event-stream" {
+			w.WriteHeader(http.StatusNotAcceptable)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		script(r.Context(), w)
+	})
+}
+
+func sse(name, data string) string { return "event:" + name + "\ndata:" + data + "\n\n" }
+
+// lines decodes ndjson stdout.
+func lines(t *testing.T, stdout string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, l := range strings.Split(strings.TrimSuffix(stdout, "\n"), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatalf("line %q is not JSON: %v", l, err)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func TestTasksStreamNDJSON(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMockAPI()
+		streamHandler(m, func(ctx context.Context, w io.Writer) {
+			io.WriteString(w, sse("message", task("PENDING", 0, "")))
+			time.Sleep(10 * time.Second)
+			io.WriteString(w, ": keep-alive\n\n")
+			io.WriteString(w, sse("message", task("IN_PROGRESS", 60, "")))
+			time.Sleep(10 * time.Second)
+			io.WriteString(w, sse("message", task("SUCCEEDED", 100, "")))
+		})
+		r := runMock(t, t.Context(), m, "tasks", "stream", taskID, "--format", "ndjson")
+		if r.code != 0 {
+			t.Fatalf("exit %d\n%s", r.code, r.stdout)
+		}
+		got := lines(t, r.stdout)
+		var events []string
+		for i, l := range got {
+			events = append(events, fmt.Sprintf("%v:%v:%v", l["event"], l["sequence"], field(l, "result.task.status")))
+			if l["command"] != "tasks.stream" || l["schema_version"] != output.SchemaVersion {
+				t.Errorf("line %d = %v", i, l)
+			}
+		}
+		want := []string{"task:1:PENDING", "task:2:IN_PROGRESS", "task:3:SUCCEEDED", "outcome:4:SUCCEEDED"}
+		if !slices.Equal(events, want) {
+			t.Errorf("lines = %v, want %v", events, want)
+		}
+		last := got[len(got)-1]
+		if last["ok"] != true || field(last, "result.stream.ended") != "terminal" || field(last, "result.stream.events") != 3.0 || field(last, "result.stream.elapsed_seconds") != 20.0 {
+			t.Errorf("outcome = %v", last)
+		}
+	})
+}
+
+func TestTasksStreamEnds(t *testing.T) {
+	cases := map[string]struct {
+		script  func(ctx context.Context, w io.Writer)
+		args    []string
+		code    int
+		errCode string
+		ended   string
+		check   func(t *testing.T, env map[string]any)
+	}{
+		"FAILED": {
+			script: func(ctx context.Context, w io.Writer) {
+				io.WriteString(w, sse("message", task("FAILED", 0, `,"task_error":{"message":"bad mesh"}`)))
+			},
+			code: output.ExitGeneric, errCode: "task_failed", ended: "terminal",
+		},
+		"closed before a final status": {
+			script: func(ctx context.Context, w io.Writer) { io.WriteString(w, sse("message", task("IN_PROGRESS", 5, ""))) },
+			code:   output.ExitNetwork, errCode: "network", ended: "disconnected",
+			check: func(t *testing.T, env map[string]any) {
+				if field(env, "error.recovery.command") != "meshy tasks wait "+taskID || field(env, "result.next.wait") == nil {
+					t.Errorf("recovery %v, next %v", field(env, "error.recovery"), field(env, "result.next"))
+				}
+			},
+		},
+		"silent": {
+			script: func(ctx context.Context, w io.Writer) {
+				io.WriteString(w, sse("message", task("IN_PROGRESS", 5, "")))
+				<-ctx.Done()
+			},
+			args: []string{"--idle-timeout", "20"}, code: output.ExitNetwork, errCode: "network", ended: "idle_timeout",
+			check: func(t *testing.T, env map[string]any) {
+				if field(env, "result.stream.elapsed_seconds") != 20.0 {
+					t.Errorf("elapsed = %v, want 20", field(env, "result.stream.elapsed_seconds"))
+				}
+			},
+		},
+		"deadline": {
+			script: func(ctx context.Context, w io.Writer) {
+				io.WriteString(w, sse("message", task("IN_PROGRESS", 5, "")))
+				tick := time.NewTicker(10 * time.Second)
+				defer tick.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-tick.C:
+						io.WriteString(w, sse("message", task("IN_PROGRESS", 5, "")))
+					}
+				}
+			},
+			args: []string{"--timeout", "45"}, code: output.ExitTimedOut, errCode: "timed_out", ended: "timeout",
+			check: func(t *testing.T, env map[string]any) {
+				if field(env, "result.stream.elapsed_seconds") != 45.0 || field(env, "result.task.status") != "IN_PROGRESS" {
+					t.Errorf("result = %v", env["result"])
+				}
+			},
+		},
+		"error event": {
+			script: func(ctx context.Context, w io.Writer) {
+				io.WriteString(w, sse("error", `{"type":"not_found","code":"task_not_found","message":"Task not found","doc_url":null,"status_code":404}`))
+			},
+			code: output.ExitNotFound, errCode: "not_found", ended: "error",
+			check: func(t *testing.T, env map[string]any) {
+				if field(env, "error.details.code") != "task_not_found" || field(env, "error.http_status") != 404.0 {
+					t.Errorf("error = %v", env["error"])
+				}
+			},
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newMockAPI()
+				streamHandler(m, c.script)
+				r := runMock(t, t.Context(), m, append([]string{"tasks", "stream", taskID, "--format", "json"}, c.args...)...)
+				env := r.envelope(t)
+				if r.code != c.code || field(env, "error.code") != c.errCode || field(env, "result.stream.ended") != c.ended {
+					t.Errorf("exit %d, error.code %v, ended %v; want %d, %s, %s", r.code, field(env, "error.code"), field(env, "result.stream.ended"), c.code, c.errCode, c.ended)
+				}
+				if field(env, "result.task_id") != taskID || env["event"] != nil {
+					t.Errorf("envelope = %v, want the task id and no stream keys outside ndjson", env)
+				}
+				if c.check != nil {
+					c.check(t, env)
+				}
+			})
+		})
+	}
+}
+
+// A failure before the stream opens is still the stream's outcome line.
+func TestTasksStreamRefusedBeforeItOpens(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMockAPI()
+		m.mux.HandleFunc("GET /v2/tasks/{id}/stream", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"type":"not_found","code":"route_not_found","message":"Route not found","doc_url":null}`)
+		})
+		r := runMock(t, t.Context(), m, "tasks", "stream", taskID, "--format", "ndjson")
+		got := lines(t, r.stdout)
+		if r.code != output.ExitNotFound || len(got) != 1 || got[0]["event"] != "outcome" || got[0]["sequence"] != 1.0 {
+			t.Errorf("exit %d, lines %v", r.code, got)
+		}
+		if hint, _ := field(got[0], "error.hint").(string); !strings.Contains(hint, "not open to this account") {
+			t.Errorf("hint = %q, want the v2-not-open hint", hint)
+		}
+	})
+}
+
+func TestCreateWait(t *testing.T) {
+	cases := map[string]struct {
+		final   string
+		code    int
+		errCode any
+	}{
+		"SUCCEEDED": {final: task("SUCCEEDED", 100, `,"output":{"rigged_character_glb_url":"https://assets.test/r.glb"}`), code: 0},
+		"FAILED":    {final: task("FAILED", 0, `,"task_error":{"message":"no humanoid"}`), code: output.ExitGeneric, errCode: "task_failed"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newMockAPI()
+				m.mux.HandleFunc("POST /v2/rigging", func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Retry-After", "5")
+					w.WriteHeader(http.StatusAccepted)
+					io.WriteString(w, task("PENDING", 0, ""))
+				})
+				m.gets = []reply{{body: task("IN_PROGRESS", 50, ""), retryAfter: "5"}, {body: c.final}}
+				r := runMock(t, t.Context(), m, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait", "--format", "json")
+				env := r.envelope(t)
+				if r.code != c.code || field(env, "error.code") != c.errCode {
+					t.Fatalf("exit %d, envelope %v", r.code, env)
+				}
+				if field(env, "result.submission.state") != "accepted" || field(env, "result.submission.task_id") != taskID || field(env, "result.task_id") != taskID {
+					t.Errorf("result.submission = %v", field(env, "result.submission"))
+				}
+				var final map[string]any
+				_ = json.Unmarshal([]byte(c.final), &final)
+				if field(env, "result.task.status") != final["status"] {
+					t.Errorf("result.task = %v, want the final task", field(env, "result.task"))
+				}
+				var methods []string
+				for _, l := range m.log() {
+					methods = append(methods, strings.Fields(l)[0])
+				}
+				if !slices.Equal(methods, []string{"POST", "GET", "GET"}) {
+					t.Errorf("requests = %v, want one POST then the polls", m.log())
+				}
+			})
+		})
+	}
+}
+
+func TestCreateWaitFlags(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMockAPI()
+		r := runMock(t, t.Context(), m, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--timeout", "5", "--format", "json")
+		if r.code != output.ExitUsage || len(m.log()) != 0 {
+			t.Errorf("--timeout without --wait: exit %d after %d requests, want a usage error before sending", r.code, len(m.log()))
+		}
+		r = runMock(t, t.Context(), m, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait", "--dry-run", "--format", "json")
+		if r.code != 0 || field(r.envelope(t), "result.dry_run") != true || len(m.log()) != 0 {
+			t.Errorf("--wait --dry-run: exit %d, %s; want the plan and nothing sent", r.code, r.stdout)
+		}
+	})
+}
+
+func TestTimeoutFlagValues(t *testing.T) {
+	cases := map[string][]string{
+		"negative wait timeout":     {"tasks", "wait", taskID, "--timeout", "-1"},
+		"NaN wait timeout":          {"tasks", "wait", taskID, "--timeout", "NaN"},
+		"infinite wait timeout":     {"tasks", "wait", taskID, "--timeout", "+Inf"},
+		"zero stream timeout":       {"tasks", "stream", taskID, "--timeout", "0"},
+		"zero stream idle":          {"tasks", "stream", taskID, "--idle-timeout", "0"},
+		"overflowing timeout":       {"tasks", "wait", taskID, "--timeout", "1e12"},
+		"timeout that is no number": {"tasks", "wait", taskID, "--timeout", "soon"},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newMockAPI()
+				r := runMock(t, t.Context(), m, append(args, "--format", "json")...)
+				if r.code != output.ExitUsage || len(m.log()) != 0 {
+					t.Errorf("exit %d after %d requests, want a usage error before any request", r.code, len(m.log()))
+				}
+			})
+		})
+	}
+}
