@@ -1,0 +1,168 @@
+package cmd
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/meshy-dev/meshy-cli/internal/output"
+)
+
+// authEnv is the environment of the auth commands in one test: a
+// configuration directory of its own and the file key, never this machine's
+// key store or its real credentials.
+type authEnv map[string]string
+
+func newAuthEnv(t *testing.T) authEnv {
+	t.Helper()
+	return authEnv{
+		"MESHY_CONFIG_DIR":      filepath.Join(t.TempDir(), "meshy"),
+		"MESHY_KEYRING":         "file",
+		"MESHY_KEYRING_SERVICE": "meshy-cli-test-cmd",
+	}
+}
+
+func (e authEnv) run(t *testing.T, args ...string) (run, map[string]any) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code := execute(t.Context(), Options{
+		Args:   append(args, "--format", "json"),
+		Stdout: &out,
+		Stderr: &errOut,
+		Getenv: func(k string) string { return e[k] },
+	}, newAuthCommand())
+	r := run{code, out.String(), errOut.String()}
+	return r, r.envelope(t)
+}
+
+func result(env map[string]any) map[string]any {
+	m, _ := env["result"].(map[string]any)
+	return m
+}
+
+func errorCode(env map[string]any) string {
+	m, _ := env["error"].(map[string]any)
+	code, _ := m["code"].(string)
+	return code
+}
+
+func TestAuthStatusWithoutCredentials(t *testing.T) {
+	e := newAuthEnv(t)
+	r, env := e.run(t, "auth", "status")
+	if r.code != output.ExitAuth || errorCode(env) != "auth" || env["command"] != "auth.status" {
+		t.Fatalf("exit %d, envelope %v", r.code, env)
+	}
+	res := result(env)
+	if res["authenticated"] != false || res["credentials_file"] != filepath.Join(e["MESHY_CONFIG_DIR"], "credentials.v2.json") || res["active_profile"] != nil {
+		t.Errorf("result = %v", res)
+	}
+}
+
+func TestAuthLoginStatusLogout(t *testing.T) {
+	e := newAuthEnv(t)
+	file := filepath.Join(e["MESHY_CONFIG_DIR"], "credentials.v2.json")
+
+	r, env := e.run(t, "auth", "login", "--with-key", " msy_cmd_test_key_00000000 ")
+	if r.code != 0 {
+		t.Fatalf("login: exit %d\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	if res := result(env); res["status"] != "logged_in" || res["profile"] != "default" || res["credential"] != "msy_cmd_…0000" || res["credentials_file"] != file {
+		t.Errorf("login result = %v", res)
+	}
+	if raw, _ := os.ReadFile(file); strings.Contains(string(raw), "msy_cmd_test_key") {
+		t.Errorf("the key is stored in the clear:\n%s", raw)
+	}
+
+	_, env = e.run(t, "auth", "login", "--with-key", "msy_cmd_other_key_0000000", "--profile", "other")
+	if res := result(env); res["profile"] != "other" || res["active_profile"] != "other" {
+		t.Errorf("login --profile other = %v", res)
+	}
+
+	r, env = e.run(t, "auth", "status", "--profile", "default", "--show-token")
+	res := result(env)
+	if r.code != 0 || res["source"] != "file" || res["kind"] != "api_key" || res["profile"] != "default" ||
+		res["token"] != "msy_cmd_test_key_00000000" || res["active_profile"] != "other" || res["base_url"] != "https://api.meshy.ai/openapi/v2" {
+		t.Errorf("status --profile default: exit %d, result %v", r.code, res)
+	}
+	if res["subject"] != nil {
+		t.Errorf("an API key's subject = %v, want null", res["subject"])
+	}
+
+	r, env = e.run(t, "auth", "logout")
+	if res := result(env); r.code != 0 || res["status"] != "removed" || res["profile"] != "other" || res["active_profile"] != "default" {
+		t.Errorf("logout: exit %d, result %v", r.code, res)
+	}
+	_, env = e.run(t, "auth", "logout", "--profile", "other")
+	if res := result(env); res["status"] != "nothing_to_remove" {
+		t.Errorf("second logout of other = %v", res)
+	}
+	_, env = e.run(t, "auth", "logout", "--all")
+	if res := result(env); res["status"] != "deleted" {
+		t.Errorf("logout --all = %v", res)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Errorf("%s survived logout --all", file)
+	}
+}
+
+func TestAuthStatusSources(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "keys.env")
+	if err := os.WriteFile(keyFile, []byte("MESHY_API_KEY=msy_from_key_file_000000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]struct {
+		env    map[string]string
+		args   []string
+		source string
+	}{
+		"MESHY_API_KEY":  {env: map[string]string{"MESHY_API_KEY": "msy_from_env_0000000000"}, source: "env"},
+		"--api-key-file": {args: []string{"--api-key-file", keyFile}, source: "env-file"},
+		"a host app":     {env: map[string]string{"DSH_MESHY_CREDENTIAL": "msy_from_host_000000000"}, source: "host"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newAuthEnv(t)
+			for k, v := range c.env {
+				e[k] = v
+			}
+			r, env := e.run(t, append([]string{"auth", "status"}, c.args...)...)
+			if res := result(env); r.code != 0 || res["source"] != c.source || res["profile"] != nil {
+				t.Errorf("exit %d, result %v; want source %s", r.code, res, c.source)
+			}
+		})
+	}
+}
+
+func TestAuthLoginRegion(t *testing.T) {
+	e := newAuthEnv(t)
+	if r, _ := e.run(t, "auth", "login", "--with-key", "msy_cn_key_0000000000000", "--region", "cn"); r.code != 0 {
+		t.Fatalf("login --region cn: exit %d\n%s", r.code, r.stderr)
+	}
+	// Later commands default to the China site.
+	_, env := e.run(t, "auth", "status")
+	if res := result(env); res["base_url"] != "https://api.meshy.cn/openapi/v2" {
+		t.Errorf("status after login --region cn: base_url %v", res["base_url"])
+	}
+}
+
+func TestAuthLoginUsageErrors(t *testing.T) {
+	cases := map[string][]string{
+		"no --with-key":     {"auth", "login"},
+		"an empty key":      {"auth", "login", "--with-key", "  "},
+		"an unknown region": {"auth", "login", "--with-key", "msy_x", "--region", "eu"},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newAuthEnv(t)
+			r, env := e.run(t, args...)
+			if r.code != output.ExitUsage || errorCode(env) != "usage" {
+				t.Errorf("exit %d, envelope %v; want usage", r.code, env)
+			}
+			if _, err := os.Stat(e["MESHY_CONFIG_DIR"]); !os.IsNotExist(err) {
+				t.Error("a refused login wrote to the configuration directory")
+			}
+		})
+	}
+}

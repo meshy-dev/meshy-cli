@@ -1,0 +1,455 @@
+package auth
+
+// Sealing for the credential store. Secrets on disk are AES-256-GCM
+// ciphertext under one 32-byte master key, and the master key lives in the
+// OS credential store, exactly where the 0.x releases keep it, so either can
+// open what the other sealed:
+//
+//   - macOS: the login Keychain, through /usr/bin/security. Going through
+//     that binary keeps the item's trusted application the same for both
+//     releases, so neither raises a "wants to use your keychain" prompt.
+//   - Windows: DPAPI (current user, no extra entropy); the protected key sits
+//     next to the credentials file in master.key.dpapi, base64-encoded, as
+//     Windows PowerShell's ProtectedData writes it.
+//   - Linux: the Secret Service (GNOME Keyring, KWallet, ...) through
+//     secret-tool, when a session bus is present.
+//
+// When the OS store is missing, locked or refuses the write (CI, containers,
+// SSH sessions, sandboxes), or MESHY_KEYRING=file, the key goes to a 0600
+// master.key file instead, and once that file exists every later seal uses
+// it. Each sealed value names the store that holds its key
+// (v1.<store>.<base64 iv|ciphertext|tag>), so a profile sealed under one
+// store stays readable after another one takes over.
+
+import (
+	"bytes"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// KeyStore names where a master key is kept. The names are part of every
+// sealed value.
+type KeyStore string
+
+// Key stores.
+const (
+	StoreKeychain      KeyStore = "keychain"
+	StoreDPAPI         KeyStore = "dpapi"
+	StoreSecretService KeyStore = "secret-service"
+	StoreFile          KeyStore = "file"
+)
+
+// Environment variables of the key stores.
+const (
+	// KeyringEnv set to "file" keeps the master key in master.key.
+	KeyringEnv = "MESHY_KEYRING"
+	// KeyringServiceEnv overrides the Keychain service and Secret Service
+	// attribute; tests use it to stay off the real item.
+	KeyringServiceEnv = "MESHY_KEYRING_SERVICE"
+)
+
+const (
+	keyBytes   = 32
+	ivBytes    = 12
+	tagBytes   = 16
+	sealPrefix = "v1"
+	account    = "master-key"
+	// A locked keychain may prompt, and waiting longer on a prompt helps
+	// nobody.
+	storeTimeout = 5 * time.Second
+)
+
+var stores = []KeyStore{StoreKeychain, StoreDPAPI, StoreSecretService, StoreFile}
+
+func serviceName(getenv func(string) string) string {
+	if s := strings.TrimSpace(getenv(KeyringServiceEnv)); s != "" {
+		return s
+	}
+	return "meshy-cli"
+}
+
+func fileKeyPath(dir string) string  { return filepath.Join(dir, "master.key") }
+func dpapiKeyPath(dir string) string { return filepath.Join(dir, "master.key.dpapi") }
+
+// errStoreUnavailable is returned by a store that cannot be used on this
+// machine at all, as opposed to one that holds no key yet.
+var errStoreUnavailable = errors.New("not available on this machine")
+
+// keyBackend reads and writes the master key of one store. get returns nil
+// and no error when the store holds no key yet.
+type keyBackend interface {
+	get(dir string, getenv func(string) string) ([]byte, error)
+	set(dir string, key []byte, getenv func(string) string) error
+}
+
+var backends = map[KeyStore]keyBackend{
+	StoreKeychain:      keychain{},
+	StoreDPAPI:         dpapiStore{},
+	StoreSecretService: secretService{},
+	StoreFile:          fileStore{},
+}
+
+func decodeKey(text, where string) ([]byte, error) {
+	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(text))
+	if err != nil || len(key) != keyBytes {
+		return nil, fmt.Errorf("the master key in %s is corrupt", where)
+	}
+	return key, nil
+}
+
+// run runs a key store's helper binary with stdin, bounded by storeTimeout.
+func run(name string, args []string, stdin string) (stdout string, stderr string, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+	defer cancel()
+	c := exec.CommandContext(ctx, name, args...)
+	c.Stdin = strings.NewReader(stdin)
+	var out, errOut bytes.Buffer
+	c.Stdout, c.Stderr = &out, &errOut
+	err = c.Run()
+	if ctx.Err() != nil {
+		err = fmt.Errorf("%s did not answer within %s", name, storeTimeout)
+	}
+	return out.String(), errOut.String(), err
+}
+
+func exitCode(err error) int {
+	if e, ok := errors.AsType[*exec.ExitError](err); ok {
+		return e.ExitCode()
+	}
+	return -1
+}
+
+func missingBinary(err error) bool {
+	return errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist)
+}
+
+const security = "/usr/bin/security"
+
+// securityNotFound is the exit status of `security` for "The specified item
+// could not be found in the keychain".
+const securityNotFound = 44
+
+type keychain struct{}
+
+func (keychain) get(_ string, getenv func(string) string) ([]byte, error) {
+	out, stderr, err := run(security, []string{"find-generic-password", "-s", serviceName(getenv), "-a", account, "-w"}, "")
+	switch {
+	case err == nil:
+		return decodeKey(out, "the keychain")
+	case exitCode(err) == securityNotFound:
+		return nil, nil
+	case missingBinary(err):
+		return nil, fmt.Errorf("%s: %w", security, errStoreUnavailable)
+	}
+	return nil, fmt.Errorf("%w: %s", err, firstLine(stderr))
+}
+
+func (keychain) set(_ string, key []byte, getenv func(string) string) error {
+	// Without a default keychain (a HOME that is not the user's own: CI,
+	// sandboxes, test harnesses) macOS answers an add with a "A keychain
+	// cannot be found" dialog rather than an error, so ask first; the query
+	// itself never prompts.
+	if _, _, err := run(security, []string{"default-keychain"}, ""); err != nil {
+		return fmt.Errorf("no default keychain: %w", errStoreUnavailable)
+	}
+	// `security -i` reads the command from stdin, so the key never appears
+	// in a process listing. It reports failures on stderr with exit 0, which
+	// is why the caller reads the key back instead of trusting the exit code.
+	cmd := fmt.Sprintf("add-generic-password -U -s %s -a %s -w %s\n", serviceName(getenv), account, base64.StdEncoding.EncodeToString(key))
+	_, _, err := run(security, []string{"-i"}, cmd)
+	return err
+}
+
+type secretService struct{}
+
+func (secretService) get(_ string, getenv func(string) string) ([]byte, error) {
+	out, stderr, err := run("secret-tool", []string{"lookup", "service", serviceName(getenv), "account", account}, "")
+	switch {
+	case err == nil:
+		if strings.TrimSpace(out) == "" {
+			return nil, nil
+		}
+		return decodeKey(out, "the Secret Service")
+	case missingBinary(err):
+		return nil, fmt.Errorf("secret-tool: %w", errStoreUnavailable)
+	case exitCode(err) == 1 && strings.TrimSpace(stderr) == "":
+		// secret-tool exits 1 with nothing on stderr when the item is absent.
+		return nil, nil
+	}
+	return nil, fmt.Errorf("%w: %s", err, firstLine(stderr))
+}
+
+func (secretService) set(_ string, key []byte, getenv func(string) string) error {
+	_, stderr, err := run("secret-tool", []string{"store", "--label=Meshy CLI", "service", serviceName(getenv), "account", account}, base64.StdEncoding.EncodeToString(key))
+	if missingBinary(err) {
+		return fmt.Errorf("secret-tool: %w", errStoreUnavailable)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, firstLine(stderr))
+	}
+	return nil
+}
+
+type dpapiStore struct{}
+
+func (dpapiStore) get(dir string, _ func(string) string) ([]byte, error) {
+	blob, err := os.ReadFile(dpapiKeyPath(dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(blob)))
+	if err != nil {
+		return nil, fmt.Errorf("the master key in %s is corrupt", dpapiKeyPath(dir))
+	}
+	key, err := dpapiUnprotect(sealed)
+	if err != nil {
+		return nil, err
+	}
+	if len(key) != keyBytes {
+		return nil, fmt.Errorf("the master key in %s is corrupt", dpapiKeyPath(dir))
+	}
+	return key, nil
+}
+
+func (dpapiStore) set(dir string, key []byte, _ func(string) string) error {
+	sealed, err := dpapiProtect(key)
+	if err != nil {
+		return err
+	}
+	return writeNewFile(dpapiKeyPath(dir), base64.StdEncoding.EncodeToString(sealed))
+}
+
+// writeNewFile creates file with 0600, failing with fs.ErrExist rather than
+// replacing one another process wrote first.
+func writeNewFile(file, content string) error {
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.WriteString(content)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	return werr
+}
+
+type fileStore struct{}
+
+func (fileStore) get(dir string, _ func(string) string) ([]byte, error) {
+	b, err := os.ReadFile(fileKeyPath(dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return decodeKey(string(b), fileKeyPath(dir))
+}
+
+func (fileStore) set(dir string, key []byte, _ func(string) string) error {
+	err := writeNewFile(fileKeyPath(dir), base64.StdEncoding.EncodeToString(key))
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	return err
+}
+
+// PlatformKeyStore is the OS store for goos, or the file when there is none
+// or MESHY_KEYRING=file.
+func PlatformKeyStore(getenv func(string) string, goos string) KeyStore {
+	switch {
+	case strings.EqualFold(strings.TrimSpace(getenv(KeyringEnv)), "file"):
+		return StoreFile
+	case goos == "darwin":
+		return StoreKeychain
+	case goos == "windows":
+		return StoreDPAPI
+	case goos == "linux" && getenv("DBUS_SESSION_BUS_ADDRESS") != "":
+		return StoreSecretService
+	}
+	return StoreFile
+}
+
+// Keyring seals and opens the secrets of the credential files in one
+// process. It caches the master keys it has read, so a store is asked at
+// most once per key per process.
+type Keyring struct {
+	Getenv func(string) string
+	// Log receives why an OS store was passed over for the key file.
+	Log *slog.Logger
+
+	mu    sync.Mutex
+	cache map[string][]byte
+}
+
+func (k *Keyring) logger() *slog.Logger {
+	if k.Log != nil {
+		return k.Log
+	}
+	return slog.New(slog.DiscardHandler)
+}
+
+func (k *Keyring) readKey(store KeyStore, dir string) ([]byte, error) {
+	id := string(store) + ":" + serviceName(k.Getenv)
+	if store == StoreFile || store == StoreDPAPI {
+		id = string(store) + ":" + dir
+	}
+	k.mu.Lock()
+	hit := k.cache[id]
+	k.mu.Unlock()
+	if hit != nil {
+		return hit, nil
+	}
+	key, err := backends[store].get(dir, k.Getenv)
+	if err != nil || key == nil {
+		return nil, err
+	}
+	k.mu.Lock()
+	if k.cache == nil {
+		k.cache = map[string][]byte{}
+	}
+	k.cache[id] = key
+	k.mu.Unlock()
+	return key, nil
+}
+
+// sealingKey is the key a new seal uses, created on first use. Callers hold
+// the credentials lock, so two processes never mint competing keys for one
+// directory; the key is read back after creation so the value used is the
+// value stored.
+func (k *Keyring) sealingKey(dir string) (KeyStore, []byte, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", nil, err
+	}
+	preferred := PlatformKeyStore(k.Getenv, runtime.GOOS)
+	if _, err := os.Stat(fileKeyPath(dir)); err == nil {
+		preferred = StoreFile
+	}
+	if preferred != StoreFile {
+		key, err := k.createKey(preferred, dir)
+		if err == nil {
+			return preferred, key, nil
+		}
+		k.logger().Debug("OS key store unavailable for the credentials key; using the key file",
+			"store", string(preferred), "file", fileKeyPath(dir), "reason", err.Error())
+	}
+	key, err := k.createKey(StoreFile, dir)
+	if err != nil {
+		return "", nil, fmt.Errorf("could not create %s: %w", fileKeyPath(dir), err)
+	}
+	return StoreFile, key, nil
+}
+
+func (k *Keyring) createKey(store KeyStore, dir string) ([]byte, error) {
+	if key, err := k.readKey(store, dir); err != nil || key != nil {
+		return key, err
+	}
+	fresh := make([]byte, keyBytes)
+	if _, err := rand.Read(fresh); err != nil {
+		return nil, err
+	}
+	if err := backends[store].set(dir, fresh, k.Getenv); err != nil {
+		return nil, err
+	}
+	key, err := k.readKey(store, dir)
+	if err == nil && key == nil {
+		err = errors.New("the key did not read back after it was stored")
+	}
+	return key, err
+}
+
+// Seal encrypts plaintext for the credentials file in dir.
+func (k *Keyring) Seal(dir, plaintext string) (string, error) {
+	store, key, err := k.sealingKey(dir)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := newGCM(key)
+	if err != nil {
+		return "", err
+	}
+	iv := make([]byte, ivBytes)
+	if _, err := rand.Read(iv); err != nil {
+		return "", err
+	}
+	payload := gcm.Seal(iv, iv, []byte(plaintext), nil)
+	return sealPrefix + "." + string(store) + "." + base64.StdEncoding.EncodeToString(payload), nil
+}
+
+// Open decrypts a value from Seal. Every failure (an unknown format, a key
+// that is gone or cannot be read, a value that does not decrypt) is an
+// *UnreadableError.
+func (k *Keyring) Open(dir, sealed string) (string, error) {
+	parts := strings.Split(sealed, ".")
+	if len(parts) != 3 || parts[0] != sealPrefix || !slices.Contains(stores, KeyStore(parts[1])) || parts[2] == "" {
+		return "", &UnreadableError{Detail: "the sealed value has an unknown format"}
+	}
+	store := KeyStore(parts[1])
+	key, err := k.readKey(store, dir)
+	if err != nil {
+		return "", &UnreadableError{Detail: fmt.Sprintf("the %s key could not be read (%s)", store, firstLine(err.Error())), Err: err}
+	}
+	if key == nil {
+		return "", &UnreadableError{Detail: fmt.Sprintf("its %s key is gone", store)}
+	}
+	raw, err := base64.StdEncoding.DecodeString(parts[2])
+	if err != nil || len(raw) < ivBytes+tagBytes {
+		return "", &UnreadableError{Detail: fmt.Sprintf("it does not match the %s key", store)}
+	}
+	gcm, err := newGCM(key)
+	if err != nil {
+		return "", err
+	}
+	plain, err := gcm.Open(nil, raw[:ivBytes], raw[ivBytes:], nil)
+	if err != nil {
+		return "", &UnreadableError{Detail: fmt.Sprintf("it does not match the %s key", store)}
+	}
+	return string(plain), nil
+}
+
+func newGCM(key []byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
+
+// UnreadableError is a stored secret this process cannot open: its key is
+// missing or locked, or the value was not sealed under it.
+type UnreadableError struct {
+	Detail string
+	Err    error
+}
+
+func (e *UnreadableError) Error() string {
+	return "the stored login cannot be read: " + e.Detail
+}
+
+func (e *UnreadableError) Unwrap() error { return e.Err }
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}

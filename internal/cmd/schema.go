@@ -14,7 +14,7 @@ import (
 // path is listed under commands in overlay/cli.yaml, so a generated command
 // cannot take it.
 func builtins() []*cobra.Command {
-	return []*cobra.Command{newSchemaCommand()}
+	return []*cobra.Command{newSchemaCommand(), newAuthCommand()}
 }
 
 func newSchemaCommand() *cobra.Command {

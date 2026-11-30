@@ -12,6 +12,7 @@ cli_flags:
   - name: help
   - name: version
   - name: profile
+  - name: api-key-file
   - name: format
   - name: workspace
   - name: debug
@@ -19,6 +20,9 @@ cli_flags:
 # Hand-written commands. No generated command may take one of these paths.
 commands:
   - schema
+  - auth login
+  - auth logout
+  - auth status
 
 # Per operation:
 #   exclusive: groups of fields of which a request may send at most one. Only

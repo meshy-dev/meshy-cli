@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/meshy-dev/meshy-cli/internal/auth"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 	"github.com/meshy-dev/meshy-cli/internal/version"
 )
@@ -26,6 +27,8 @@ type Globals struct {
 	// Profile names the stored credential profile to use; empty means the
 	// active one.
 	Profile string
+	// APIKeyFile is a dotenv-style file to read MESHY_API_KEY from.
+	APIKeyFile string
 	// Format is --format as typed; empty when it was not given.
 	Format string
 	// Workspace, when set, is the directory the files the CLI writes must
@@ -57,6 +60,7 @@ type Invocation struct {
 	Getenv  func(string) string
 
 	stdoutIsTerminal bool
+	auth             *auth.Resolver
 	// started is set once a command's action runs; an untyped error before
 	// that came from parsing the command line.
 	started bool
@@ -141,7 +145,8 @@ func newRoot(inv *Invocation, extra ...*cobra.Command) *cobra.Command {
 	root.Flags().BoolP("version", "V", false, "print the version")
 
 	g := root.PersistentFlags()
-	g.StringVar(&inv.Globals.Profile, "profile", "", "stored credential profile to use (default: the active one)")
+	g.StringVar(&inv.Globals.Profile, "profile", "", "stored credential profile to use when MESHY_API_KEY and --api-key-file are not set (default: the active one)")
+	g.StringVar(&inv.Globals.APIKeyFile, "api-key-file", "", "read MESHY_API_KEY from this dotenv-style file (only that key is read)")
 	g.StringVar(&inv.Globals.Format, "format", "", "output format: json, pretty or ndjson (default: pretty on a terminal, json otherwise)")
 	g.StringVar(&inv.Globals.Workspace, "workspace", "", "confine every file the CLI writes to this directory")
 	g.BoolVar(&inv.Globals.Debug, "debug", false, "log debug details to stderr")

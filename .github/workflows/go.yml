@@ -48,5 +48,20 @@ jobs:
           test -z "$(gofmt -l .)" || { gofmt -l .; echo "::error::run gofmt -w"; exit 1; }
           go mod tidy -diff
 
+      # The credential store tests also run meshy-cli 0.8.8 itself, so each
+      # release is shown to read what the other wrote, and on macOS and
+      # Windows they use the OS key store for real (Keychain, DPAPI). Linux
+      # runners have no session bus, so the store there is the key file.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install meshy-cli 0.8.8 for the interoperability tests
+        shell: bash
+        run: npm install --prefix "$RUNNER_TEMP/ts" --ignore-scripts --no-audit --no-fund meshy-cli@0.8.8
+
       - run: go vet ./...
       - run: go test ./...
+        env:
+          MESHY_TEST_TS_CLI: ${{ runner.temp }}/ts/node_modules/meshy-cli
+          MESHY_TEST_OS_KEYRING: ${{ runner.os != 'Linux' && '1' || '' }}
