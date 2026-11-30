@@ -171,12 +171,12 @@ func (keychain) set(_ string, key []byte, getenv func(string) string) error {
 		return fmt.Errorf("no default keychain: %w", errStoreUnavailable)
 	}
 	// `security -i` reads the command from stdin, so the key never appears
-	// in a process listing. It reports failures on stderr with exit 0, which
-	// is why the caller reads the key back instead of trusting the exit code.
+	// in a process listing. The caller reads the key back rather than
+	// trusting the exit status.
 	// No -U (which 0.x passes): set runs only after a lookup found no key,
 	// and a key another process added since must not be replaced, or what
-	// that process sealed with it could not be opened again; the add fails
-	// and the read-back returns that key instead.
+	// that process sealed with it could not be opened again. The add then
+	// fails with exit 45 and the read-back returns that key instead.
 	cmd := fmt.Sprintf("add-generic-password -s %s -a %s -w %s\n", serviceName(getenv), account, base64.StdEncoding.EncodeToString(key))
 	_, stderr, err := run(security, []string{"-i"}, cmd)
 	if err != nil && exitCode(err) != securityDuplicate {
@@ -347,9 +347,10 @@ func (k *Keyring) readKey(store KeyStore, dir string) ([]byte, error) {
 }
 
 // sealingKey is the key a new seal uses, created on first use. A key is
-// only ever added where none is found, never replaced, and it is read back
-// after creation, so the value used is the value stored even when another
-// process created one at the same moment.
+// only stored where none is found, and it is read back after creation, so
+// the value used is the value stored. The Keychain, DPAPI and file stores
+// also keep a key another process stored at the same moment; secret-tool
+// has no way to refuse, so the Secret Service replaces it, as in 0.x.
 func (k *Keyring) sealingKey(dir string) (KeyStore, []byte, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", nil, err
