@@ -140,9 +140,12 @@ func missingBinary(err error) bool {
 
 const security = "/usr/bin/security"
 
-// securityNotFound is the exit status of `security` for "The specified item
-// could not be found in the keychain".
-const securityNotFound = 44
+// Exit statuses of `security`: "The specified item could not be found in
+// the keychain" and "The specified item already exists in the keychain".
+const (
+	securityNotFound  = 44
+	securityDuplicate = 45
+)
 
 type keychain struct{}
 
@@ -175,8 +178,11 @@ func (keychain) set(_ string, key []byte, getenv func(string) string) error {
 	// that process sealed with it could not be opened again; the add fails
 	// and the read-back returns that key instead.
 	cmd := fmt.Sprintf("add-generic-password -s %s -a %s -w %s\n", serviceName(getenv), account, base64.StdEncoding.EncodeToString(key))
-	_, _, err := run(security, []string{"-i"}, cmd)
-	return err
+	_, stderr, err := run(security, []string{"-i"}, cmd)
+	if err != nil && exitCode(err) != securityDuplicate {
+		return fmt.Errorf("%w: %s", err, firstLine(stderr))
+	}
+	return nil
 }
 
 type secretService struct{}

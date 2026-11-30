@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -35,27 +36,39 @@ func lockFile(ctx context.Context, file string) (release func(), err error) {
 		return nil, localIO(err, "creating the lock directory")
 	}
 	deadline := time.Now().Add(lockTimeout)
+	var refused error
 	for {
 		f, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err == nil {
+		switch {
+		case err == nil:
 			return func() {
 				_ = f.Close()
 				_ = os.Remove(lock)
 			}, nil
-		}
-		if !errors.Is(err, fs.ErrExist) {
+		case errors.Is(err, fs.ErrExist):
+			refused = nil
+			info, serr := os.Stat(lock)
+			if serr != nil {
+				// The holder released it between the open and the stat.
+				continue
+			}
+			if time.Since(info.ModTime()) > lockStale {
+				_ = os.Remove(lock)
+				continue
+			}
+		case runtime.GOOS == "windows" && errors.Is(err, fs.ErrPermission):
+			// A lock file another process has just removed stays "delete
+			// pending" while anything (an antivirus scan, a stat) still has
+			// it open, and creating it again is refused as access denied
+			// until then.
+			refused = err
+		default:
 			return nil, localIO(err, "taking the credentials lock")
 		}
-		info, serr := os.Stat(lock)
-		if serr != nil {
-			// The holder released it between the open and the stat.
-			continue
-		}
-		if time.Since(info.ModTime()) > lockStale {
-			_ = os.Remove(lock)
-			continue
-		}
 		if time.Now().After(deadline) {
+			if refused != nil {
+				return nil, localIO(refused, "taking the credentials lock")
+			}
 			return nil, &output.Error{
 				Code: output.CodeLocalIO,
 				Message: fmt.Sprintf("timed out after %s waiting for the credentials lock at %s. If no other meshy process is running, delete that file.",
