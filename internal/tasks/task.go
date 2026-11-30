@@ -12,11 +12,12 @@ import (
 // The task statuses after which a task never changes.
 var terminalStatuses = map[string]bool{"SUCCEEDED": true, "FAILED": true, "CANCELED": true}
 
-// Task is a v2 task object exactly as the API sent it, with the few fields
-// the CLI reads decoded alongside. It encodes back to the API's object, so
-// result.task is the v2 task object.
+// Task is a v2 task object as the API sent it, with the few fields the CLI
+// reads decoded alongside. It encodes back to the same object (same keys,
+// values and order; only whitespace may differ), so result.task is the v2
+// task object.
 type Task struct {
-	// Raw is the task object, unchanged.
+	// Raw is the task object as received.
 	Raw json.RawMessage
 	// ID is the task's id.
 	ID string

@@ -396,7 +396,7 @@ type deleteResult struct {
 }
 
 // shapeResult turns the executor's result of tasks get and tasks delete
-// into theirs; every other command's result is the API's body as is.
+// into theirs; any other command's result passes through unchanged.
 func shapeResult(c *catalog.Command, args []string, result any, err error) (any, error) {
 	switch c.Name() {
 	case "tasks.get":
