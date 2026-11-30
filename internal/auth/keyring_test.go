@@ -245,6 +245,9 @@ func TestDPAPIMatchesPowerShell(t *testing.T) {
 		t.Skip("Windows only")
 	}
 	_, dir := osKeyringEnv(t)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	key := []byte("0123456789abcdef0123456789abcdef")
 
 	// Go protects, PowerShell unprotects.

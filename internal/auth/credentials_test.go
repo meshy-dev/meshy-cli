@@ -305,8 +305,8 @@ func TestStaleLockIsBroken(t *testing.T) {
 	}
 }
 
-// A writer replaces the file while a reader has it open: on Windows the
-// rename fails unless every reader shares delete access, as Node's do.
+// A writer replaces the file while a reader has it open. On Windows that
+// takes a POSIX-semantics rename and readers that share delete access.
 func TestRenameOverAnOpenReader(t *testing.T) {
 	getenv, _ := testEnv(t)
 	s := testStore(t, getenv, "")

@@ -369,7 +369,7 @@ func (s *Store) write(f *File) error {
 		_ = os.Remove(tmp)
 		return localIO(err, "writing the credentials file")
 	}
-	if err := os.Rename(tmp, s.Path); err != nil {
+	if err := replaceFile(tmp, s.Path); err != nil {
 		_ = os.Remove(tmp)
 		return localIO(err, "writing the credentials file")
 	}
@@ -378,6 +378,20 @@ func (s *Store) write(f *File) error {
 		return localIO(err, "writing the credentials file")
 	}
 	return nil
+}
+
+// replaceFile renames tmp over file, in one directory. It goes through
+// os.Root because on Windows that rename uses POSIX semantics, which replace
+// a file other processes hold open (with delete sharing, as Node and
+// openShared open it); os.Rename there fails with "Access is denied" while
+// any reader has the file open.
+func replaceFile(tmp, file string) error {
+	root, err := os.OpenRoot(filepath.Dir(file))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return root.Rename(filepath.Base(tmp), filepath.Base(file))
 }
 
 func writeSynced(file string, data []byte) error {

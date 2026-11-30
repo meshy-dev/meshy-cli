@@ -338,12 +338,11 @@ func TestInterop088ConcurrentWriters(t *testing.T) {
 	t.Logf("%d Go writes ran while 0.8.8 wrote 5 times", len(saved))
 }
 
-// A lock 0.8.8 holds makes this CLI wait: both take the same lock file.
-func TestInterop088HoldsTheSameLock(t *testing.T) {
-	pkg := tsPackage(t)
-	getenv, dir := testEnv(t)
-	path := filepath.Join(dir, "credentials.v2.json")
-	holder := exec.Command("node", script("hold-lock.mjs"), pkg, path)
+// holdWithNode runs a testdata/ts script that takes something and prints
+// ready once it has; closing its stdin makes it let go and exit.
+func holdWithNode(t *testing.T, ready string, args ...string) (letGo func()) {
+	t.Helper()
+	holder := exec.Command("node", args...)
 	stdin, err := holder.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -355,11 +354,23 @@ func TestInterop088HoldsTheSameLock(t *testing.T) {
 	if err := holder.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer holder.Wait()
-	defer stdin.Close()
-	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != "locked\n" {
-		t.Fatalf("0.8.8 lock holder said %q, %v", line, err)
+	letGo = func() {
+		stdin.Close()
+		_ = holder.Wait()
 	}
+	t.Cleanup(letGo)
+	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != ready+"\n" {
+		t.Fatalf("node %v said %q, %v", args, line, err)
+	}
+	return letGo
+}
+
+// A lock 0.8.8 holds makes this CLI wait: both take the same lock file.
+func TestInterop088HoldsTheSameLock(t *testing.T) {
+	pkg := tsPackage(t)
+	getenv, dir := testEnv(t)
+	path := filepath.Join(dir, "credentials.v2.json")
+	letGo := holdWithNode(t, "locked", script("hold-lock.mjs"), pkg, path)
 
 	done := make(chan error, 1)
 	go func() {
@@ -372,9 +383,24 @@ func TestInterop088HoldsTheSameLock(t *testing.T) {
 		t.Fatalf("Go wrote while 0.8.8 held the lock (err %v)", err)
 	case <-time.After(300 * time.Millisecond):
 	}
-	stdin.Close() // 0.8.8 releases the lock
+	letGo() // 0.8.8 releases the lock
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A 0.x process reading the file does not stop this CLI from replacing it
+// (on Windows, Node opens files with delete sharing).
+func TestInterop088ReaderDoesNotBlockAWrite(t *testing.T) {
+	tsPackage(t)
+	getenv, _ := testEnv(t)
+	s := testStore(t, getenv, "")
+	if _, err := s.SaveProfile(t.Context(), "a", Profile{Kind: KindAPIKey, APIKey: "msy_a_0000000000000000"}); err != nil {
+		t.Fatal(err)
+	}
+	holdWithNode(t, "open", script("hold-open.mjs"), s.Path)
+	if _, err := s.SaveProfile(t.Context(), "b", Profile{Kind: KindAPIKey, APIKey: "msy_b_0000000000000000"}); err != nil {
+		t.Fatalf("writing while Node has the file open: %v", err)
 	}
 }
 

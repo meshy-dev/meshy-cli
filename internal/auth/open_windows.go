@@ -8,10 +8,10 @@ import (
 )
 
 // openShared opens a file for reading that another process may replace by
-// renaming over it while it is open. os.Open leaves out FILE_SHARE_DELETE,
-// which makes that rename fail on Windows: a writer that has just rotated a
-// refresh token would then lose it. Node, which the 0.x releases run on,
-// opens with FILE_SHARE_DELETE too.
+// renaming over it while it is open (replaceFile). os.Open leaves out
+// FILE_SHARE_DELETE, and while any handle lacks it the replacing rename fails
+// on Windows: a writer that has just rotated a refresh token would then lose
+// it. Node, which the 0.x releases run on, opens with FILE_SHARE_DELETE too.
 func openShared(name string) (*os.File, error) {
 	p, err := syscall.UTF16PtrFromString(name)
 	if err != nil {
