@@ -65,6 +65,8 @@ func (a *api) env(t *testing.T) map[string]string {
 		"MESHY_BASE_URL_V2": a.srv.URL + "/openapi/v2",
 		"MESHY_API_KEY":     "msy_test_key",
 		"MESHY_CONFIG_DIR":  t.TempDir(),
+		// Stored logins go to a key file, never the machine's keychain.
+		"MESHY_KEYRING": "file",
 	}
 }
 
@@ -528,5 +530,47 @@ func TestRecoveryCommandRunsAsPrinted(t *testing.T) {
 	refuse = false
 	if r := runEnv(t, env, args...); r.code != 0 || len(a.requests()) != 2 {
 		t.Errorf("after the release: exit %d after %d requests, want 0 after 2", r.code, len(a.requests()))
+	}
+}
+
+// API commands take their credential from the stored-credential resolver:
+// a stored login when MESHY_API_KEY is unset, and an explicit --profile
+// that MESHY_API_KEY would override is refused.
+func TestAPICommandsUseTheStoredCredential(t *testing.T) {
+	var auths []string
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		auths = append(auths, r.Header.Get("Authorization"))
+		if r.Method == "POST" {
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, createdTask)
+			return
+		}
+		io.WriteString(w, `{"balance":1}`)
+	})
+	env := a.env(t)
+	delete(env, "MESHY_API_KEY")
+	if r := runEnv(t, env, "auth", "login", "--with-key", "msy_stored_key_000000", "--format", "json"); r.code != 0 {
+		t.Fatalf("auth login: exit %d %s", r.code, r.stdout)
+	}
+	if r := runEnv(t, env, "balance", "get", "--format", "json"); r.code != 0 || auths[len(auths)-1] != "Bearer msy_stored_key_000000" {
+		t.Fatalf("balance get with the stored key: exit %d, sent %q", r.code, auths)
+	}
+
+	// The journal binds the create to the stored profile.
+	if r := runEnv(t, env, append(slices.Clone(remesh), "--operation-id", "op-stored")...); r.code != 0 {
+		t.Fatalf("create: exit %d %s", r.code, r.stdout)
+	}
+	r := runEnv(t, env, "operations", "show", "op-stored", "--format", "json")
+	stored := r.envelope(t)["result"].(map[string]any)["operation"].(map[string]any)["credential_fingerprint"]
+	env["MESHY_API_KEY"] = "msy_stored_key_000000"
+	r = runEnv(t, env, append(slices.Clone(remesh), "--operation-id", "op-stored")...)
+	if r.code != 2 || !strings.Contains(r.stdout, "credential") {
+		t.Errorf("the same key from the environment is another credential source: exit %d %s (stored fingerprint %v)", r.code, r.stdout, stored)
+	}
+
+	// MESHY_API_KEY set and an explicit --profile: refused, nothing sent.
+	n := len(auths)
+	if r := runEnv(t, env, "balance", "get", "--profile", "default", "--format", "json"); r.code != 2 || len(auths) != n {
+		t.Errorf("--profile overridden by MESHY_API_KEY: exit %d after %d new requests, want 2 after 0", r.code, len(auths)-n)
 	}
 }

@@ -37,6 +37,9 @@ type Executor struct {
 	Sleep func(context.Context, time.Duration) error
 	// Now replaces the clock of the operations journal when set (tests).
 	Now func() time.Time
+	// Base, when set, is where the v2 API base comes from, so that it and
+	// the credential come from one resolver; BaseURL(Getenv) otherwise.
+	Base func() (string, error)
 
 	client *http.Client
 }
@@ -47,7 +50,12 @@ func New(getenv func(string) string, profile string, log *slog.Logger) *Executor
 }
 
 // BaseURL is the v2 API base of this run.
-func (x *Executor) BaseURL() (string, error) { return BaseURL(x.Getenv) }
+func (x *Executor) BaseURL() (string, error) {
+	if x.Base != nil {
+		return x.Base()
+	}
+	return BaseURL(x.Getenv)
+}
 
 // Credential resolves the credential of this run.
 func (x *Executor) Credential(ctx context.Context) (credential.Credential, error) {
