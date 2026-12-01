@@ -453,12 +453,19 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, resul
 	if !ok || created.Submission.TaskID == nil {
 		return nil, warnings, fmt.Errorf("the create returned no task id to wait for: %v", result)
 	}
+	sub := created.Submission
+	id := *sub.TaskID
 	cred, err := x.Credential(ctx)
 	if err != nil {
-		return nil, warnings, err
+		// The task exists: keep its id, the submission and the commands
+		// that pick it up, so that nobody creates it again.
+		e := output.Classify(err)
+		e.Message += fmt.Sprintf(" (task %s was created and keeps running; `meshy tasks wait %s` waits for it)", id, id)
+		e.Result = &waitResult{TaskID: id, Submission: &sub, Next: nextFor(id)}
+		e.Warnings = append(warnings, e.Warnings...)
+		return nil, nil, e
 	}
-	sub := created.Submission
-	r, more, err := waitForTask(ctx, inv, x, cred, *sub.TaskID, budget, &sub)
+	r, more, err := waitForTask(ctx, inv, x, cred, id, budget, &sub)
 	warnings = append(warnings, more...)
 	if e, ok := errors.AsType[*output.Error](err); ok {
 		e.Warnings = append(warnings, e.Warnings...)

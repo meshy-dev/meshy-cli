@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/meshy-dev/meshy-cli/internal/credential"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
@@ -666,6 +668,57 @@ func TestCreateWaitFlags(t *testing.T) {
 		r = runMock(t, t.Context(), m, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait", "--dry-run", "--format", "json")
 		if r.code != 0 || field(r.envelope(t), "result.dry_run") != true || len(m.log()) != 0 {
 			t.Errorf("--wait --dry-run: exit %d, %s; want the plan and nothing sent", r.code, r.stdout)
+		}
+	})
+}
+
+// failAfter resolves the credential n times, then fails, as a keychain
+// locked between the create and the wait would.
+type failAfter struct {
+	credential.Resolver
+	n int
+}
+
+func (f *failAfter) Resolve(ctx context.Context, q credential.Query) (credential.Credential, error) {
+	if f.n == 0 {
+		return credential.Credential{}, errors.New("the keychain is locked")
+	}
+	f.n--
+	return f.Resolver.Resolve(ctx, q)
+}
+
+// A credential read that fails after the create still returns the task:
+// the caller must not create it again.
+func TestCreateWaitCredentialFailsAfterTheCreate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMockAPI()
+		m.mux.HandleFunc("POST /v2/rigging", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, task("PENDING", 0, ""))
+		})
+		saved := newExecutor
+		newExecutor = func(inv *Invocation) *exec.Executor {
+			x := saved(inv)
+			x.Credentials = &failAfter{Resolver: x.Credentials, n: 1}
+			return x
+		}
+		defer func() { newExecutor = saved }()
+		r := runMock(t, t.Context(), m, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait", "--format", "json")
+		env := r.envelope(t)
+		if r.code == 0 || field(env, "ok") != false {
+			t.Fatalf("exit %d, envelope %v; want a failure", r.code, env)
+		}
+		if field(env, "result.task_id") != taskID || field(env, "result.submission.task_id") != taskID || field(env, "result.submission.state") != "accepted" {
+			t.Errorf("result = %v, want the task id and the submission", field(env, "result"))
+		}
+		if field(env, "result.next.wait") != "meshy tasks wait "+taskID {
+			t.Errorf("result.next = %v, want the wait command", field(env, "result.next"))
+		}
+		if msg, _ := field(env, "error.message").(string); !strings.Contains(msg, taskID) {
+			t.Errorf("error.message = %q, want the task id in it", msg)
+		}
+		if got := m.log(); len(got) != 1 || !strings.HasPrefix(got[0], "POST /v2/rigging ") {
+			t.Errorf("requests = %v, want the create alone", got)
 		}
 	})
 }
