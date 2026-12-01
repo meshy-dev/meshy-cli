@@ -1,0 +1,45 @@
+{
+  "credentials.v2.json": {
+    "active_profile": "default",
+    "profiles": {
+      "default": {
+        "kind": "api_key",
+        "api_key": "msy_fixture_prod_api_key_0000000001",
+        "created_at": 1764460800000
+      },
+      "work": {
+        "kind": "oauth",
+        "access_token": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJmaXh0dXJlLXByb2QifQ.Zml4dHVyZS1wcm9k",
+        "refresh_token": "msy_rt_fixture_prod_0000000001",
+        "expires_at": 1764464400000,
+        "issued_at": 1764460800000,
+        "user_id": "user_fixture_prod",
+        "login_id": "00000000-0000-4000-8000-000000000001",
+        "region": "cn",
+        "account": { "name": "Fixture Prod", "email": "fixture-prod@example.com" },
+        "created_at": 1764460800000
+      }
+    }
+  },
+  "credentials.v2.dev.json": {
+    "active_profile": "staging",
+    "profiles": {
+      "default": {
+        "kind": "api_key",
+        "api_key": "msy_fixture_dev_api_key_0000000002",
+        "created_at": 1764547200000
+      },
+      "staging": {
+        "kind": "oauth",
+        "access_token": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJmaXh0dXJlLWRldiJ9.Zml4dHVyZS1kZXY",
+        "refresh_token": "msy_rt_fixture_dev_0000000002",
+        "expires_at": 1764550800000,
+        "issued_at": 1764547200000,
+        "user_id": "user_fixture_dev",
+        "login_id": "00000000-0000-4000-8000-000000000002",
+        "account": { "name": "Fixture Dev", "email": "fixture-dev@example.com" },
+        "created_at": 1764547200000
+      }
+    }
+  }
+}
