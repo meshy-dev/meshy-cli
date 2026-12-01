@@ -425,3 +425,31 @@ func TestInterop088ReadsMovedLegacyLogin(t *testing.T) {
 		t.Errorf("0.8.8 read %+v", got)
 	}
 }
+
+// 0.8.8's own parser reads the white-space cases as the table says.
+func TestInterop088EnvFileParser(t *testing.T) {
+	pkg := tsPackage(t)
+	texts := make([]string, len(envFileUnicodeCases))
+	for i, c := range envFileUnicodeCases {
+		texts[i] = c.text
+	}
+	in, _ := json.Marshal(texts)
+	c := exec.Command("node", script("envparse.mjs"), pkg)
+	c.Stdin = strings.NewReader(string(in))
+	out, err := c.Output()
+	if err != nil {
+		t.Fatalf("node envparse.mjs: %v", err)
+	}
+	var got []struct {
+		Key  string `json:"key"`
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil || len(got) != len(texts) {
+		t.Fatalf("0.8.8 answered %s (%v)", out, err)
+	}
+	for i, want := range envFileUnicodeCases {
+		if got[i].Key != want.key || got[i].Code != string(want.code) {
+			t.Errorf("%q: 0.8.8 gives key %q code %q; the table says key %q code %q", want.text, got[i].Key, got[i].Code, want.key, want.code)
+		}
+	}
+}
