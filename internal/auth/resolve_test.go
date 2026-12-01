@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -232,6 +233,44 @@ func TestParseEnvFile(t *testing.T) {
 			_, err := parseEnvFile(text, "keys.env")
 			if e, ok := errors.AsType[*output.Error](err); !ok || e.Code != code {
 				t.Errorf("parseEnvFile(%q) = %v; want code %s", text, err, code)
+			}
+		})
+	}
+}
+
+// envFileUnicodeCases are non-ASCII white space where 0.8.8's parser
+// (JavaScript's \s and trim) puts it; the outcomes are what 0.8.8 itself
+// returns (TestInterop088EnvFileParser checks them against it).
+var envFileUnicodeCases = []struct {
+	text string
+	key  string      // the key read, when code is empty
+	code output.Code // the error code otherwise
+}{
+	{"MESHY_API_KEY\u00a0=\u00a0msy_a", "msy_a", ""},
+	{"MESHY_API_KEY=msy_a\u00a0# note", "msy_a", ""},
+	{"export\u00a0MESHY_API_KEY=msy_a", "msy_a", ""},
+	{"MESHY_API_KEY='msy_a'\u00a0# c", "msy_a", ""},
+	{"\ufeffMESHY_API_KEY=msy_a", "msy_a", ""},
+	{"MESHY_API_KEY=msy_a\u3000", "msy_a", ""},
+	{"MESHY_API_KEY=\u2028msy_a", "msy_a", ""},
+	{"MESHY_API_KEY=msy_a\u0085", "msy_a\u0085", ""}, // U+0085 is not white space to JavaScript
+	{"MESHY_API_KEY=msy\u00a0a", "", output.CodeAuth},
+	{"MESHY_API_KEY=msy\ufeffa", "", output.CodeAuth},
+	{"MESHY_API_KEY='msy_a'\u00a0x", "", output.CodeUsage},
+}
+
+func TestParseEnvFileUnicodeWhiteSpace(t *testing.T) {
+	for _, c := range envFileUnicodeCases {
+		t.Run(fmt.Sprintf("%q", c.text), func(t *testing.T) {
+			got, err := parseEnvFile(c.text, "keys.env")
+			if c.code == "" {
+				if err != nil || got != c.key {
+					t.Errorf("parseEnvFile = %q, %v; want %q", got, err, c.key)
+				}
+				return
+			}
+			if e, ok := errors.AsType[*output.Error](err); !ok || e.Code != c.code {
+				t.Errorf("parseEnvFile = %q, %v; want code %s", got, err, c.code)
 			}
 		})
 	}

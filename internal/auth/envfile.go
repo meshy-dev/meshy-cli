@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"unicode"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
@@ -26,11 +25,17 @@ const envFileMaxBytes = 64 * 1024
 
 const envFileKey = APIKeyEnv
 
+// jsSpace is JavaScript's \s, which 0.x's parser uses: RE2's \s is ASCII
+// only, so a no-break space or a byte-order mark around "=", before a "#"
+// or inside a key would read differently without it.
+const jsSpace = `[\t\n\v\f\r \x{00a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]`
+
 var (
-	envAssignment = regexp.MustCompile(`^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$`)
+	envAssignment = regexp.MustCompile(`^(?:export` + jsSpace + `+)?([A-Za-z_][A-Za-z0-9_]*)` + jsSpace + `*=` + jsSpace + `*(.*)$`)
 	envLineBreak  = regexp.MustCompile(`\r?\n|\r`)
 	envExpansion  = regexp.MustCompile("\\$\\{|\\$\\(|`|\\$[A-Za-z_]")
-	envComment    = regexp.MustCompile(`\s#`)
+	envComment    = regexp.MustCompile(jsSpace + `#`)
+	envAnySpace   = regexp.MustCompile(jsSpace)
 )
 
 // parseEnvFile returns the MESHY_API_KEY a file assigns, or "" when it
@@ -57,7 +62,7 @@ func parseEnvFile(text, path string) (string, error) {
 				return "", invalid(i+1, "has an unterminated "+q+" quote")
 			}
 			value = rest[1 : end+1]
-			if trailing := strings.TrimSpace(rest[end+2:]); trailing != "" && !strings.HasPrefix(trailing, "#") {
+			if trailing := jsTrim(rest[end+2:]); trailing != "" && !strings.HasPrefix(trailing, "#") {
 				return "", invalid(i+1, "has unexpected text after the closing quote")
 			}
 		} else {
@@ -76,7 +81,7 @@ func parseEnvFile(text, path string) (string, error) {
 		if envExpansion.MatchString(value) {
 			return "", output.Errorf(output.CodeAuth, "%s: %s contains shell expansion syntax; env files are never evaluated, so write the literal key", path, envFileKey)
 		}
-		if strings.ContainsAny(value, " \t\n\v\f\r") {
+		if envAnySpace.MatchString(value) {
 			return "", output.Errorf(output.CodeAuth, "%s: %s contains whitespace; quote the value or remove the stray text", path, envFileKey)
 		}
 		apiKey = value
@@ -85,10 +90,10 @@ func parseEnvFile(text, path string) (string, error) {
 }
 
 // jsTrim trims what JavaScript's String.prototype.trim does, which 0.x
-// applies to every line: Unicode white space and the byte-order mark, so a
-// file saved with a BOM (Windows PowerShell 5.1 writes one) reads the same.
+// applies to every line: the characters of jsSpace, so a file saved with a
+// BOM (Windows PowerShell 5.1 writes one) reads the same.
 func jsTrim(s string) string {
-	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
+	return strings.TrimFunc(s, func(r rune) bool { return envAnySpace.MatchString(string(r)) })
 }
 
 // loadEnvFile reads, checks and parses an --api-key-file. Anything other
