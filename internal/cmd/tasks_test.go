@@ -14,7 +14,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
@@ -147,7 +146,8 @@ func (m *mockAPI) log() []string {
 	return slices.Clone(m.requests)
 }
 
-// runMock runs the CLI against h with an API key and a fresh config dir.
+// runMock runs the CLI's entry point, Execute, against h with an API key and
+// a fresh config dir, so the tests also prove Execute registers the commands.
 func runMock(t *testing.T, ctx context.Context, h http.Handler, args ...string) run {
 	t.Helper()
 	env := map[string]string{
@@ -162,17 +162,13 @@ func runMock(t *testing.T, ctx context.Context, h http.Handler, args ...string) 
 		return x
 	}
 	defer func() { newExecutor = saved }()
-	cat, err := catalog.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
 	var out, errOut bytes.Buffer
-	code := execute(ctx, Options{
+	code := Execute(ctx, Options{
 		Args:   args,
 		Stdout: &out,
 		Stderr: &errOut,
 		Getenv: func(k string) string { return env[k] },
-	}, append(builtins(), apiCommands(cat)...)...)
+	})
 	return run{code, out.String(), errOut.String()}
 }
 
