@@ -345,14 +345,16 @@ func TestFlagValues(t *testing.T) {
 func TestFlagValueErrors(t *testing.T) {
 	env := map[string]string{"MESHY_CONFIG_DIR": t.TempDir()}
 	cases := map[string][]string{
-		"a word for a number":  {"rigging", "create", "--model-url", "u", "--height-meters", "tall"},
-		"bad JSON object":      {"animations", "create", "--rig-task-id", "r", "--post-process", "{"},
-		"bad JSON array":       {"convert", "create", "--model-url", "u", "--target-formats", "[glb"},
-		"two exclusive fields": {"rigging", "create", "--model-url", "u", "--input-task-id", "t"},
-		"missing argument":     {"tasks", "get"},
-		"blank operation id":   {"remesh", "create", "--model-url", "u", "--operation-id", " "},
-		"null for a number":    {"print", "analyze", "create", "--model-url", "u", "--intended-print-height-mm", "null"},
-		"null for an integer":  {"animations", "create", "--rig-task-id", "r", "--action-id", "null"},
+		"a word for a number":       {"rigging", "create", "--model-url", "u", "--height-meters", "tall"},
+		"bad JSON object":           {"animations", "create", "--rig-task-id", "r", "--post-process", "{"},
+		"bad JSON array":            {"convert", "create", "--model-url", "u", "--target-formats", "[glb"},
+		"two exclusive fields":      {"rigging", "create", "--model-url", "u", "--input-task-id", "t"},
+		"missing argument":          {"tasks", "get"},
+		"blank operation id":        {"remesh", "create", "--model-url", "u", "--operation-id", " "},
+		"operation id with a space": {"remesh", "create", "--model-url", "u", "--operation-id", "draft batch"},
+		"operation id like a flag":  {"remesh", "create", "--model-url", "u", "--operation-id=-batch"},
+		"null for a number":         {"print", "analyze", "create", "--model-url", "u", "--intended-print-height-mm", "null"},
+		"null for an integer":       {"animations", "create", "--rig-task-id", "r", "--action-id", "null"},
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -492,5 +494,39 @@ func TestGeneratedCommands(t *testing.T) {
 				t.Errorf("%s: flag --%s is not reserved under cli_flags in overlay/cli.yaml", c.Name(), f.Name)
 			}
 		})
+	}
+}
+
+// The recovery of a create refused under --operation-id is a command that
+// releases the id when run exactly as printed.
+func TestRecoveryCommandRunsAsPrinted(t *testing.T) {
+	refuse := true
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		if refuse {
+			w.Header().Set("Retry-After", "2")
+			w.WriteHeader(http.StatusTooManyRequests)
+			io.WriteString(w, `{"type":"rate_limited","code":"rate_limit_exceeded","message":"slow down","doc_url":null}`)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, createdTask)
+	})
+	env := a.env(t)
+	args := append(slices.Clone(remesh), "--operation-id", "batch_2026.12-01")
+	r := runEnv(t, env, args...)
+	if r.code != 6 {
+		t.Fatalf("exit %d, want 6", r.code)
+	}
+	command := r.envelope(t)["error"].(map[string]any)["recovery"].(map[string]any)["command"].(string)
+	words := strings.Fields(command)
+	if len(words) < 2 || words[0] != "meshy" {
+		t.Fatalf("recovery command %q", command)
+	}
+	if r := runEnv(t, env, append(words[1:], "--format", "json")...); r.code != 0 {
+		t.Fatalf("%s: exit %d\n%s", command, r.code, r.stdout)
+	}
+	refuse = false
+	if r := runEnv(t, env, args...); r.code != 0 || len(a.requests()) != 2 {
+		t.Errorf("after the release: exit %d after %d requests, want 0 after 2", r.code, len(a.requests()))
 	}
 }

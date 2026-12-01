@@ -337,3 +337,26 @@ func TestBeginRefusesAnIDThatSharesAnotherOnesFile(t *testing.T) {
 		t.Errorf("the first record was replaced: %+v %v", rec, err)
 	}
 }
+
+func TestCheckID(t *testing.T) {
+	cases := map[string]bool{
+		"op-1":                                 true,
+		"batch_2026.12-01":                     true,
+		"_x":                                   true,
+		"0193a1b2-0000-7000-8000-000000000001": true,
+		strings.Repeat("a", 120):               true,
+		strings.Repeat("a", 121):               false,
+		"":                                     false,
+		"draft batch":                          false,
+		"-batch":                               false,
+		".hidden":                              false,
+		"a/b":                                  false,
+		"a$b":                                  false,
+		"é":                                    false,
+	}
+	for id, ok := range cases {
+		if err := CheckID(id); (err == nil) != ok {
+			t.Errorf("CheckID(%q) = %v, want ok=%v", id, err, ok)
+		}
+	}
+}

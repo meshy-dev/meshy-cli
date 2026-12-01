@@ -454,6 +454,20 @@ var (
 	windowsReserved = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$`)
 )
 
+// idPattern is what a new operation id may be: it is its own file name, a
+// single shell word, and not an option, so the commands the CLI prints with
+// it run as printed.
+var idPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,119}$`)
+
+// CheckID refuses an operation id a create may not start under. Records
+// the 0.x releases wrote under other ids can still be shown and resolved.
+func CheckID(id string) error {
+	if !idPattern.MatchString(id) {
+		return fmt.Errorf("%q is not a valid operation id: use 1 to 120 letters, digits, '.', '_' or '-', starting with a letter, digit or '_'", id)
+	}
+	return nil
+}
+
 // fileSegment is the file name of an operation id, the way the 0.x
 // releases derive it, so both find the same file. It is lossy: two ids can
 // share one, which read tells apart by the operation_id inside.
