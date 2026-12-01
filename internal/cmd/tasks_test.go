@@ -672,8 +672,8 @@ func TestCreateWaitFlags(t *testing.T) {
 	})
 }
 
-// failAfter resolves the credential n times, then fails, as a keychain
-// locked between the create and the wait would.
+// failAfter resolves the credential n times, then fails, as a credential
+// file that became unreadable between the create and the wait would.
 type failAfter struct {
 	credential.Resolver
 	n int
@@ -681,7 +681,7 @@ type failAfter struct {
 
 func (f *failAfter) Resolve(ctx context.Context, q credential.Query) (credential.Credential, error) {
 	if f.n == 0 {
-		return credential.Credential{}, errors.New("the keychain is locked")
+		return credential.Credential{}, errors.New("open key file: permission denied")
 	}
 	f.n--
 	return f.Resolver.Resolve(ctx, q)
