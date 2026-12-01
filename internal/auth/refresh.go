@@ -19,8 +19,11 @@ import (
 // back after a short grace period, and several agents running the CLI at
 // once is the normal case. So a refresh happens rarely, only under the
 // credentials file's lock (the one the 0.x releases take), only from what
-// the file holds at that moment, and its result is written before the lock
-// is released. A refresh token the server refuses is never sent again.
+// the file holds at that moment, only to the site that issued the login,
+// only when the file can be written, and its result is written before the
+// lock is released. A refresh token the server refuses is not sent again:
+// the file records the refusal (unless that very write fails, which is
+// reported).
 
 // maxRefreshSkew is how far ahead of expiry a login is refreshed.
 const maxRefreshSkew = 30 * time.Minute
