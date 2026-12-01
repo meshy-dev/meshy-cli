@@ -6,9 +6,15 @@ name: ci
 #
 # Branch protection should require the `ci` job (not the individual legs) — that
 # context stays stable when the Node matrix changes.
+#
+# These are the TypeScript CLI's checks, which ships from main. On the Go
+# branch (refactor) package.json is the Go CLI's npm package, so this
+# workflow runs only for pull requests into main; go.yml checks the Go CLI
+# and installs its npm packages.
 
 on:
   pull_request:
+    branches: [main]
   push:
     branches: [main]
 

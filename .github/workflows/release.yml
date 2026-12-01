@@ -1,70 +1,149 @@
 name: release
 
-# Manual npm publish. Run it by hand from the Actions tab ("Run workflow") —
-# there is no tag-driven trigger, so a push or tag never publishes on its own.
-# It typechecks, tests, builds, and publishes `meshy-cli` plus its scoped alias
-# `@meshy-ai/cli` at whatever version package.json currently declares.
+# Manual release of the Go CLI. Run it by hand from the Actions tab ("Run
+# workflow") on the branch to release; a push or a tag never publishes on its
+# own. It releases the version in package.json:
 #
-# No npm token is stored anywhere: both packages publish through npm trusted
-# publishing (GitHub OIDC), with provenance. On npmjs.com each package trusts
-# meshy-dev/meshy-cli, this workflow file (release.yml) and the `release`
-# environment, which only `main` may deploy to. Renaming the file or the
-# environment breaks publishing until both npm settings are recreated.
+# 1. npm: one package per platform (@meshy-ai/cli-<platform>-<arch>, holding
+#    that platform's binary), then meshy-cli and its scoped alias
+#    @meshy-ai/cli, which name those packages as optional dependencies so npm
+#    installs the one matching the machine. A prerelease version
+#    (1.0.0-beta.0) goes to the `next` dist-tag and leaves `latest` alone; a
+#    release version goes to `latest`, and only from main.
+# 2. GitHub: release v<version> at the commit that was built, with an archive
+#    per platform, checksums.txt and their build provenance.
+#
+# Each publish skips what already exists, so a rerun after a partial release
+# resumes it; an existing v<version> tag on another commit stops the run.
+#
+# No npm token is stored anywhere: every package publishes through npm
+# trusted publishing (GitHub OIDC), with provenance. On npmjs.com each package
+# trusts meshy-dev/meshy-cli, this workflow file (release.yml) and the
+# `release` environment, whose deployment branches decide which branches may
+# release. Renaming the file or the environment breaks publishing until every
+# package's npm setting is recreated.
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
-  publish:
+  plan:
     runs-on: ubuntu-latest
-    environment: release
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      dist-tag: ${{ steps.plan.outputs.dist-tag }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Version and dist-tag
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          case "$version" in
+            *-*) dist_tag=next ;;
+            *) dist_tag=latest ;;
+          esac
+          if [ "$dist_tag" = latest ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::$version is a release version, which publishes as latest and only from main"
+            exit 1
+          fi
+          if tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/v$version" --jq .sha 2> /dev/null)" \
+            && [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::v$version already tags $tagged, not $GITHUB_SHA; bump the version in package.json"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "dist-tag=$dist_tag" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version as $dist_tag from $GITHUB_REF ($GITHUB_SHA)"
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - run: go vet ./...
+      - run: go test ./...
+
+  build:
+    needs: plan
+    uses: ./.github/workflows/package.yml
+
+  npm:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
 
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
 
-      # Keep release compatible with the enterprise Actions allow-list while
-      # still using the pnpm version pinned in package.json.
-      - run: corepack enable
-
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run typecheck
-      - run: pnpm test
-      - run: pnpm run build
-
-      - name: Built dist reports the package.json version
-        run: |
-          test "$(node dist/index.js --version)" = "$(node -p "require('./package.json').version")"
-
       # Trusted publishing needs npm 11.5.1 or newer.
       - run: npm install -g npm@^11.5.1
 
-      # Both publish steps skip versions that already exist on the registry,
-      # so re-running the workflow after a half-published release (e.g. the
-      # unscoped package went out but the alias failed on its npm setup)
-      # resumes at the missing package instead of erroring on the first.
-      - name: Publish meshy-cli
+      # Platform packages first: meshy-cli names each of them at this exact
+      # version, so it must not reach the registry before they do.
+      - name: Publish
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          DIST_TAG: ${{ needs.plan.outputs.dist-tag }}
         run: |
-          v="$(node -p "require('./package.json').version")"
-          if npm view "meshy-cli@$v" version >/dev/null 2>&1; then
-            echo "meshy-cli@$v already published — skipping"
-          else
-            npm publish --access public
-          fi
+          publish() {
+            name="$(tar -xzOf "$1" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name')"
+            if npm view "$name@$VERSION" version > /dev/null 2>&1; then
+              echo "$name@$VERSION already published, skipping"
+            else
+              npm publish "$1" --access public --tag "$DIST_TAG"
+            fi
+          }
+          for tarball in packages/tarballs/platforms/*.tgz; do
+            publish "$tarball"
+          done
+          publish "packages/tarballs/meshy-cli-$VERSION.tgz"
+          publish "packages/tarballs/meshy-ai-cli-$VERSION.tgz"
 
-      - name: Publish scoped alias @meshy-ai/cli (same version)
+  github:
+    needs: [plan, npm]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
+
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: packages/release/*
+
+      - name: Create the release and attach the archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          DIST_TAG: ${{ needs.plan.outputs.dist-tag }}
         run: |
-          npm pkg set name="@meshy-ai/cli"
-          v="$(node -p "require('./package.json').version")"
-          if npm view "@meshy-ai/cli@$v" version >/dev/null 2>&1; then
-            echo "@meshy-ai/cli@$v already published — skipping"
-          else
-            npm publish --access public
+          tag="v$VERSION"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            prerelease=()
+            if [ "$DIST_TAG" = next ]; then prerelease=(--prerelease); fi
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "$tag" "${prerelease[@]}" \
+              --notes "Install with \`npm install -g meshy-cli@$DIST_TAG\`, or download the archive for your platform and check it against checksums.txt."
           fi
+          gh release upload "$tag" packages/release/* --repo "$GITHUB_REPOSITORY" --clobber
