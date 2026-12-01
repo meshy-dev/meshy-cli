@@ -31,6 +31,9 @@ type CreateResult struct {
 // createdTask is the part of a create response the CLI reads.
 type createdTask struct {
 	ID string `json:"id"`
+	// Result is the task id too. Text to 3D sends it alongside id, and on
+	// its own in a 202 that predates the v2 task object.
+	Result string `json:"result"`
 }
 
 // create sends a POST exactly once: it journals the request, sends it, and
@@ -138,19 +141,24 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 		return nil, nil, unknownState(fmt.Sprintf("HTTP %d", resp.Status), resp, nil)
 	}
 	var task createdTask
-	if err := json.Unmarshal(resp.Body, &task); err != nil || strings.TrimSpace(task.ID) == "" {
+	err = json.Unmarshal(resp.Body, &task)
+	taskID := strings.TrimSpace(task.ID)
+	if taskID == "" {
+		taskID = strings.TrimSpace(task.Result)
+	}
+	if err != nil || taskID == "" {
 		return nil, nil, unknownState(fmt.Sprintf("the %d response holds no task id: %s", resp.Status, clip(string(resp.Body), 200)), &Response{Status: resp.Status}, err)
 	}
 
 	requestID := resp.Header.Get("X-Request-Id")
-	sub := operations.Submission{State: operations.Accepted, OperationID: id, TaskID: &task.ID, RequestID: optional(requestID)}
-	if _, err := store.Update(id, operations.Patch{State: operations.Accepted, TaskID: task.ID, RequestID: requestID, HTTPStatus: resp.Status}); err != nil {
+	sub := operations.Submission{State: operations.Accepted, OperationID: id, TaskID: &taskID, RequestID: optional(requestID)}
+	if _, err := store.Update(id, operations.Patch{State: operations.Accepted, TaskID: taskID, RequestID: requestID, HTTPStatus: resp.Status}); err != nil {
 		// The server has the task; its id must survive. A local write
 		// failure is local_io, never an unknown submission.
 		return nil, nil, &output.Error{
 			Code:    output.CodeLocalIO,
-			Message: fmt.Sprintf("task %s was created, but the operation journal could not be updated: %v", task.ID, err),
-			Hint:    fmt.Sprintf("The journal still says started; once it is writable, record the task with: meshy operations resolve %s --task-id %s", id, task.ID),
+			Message: fmt.Sprintf("task %s was created, but the operation journal could not be updated: %v", taskID, err),
+			Hint:    fmt.Sprintf("The journal still says started; once it is writable, record the task with: meshy operations resolve %s --task-id %s", id, taskID),
 			Result:  CreateResult{Task: resp.Body, Submission: sub},
 			Err:     err,
 		}

@@ -297,8 +297,15 @@ func TestLock(t *testing.T) {
 		if e := outErr(t, err); e.Code != output.CodeLocalIO || !strings.Contains(e.Message, lock) {
 			t.Fatalf("error %+v", e)
 		}
-		if _, err := s.Read("op-held"); outErr(t, err).Code != output.CodeNotFound {
-			t.Error("a record was written without the lock")
+		if _, err := os.Stat(filepath.Join(s.Root, "op-held.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("a record was written without the lock: %v", err)
+		}
+		// Readers wait for the lock too.
+		if _, _, err := s.List(); outErr(t, err).Code != output.CodeLocalIO {
+			t.Errorf("List did not wait for the lock: %v", err)
+		}
+		if _, err := s.Read("op-stale"); outErr(t, err).Code != output.CodeLocalIO {
+			t.Errorf("Read did not wait for the lock: %v", err)
 		}
 	})
 }
@@ -358,5 +365,62 @@ func TestCheckID(t *testing.T) {
 		if err := CheckID(id); (err == nil) != ok {
 			t.Errorf("CheckID(%q) = %v, want ok=%v", id, err, ok)
 		}
+	}
+}
+
+// Even when two processes both believe they hold the lock (both broke the
+// same stale lock), only one can put a new record in place; the other is
+// refused before it sends anything.
+func TestCreateNeverReplacesARecord(t *testing.T) {
+	s := newStore(t)
+	rec := &Record{SchemaVersion: schemaVersion, OperationID: "op-1", State: Started}
+	path := filepath.Join(s.Root, "op-1.json")
+	if err := s.create(path, rec); err != nil {
+		t.Fatal(err)
+	}
+	other := *rec
+	other.State = Accepted
+	if err := s.create(path, &other); !errors.Is(err, errExists) {
+		t.Fatalf("second create: %v, want errExists", err)
+	}
+	if got, _ := readFile(path); got.State != Started {
+		t.Errorf("the record was replaced: %+v", got)
+	}
+	entries, _ := os.ReadDir(s.Root)
+	if len(entries) != 1 {
+		t.Errorf("left behind %d files, want only the record", len(entries))
+	}
+}
+
+func TestReadingAJournalThatWasNeverWrittenCreatesNothing(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "operations")
+	s := &Store{Root: root}
+	if recs, _, err := s.List(); err != nil || len(recs) != 0 {
+		t.Fatalf("%v %v", recs, err)
+	}
+	if _, err := s.Read("op"); outErr(t, err).Code != output.CodeNotFound {
+		t.Errorf("read: %v", err)
+	}
+	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("reading created the journal: %v", err)
+	}
+}
+
+func TestBeginLosesTheRaceToAnotherProcess(t *testing.T) {
+	s := newStore(t)
+	other := &Store{Root: s.Root, PID: 7, Now: s.Now}
+	s.beforeCreate = func() {
+		// The other process writes the same id, bypassing the lock the
+		// way a second taker of a stale lock would.
+		if err := other.create(other.path("op-1"), &Record{SchemaVersion: schemaVersion, OperationID: "op-1", State: Started, PID: 7}); err != nil {
+			t.Error(err)
+		}
+	}
+	_, _, err := s.Begin("op-1", ident)
+	if e := outErr(t, err); e.Code != output.CodeOperationConflict || !strings.Contains(e.Message, "nothing was submitted") {
+		t.Fatalf("error %+v", e)
+	}
+	if rec, _ := readFile(s.path("op-1")); rec.PID != 7 {
+		t.Errorf("the other process's record was replaced: %+v", rec)
 	}
 }

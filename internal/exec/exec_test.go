@@ -765,3 +765,66 @@ func TestAcceptedButTheJournalCannotRecordIt(t *testing.T) {
 		t.Errorf("%d requests, want 1", n)
 	}
 }
+
+// Text to 3D can answer a create with {"result": "<id>"} alone: the task
+// exists, and its id is recorded.
+func TestCreateAcceptsATaskIDInResult(t *testing.T) {
+	f := newFake(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, `{"result":"0193a1b2-0000-7000-8000-000000000003"}`)
+	})
+	x, _ := f.executor(t, nil)
+	req := catalog.Request{Body: map[string]any{"mode": "preview", "prompt": "a lamp"}}
+	res, _, err := x.Run(t.Context(), command(t, "text-to-3d", "create"), req, Options{OperationID: "op-t3d"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sub := res.(CreateResult).Submission; sub.State != operations.Accepted || *sub.TaskID != "0193a1b2-0000-7000-8000-000000000003" {
+		t.Fatalf("submission %+v", sub)
+	}
+	res, _, err = x.Run(t.Context(), command(t, "text-to-3d", "create"), req, Options{OperationID: "op-t3d"})
+	if err != nil || *res.(CreateResult).Submission.TaskID != "0193a1b2-0000-7000-8000-000000000003" || len(f.requests()) != 1 {
+		t.Errorf("replay: %+v %v after %d requests", res, err, len(f.requests()))
+	}
+}
+
+// truncated429 answers with a 429 whose body breaks off before its
+// declared length.
+func truncated429(w http.ResponseWriter, r *http.Request, n int) {
+	conn, buf, err := w.(http.Hijacker).Hijack()
+	if err != nil {
+		return
+	}
+	buf.WriteString("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120\r\nContent-Type: application/json\r\nContent-Length: 200\r\n\r\n{\"type\":\"rate_")
+	buf.Flush()
+	conn.Close()
+}
+
+// The status line of a refusal stands when its body breaks off: a GET does
+// not retry past the Retry-After limit, and a create is rejected, not of
+// unknown outcome.
+func TestARefusalWhoseBodyBreaksOff(t *testing.T) {
+	t.Run("GET", func(t *testing.T) {
+		f := newFake(t, truncated429)
+		x, slept := f.executor(t, nil)
+		_, _, err := x.Run(t.Context(), command(t, "balance", "get"), catalog.Request{}, Options{})
+		e := asError(t, err)
+		if e.Code != output.CodeRateLimit || e.HTTPStatus != 429 || e.Details.(map[string]any)["retry_after_seconds"] != 120 {
+			t.Errorf("error %+v", e)
+		}
+		if n := len(f.requests()); n != 1 || len(*slept) != 0 {
+			t.Errorf("%d requests, %d waits; want 1 and 0", n, len(*slept))
+		}
+	})
+	t.Run("create", func(t *testing.T) {
+		f := newFake(t, truncated429)
+		x, _ := f.executor(t, nil)
+		_, _, err := x.Run(t.Context(), command(t, "rigging", "create"), rigRequest("https://example.com/a.glb"), Options{})
+		if e := asError(t, err); e.Code != output.CodeRateLimit || e.Result.(CreateResult).Submission.State != operations.Rejected {
+			t.Errorf("error %+v", e)
+		}
+		if recs := journal(t, x); recs[0].State != operations.Rejected {
+			t.Errorf("journal %+v", recs[0])
+		}
+	})
+}
