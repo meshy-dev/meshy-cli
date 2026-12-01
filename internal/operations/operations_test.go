@@ -446,6 +446,12 @@ func TestUpdateAndReleaseWhileAReaderHasTheRecordOpen(t *testing.T) {
 	if _, err := s.Update("op-1", Patch{State: Unknown}); err != nil {
 		t.Fatalf("update with a reader open: %v", err)
 	}
+	// The update put a new file in place; hold that one for the release.
+	current, err := openShared(s.path("op-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer current.Close()
 	if _, err := s.Resolve("op-1", "", false); err != nil {
 		t.Fatalf("release with a reader open: %v", err)
 	}
