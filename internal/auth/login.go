@@ -65,7 +65,7 @@ func (r *Resolver) Revoke(ctx context.Context, siteBase string, store *Store, na
 	if token == "" {
 		return false, nil
 	}
-	base, err := issuerBase(siteBase, name, p, secrets.AccessToken)
+	base, err := r.issuerBase(siteBase, name, p, secrets.AccessToken)
 	if err != nil {
 		return false, err
 	}

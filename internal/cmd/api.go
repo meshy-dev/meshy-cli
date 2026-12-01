@@ -26,9 +26,10 @@ func newAPICommand() *cobra.Command {
 		Long: "Send one request to the v2 API with the run's credential and print the response body.\n\n" +
 			"The path is the one the API reference names, query string included (/v2/tasks?page_size=5);\n" +
 			"the /openapi/v2/… form of a Location header works too. The request goes out once, as given:\n" +
-			"no validation, no retry and no operations journal. The one exception: a 401 to a stored OAuth\n" +
-			"login is sent again once, with the token another process refreshed meanwhile (a 401 is answered\n" +
-			"before the API acts on a request). A POST whose outcome is unknown (no response\n" +
+			"no validation, no retry and no operations journal. The one exception: a 401 to an OAuth login,\n" +
+			"stored or handed over by a host app (DSH_MESHY_CREDENTIAL) of the stored login, is sent again\n" +
+			"once with the token another process refreshed meanwhile (a 401 is answered before the API acts\n" +
+			"on a request). A POST whose outcome is unknown (no response\n" +
 			"once it was sent, or a status that is neither 2xx nor 4xx) fails with submission_unknown, exit 10:\n" +
 			"it may have created a task, so check before sending it again.",
 		Example: "  meshy api GET /v2/balance\n" +

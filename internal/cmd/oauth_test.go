@@ -420,20 +420,41 @@ func TestAuthLogoutKeepsALoginSavedMeanwhile(t *testing.T) {
 	}
 }
 
-// After the server stopped accepting a China-site login, the way back is a
-// login of that profile on that site.
-func TestRecoveryFromAMarkedChinaLogin(t *testing.T) {
-	e := newAuthEnv(t)
-	if _, err := e.store(t).SaveProfile(t.Context(), "cn-work", auth.Profile{Kind: auth.KindOAuth, LoginID: "l", Region: "cn",
-		NeedsLoginAt: 1, NeedsLoginReason: "invalid_grant"}); err != nil {
-		t.Fatal(err)
+// After the server stopped accepting a stored login, the way back is a
+// login of that profile on that site, whichever profile is active.
+func TestRecoveryFromAMarkedLogin(t *testing.T) {
+	cases := map[string]struct {
+		profile, region, baseURL string
+		wantCommand, wantHint    string
+	}{
+		"a China-site login":           {"cn-work", "cn", "", "meshy auth login --profile cn-work --region cn", "Run: meshy auth login --profile cn-work --region cn"},
+		"a global login, China active": {"global-work", "", "", "meshy auth login --profile global-work --region global", "Run: meshy auth login --profile global-work --region global"},
+		"a base that would override the region": {"global-work", "", "https://api.meshy.cn/openapi/v2",
+			"meshy auth login --profile global-work --region global", "Unset MESHY_BASE_URL_V2, then run: meshy auth login --profile global-work --region global"},
 	}
-	r, env := e.run(t, "auth", "status", "--profile", "cn-work")
-	errBody, _ := env["error"].(map[string]any)
-	recovery, _ := errBody["recovery"].(map[string]any)
-	details, _ := errBody["details"].(map[string]any)
-	if r.code != output.ExitAuth || recovery["command"] != "meshy auth login --profile cn-work --region cn" || details["oauth_error"] != "invalid_grant" {
-		t.Errorf("exit %d, error %v", r.code, errBody)
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newAuthEnv(t)
+			store := e.store(t)
+			if _, err := store.SaveProfile(t.Context(), c.profile, auth.Profile{Kind: auth.KindOAuth, LoginID: "l", Region: c.region,
+				NeedsLoginAt: 1, NeedsLoginReason: "invalid_grant"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.SaveProfile(t.Context(), "active-cn", auth.Profile{Kind: auth.KindAPIKey, APIKey: "msy_active_cn_00000000", Region: "cn"}); err != nil {
+				t.Fatal(err)
+			}
+			if c.baseURL != "" {
+				e["MESHY_BASE_URL_V2"] = c.baseURL
+			}
+			r, env := e.run(t, "auth", "status", "--profile", c.profile)
+			errBody, _ := env["error"].(map[string]any)
+			recovery, _ := errBody["recovery"].(map[string]any)
+			details, _ := errBody["details"].(map[string]any)
+			hint, _ := errBody["hint"].(string)
+			if r.code != output.ExitAuth || recovery["command"] != c.wantCommand || !strings.HasPrefix(hint, c.wantHint) || details["oauth_error"] != "invalid_grant" {
+				t.Errorf("exit %d, error %v", r.code, errBody)
+			}
+		})
 	}
 }
 

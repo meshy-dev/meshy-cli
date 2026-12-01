@@ -405,18 +405,20 @@ func TestNoRefreshOfALoginOfUnknownOrigin(t *testing.T) {
 
 func TestIssuerBase(t *testing.T) {
 	cases := map[string]struct {
-		site, region, token, want string
+		site, path, region, token, want string
 	}{
-		"the token's issuer, not the site in use":          {"https://api.meshy.cn/openapi/v2", "", oauthtest.MintFor("https://api.meshy.ai", "a"), "https://api.meshy.ai"},
-		"a non-production issuer":                          {"https://api.example.com/openapi/v2", "", oauthtest.MintFor("https://auth.example.org", "a"), "https://auth.example.org"},
-		"no issuer, production: the login's own region":    {"https://api.meshy.ai/openapi/v2", "cn", "opaque", "https://api.meshy.cn/openapi/v2"},
-		"no issuer, production, global region":             {"https://api.meshy.cn/openapi/v2", "", "opaque", "https://api.meshy.ai/openapi/v2"},
-		"no issuer, non-production: refused (empty)":       {"https://api.example.com/openapi/v2", "", "opaque", ""},
-		"an issuer that is not a web origin: as no issuer": {"https://api.example.com/openapi/v2", "", oauthtest.MintFor("file:///etc", "a"), ""},
+		"the token's issuer, not the site in use":             {"https://api.meshy.cn/openapi/v2", "", "", oauthtest.MintFor("https://api.meshy.ai", "a"), "https://api.meshy.ai"},
+		"a non-production issuer":                             {"https://api.example.com/openapi/v2", "", "", oauthtest.MintFor("https://auth.example.org", "a"), "https://auth.example.org"},
+		"no issuer, production file: the login's own region":  {"https://api.meshy.ai/openapi/v2", "", "cn", "opaque", "https://api.meshy.cn/openapi/v2"},
+		"no issuer, production file, global region":           {"https://api.meshy.cn/openapi/v2", "", "", "opaque", "https://api.meshy.ai/openapi/v2"},
+		"no issuer, non-production: refused (empty)":          {"https://api.example.com/openapi/v2", "", "", "opaque", ""},
+		"no issuer, a shared MESHY_CREDENTIALS_PATH: refused": {"https://api.meshy.ai/openapi/v2", "/shared/credentials.json", "", "opaque", ""},
+		"an issuer that is not a web origin: as no issuer":    {"https://api.example.com/openapi/v2", "", "", oauthtest.MintFor("file:///etc", "a"), ""},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			got, err := issuerBase(c.site, "default", &Profile{Region: c.region}, c.token)
+			r := NewResolver(mapEnv(map[string]string{CredentialsPathEnv: c.path}), "", "")
+			got, err := r.issuerBase(c.site, "default", &Profile{Region: c.region}, c.token)
 			if got != c.want || (c.want == "") != (err != nil) {
 				t.Errorf("issuerBase = %q, %v; want %q", got, err, c.want)
 			}

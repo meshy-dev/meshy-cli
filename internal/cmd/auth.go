@@ -364,7 +364,7 @@ func newAuthLogoutCommand() *cobra.Command {
 				warnings = append(warnings, output.Warning{Code: "revoke_skipped", Message: fmt.Sprintf(
 					"the credentials file could not be read (%s): it is deleted, but no login in it was revoked on the server", output.Classify(readErr).Message)})
 			}
-			deleted, kept, err := store.DeleteLogins(ctx, f)
+			deleted, kept, err := store.DeleteLogins(ctx, f, readErr != nil)
 			if err != nil {
 				return nil, warnings, err
 			}

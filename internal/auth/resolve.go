@@ -420,7 +420,7 @@ func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *
 		return nil, AuthRequired()
 	}
 	if p.NeedsLoginAt != 0 {
-		return nil, needsLoginError(name, p)
+		return nil, r.needsLoginError(baseURL, name, p)
 	}
 	secrets, err := store.Secrets(ctx, p)
 	if err != nil {
@@ -477,24 +477,17 @@ func NeedsLoginOf(name string, p *Profile) *NeedsLogin {
 	return &NeedsLogin{Profile: name, Reason: cmp.Or(p.NeedsLoginReason, "unknown"), At: p.NeedsLoginAt}
 }
 
-// needsLoginError is the error for a profile marked as needing a new login.
-func needsLoginError(name string, p *Profile) *output.Error {
+// needsLoginError is the error for a profile marked as needing a new login,
+// read from the credentials file of siteBase.
+func (r *Resolver) needsLoginError(siteBase, name string, p *Profile) *output.Error {
 	mark := NeedsLoginOf(name, p)
-	// Signing in again writes the same profile, on its own site: a new
-	// login's region otherwise follows the active profile.
-	login := "meshy auth login"
-	if name != DefaultProfile {
-		login += " --profile " + name
-	}
-	if p.Region == string(RegionCN) {
-		login += " --region cn"
-	}
+	command, hint := r.relogin(siteBase, name, p)
 	return &output.Error{
 		Code: output.CodeAuth,
 		Message: fmt.Sprintf("The login stored as profile '%s' is no longer accepted (the server answered %s on %s); sign in again.",
 			name, mark.Reason, time.UnixMilli(mark.At).UTC().Format(time.RFC3339)),
-		Hint:     "Run: " + login + "  (or export MESHY_API_KEY)",
-		Recovery: &output.Recovery{Action: "login", Command: login},
+		Hint:     hint,
+		Recovery: &output.Recovery{Action: "login", Command: command},
 		Details:  map[string]any{"needs_login": mark, "oauth_error": mark.Reason},
 	}
 }

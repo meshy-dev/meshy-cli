@@ -90,27 +90,60 @@ func issuerOf(accessToken string) string {
 // issuerBase is where the stored login p is refreshed and revoked: the
 // authorization server that issued it, never another site, whatever the
 // run's API base is. Its access token names that server (iss). A login
-// whose token names none is sent only to production, to the site of its
-// own region (the two production sites do not share logins); on any other
-// base it cannot be told apart from a login of another site sharing the
-// file (MESHY_CREDENTIALS_PATH, or one dev file for several hosts), so
-// nothing is sent and the error says so.
-func issuerBase(siteBase, name string, p *Profile, accessToken string) (string, error) {
+// whose token names none (one issued before access tokens were JWTs) is
+// sent only from the default production file, which holds production
+// logins alone, to the site of its region; anywhere else (a non-production
+// base, MESHY_CREDENTIALS_PATH, which several sites may share) it cannot be
+// told apart from another site's login, so nothing is sent and the error
+// says to sign in again on its own site.
+func (r *Resolver) issuerBase(siteBase, name string, p *Profile, accessToken string) (string, error) {
 	if iss := issuerOf(accessToken); iss != "" {
 		return iss, nil
 	}
-	if IsNonProdBaseURL(siteBase) {
+	if !r.prodFile(siteBase) {
+		command, hint := r.relogin(siteBase, name, p)
 		return "", &output.Error{
 			Code:     output.CodeAuth,
-			Message:  fmt.Sprintf("cannot tell which site issued the login stored as profile '%s', so its refresh token is not sent to %s", name, siteBase),
-			Hint:     "Sign in again with this site's own configuration directory (MESHY_CONFIG_DIR), or use an API key: " + LoginHint,
-			Recovery: &output.Recovery{Action: "login"},
+			Message:  fmt.Sprintf("cannot tell which site issued the login stored as profile '%s', so its refresh token is not sent to any", name),
+			Hint:     hint,
+			Recovery: &output.Recovery{Action: "login", Command: command},
 		}
 	}
 	if p.Region == string(RegionCN) {
 		return RegionBaseURL(RegionCN), nil
 	}
 	return RegionBaseURL(RegionGlobal), nil
+}
+
+// prodFile reports whether the credentials file of siteBase is the default
+// production file, whose logins are all production ones.
+func (r *Resolver) prodFile(siteBase string) bool {
+	return !IsNonProdBaseURL(siteBase) && strings.TrimSpace(r.Getenv(CredentialsPathEnv)) == ""
+}
+
+// relogin is how to sign in again as the stored login p (profile name):
+// the command, which writes the same profile, and the hint to show. On the
+// production file the command names the login's region, since a new
+// login's region otherwise follows the active profile; an explicit
+// MESHY_BASE_URL_V2 would override it and is to be unset first. Elsewhere
+// the site is MESHY_BASE_URL_V2's, which has to be the login's own.
+func (r *Resolver) relogin(siteBase, name string, p *Profile) (command, hint string) {
+	command = "meshy auth login"
+	if name != DefaultProfile {
+		command += " --profile " + name
+	}
+	if !r.prodFile(siteBase) {
+		return command, fmt.Sprintf("Run: %s with %s set to the site this login came from  (or export MESHY_API_KEY)", command, BaseURLEnv)
+	}
+	region := RegionGlobal
+	if p.Region == string(RegionCN) {
+		region = RegionCN
+	}
+	command += " --region " + string(region)
+	if strings.TrimSpace(r.Getenv(BaseURLEnv)) != "" {
+		return command, fmt.Sprintf("Unset %s, then run: %s  (or export MESHY_API_KEY)", BaseURLEnv, command)
+	}
+	return command, "Run: " + command + "  (or export MESHY_API_KEY)"
 }
 
 // refresh renews the access token of the stored OAuth login name, which the
@@ -152,7 +185,7 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 			return errNoChange
 		}
 		if cur.NeedsLoginAt != 0 {
-			outErr = needsLoginError(name, cur)
+			outErr = r.needsLoginError(siteBase, name, cur)
 			return errNoChange
 		}
 		secrets, err := store.Secrets(ctx, cur)
@@ -168,7 +201,7 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 			out, outErr = keep(expiredLogin(name, "it holds no refresh token"))
 			return errNoChange
 		}
-		base, err := issuerBase(siteBase, name, cur, secrets.AccessToken)
+		base, err := r.issuerBase(siteBase, name, cur, secrets.AccessToken)
 		if err != nil {
 			out, outErr = keep(err)
 			return errNoChange
@@ -192,7 +225,7 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 		case errors.Is(err, errInvalidGrant):
 			cur.NeedsLoginAt, cur.NeedsLoginReason = r.now().UnixMilli(), "invalid_grant"
 			cur.AccessToken, cur.RefreshToken, cur.Secret, cur.Hint = "", "", "", ""
-			outErr = needsLoginError(name, cur)
+			outErr = r.needsLoginError(siteBase, name, cur)
 			marked = true
 			return nil
 		case ctx.Err() != nil && !errors.Is(err, context.DeadlineExceeded):
@@ -208,10 +241,11 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 			Message: fmt.Sprintf("the login stored as profile '%s' was refreshed, but the new tokens could not be stored (%v); it will have to be signed in again", name, err),
 			Hint:    "Run: meshy auth login once the credentials file can be written", Recovery: &output.Recovery{Action: "login"}}
 	case err != nil && marked:
+		command, hint := r.relogin(siteBase, name, snap)
 		return nil, &output.Error{Code: output.CodeLocalIO, Err: err,
-			Message:  fmt.Sprintf("the server refused the refresh token of the login stored as profile '%s' (invalid_grant), and marking it as needing a new login failed (%v); sign in again", name, err),
-			Hint:     "Run: meshy auth login once the credentials file can be written",
-			Recovery: &output.Recovery{Action: "login"},
+			Message:  fmt.Sprintf("the server refused the refresh token of the login stored as profile '%s' (invalid_grant), and marking it as needing a new login failed (%v); sign in again once the credentials file can be written", name, err),
+			Hint:     hint,
+			Recovery: &output.Recovery{Action: "login", Command: command},
 			Details:  map[string]any{"oauth_error": "invalid_grant"}}
 	case err != nil && outErr == nil && out == nil:
 		// The lock or the file: nothing was sent.

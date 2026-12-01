@@ -556,14 +556,21 @@ const (
 // sameStoredLogin reports whether cur, read now, holds the login old held
 // when it was read: the same OAuth login, refreshed meanwhile or not, or
 // the same API key.
-func sameStoredLogin(cur, old *Profile) bool {
+func (s *Store) sameStoredLogin(ctx context.Context, cur, old *Profile) bool {
 	if cur.Kind != old.Kind {
 		return false
 	}
-	if cur.Kind == KindAPIKey {
-		return cur.Secret == old.Secret && cur.APIKey == old.APIKey
+	if cur.Kind != KindAPIKey {
+		return sameLogin(cur, old)
 	}
-	return sameLogin(cur, old)
+	if cur.Secret == old.Secret && cur.APIKey == old.APIKey {
+		return true
+	}
+	// The same key may be sealed now and was plaintext then (a pre-0.8
+	// file the first write moved over), or sealed afresh: compare the keys.
+	a, errA := s.Secrets(ctx, cur)
+	b, errB := s.Secrets(ctx, old)
+	return errA == nil && errB == nil && a.APIKey != "" && a.APIKey == b.APIKey
 }
 
 // RemoveLogin deletes profile name when it still holds the login it held as
@@ -578,7 +585,7 @@ func (s *Store) RemoveLogin(ctx context.Context, name string, old *Profile) (str
 		switch {
 		case cur == nil:
 			return errNoChange
-		case old == nil || !sameStoredLogin(cur, old):
+		case old == nil || !s.sameStoredLogin(ctx, cur, old):
 			outcome = LogoutReplaced
 			return errNoChange
 		}
@@ -599,64 +606,65 @@ func removeFrom(f *File, name string) {
 	}
 }
 
-// DeleteLogins deletes the whole file, as Delete does, when it holds only
-// the logins it held as read (old): logins saved since, under a new name
-// or replacing a read one, are kept in it, the rest removed, and their
-// names returned. A nil old, a file that could not be read, deletes it as
-// it is.
-func (s *Store) DeleteLogins(ctx context.Context, old *File) (deleted bool, kept []string, err error) {
-	if old == nil {
-		deleted, err := s.Delete(ctx)
-		return deleted, nil, err
-	}
+// DeleteLogins deletes the whole file, and the pre-0.8 file it replaces, as
+// Delete does, when it holds only the logins it held as read (old): logins
+// saved since, under a new name or replacing a read one, are kept in it,
+// the rest removed, and their names returned. old is nil when there was no
+// file; unreadable says the read failed, and the file is then deleted only
+// if it still cannot be read. Everything is decided and done under the
+// file's lock, the pre-0.8 file's removal included.
+func (s *Store) DeleteLogins(ctx context.Context, old *File, unreadable bool) (deleted bool, kept []string, err error) {
 	type outcome struct {
-		gone bool
-		kept []string
+		deleted bool
+		kept    []string
 	}
 	res, err := withLock(ctx, s.Path, func() (outcome, error) {
-		f, err := readStateFile(s.Path)
-		if err != nil || f == nil {
-			// Only a pre-0.8 file, if any: Delete below takes it.
-			return outcome{}, err
-		}
-		var kept []string
-		for name, cur := range f.Profiles {
-			if o := old.Profiles[name]; o != nil && sameStoredLogin(cur, o) {
-				removeFrom(f, name)
-			} else {
-				kept = append(kept, name)
+		var o outcome
+		cur, rerr := readStateFile(s.Path)
+		switch {
+		case rerr != nil && !unreadable:
+			// Readable when read, broken now: not this logout's to delete.
+			return o, rerr
+		case rerr != nil:
+			if err := os.Remove(s.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return o, localIO(err, "deleting "+s.Path)
 			}
+			o.deleted = true
+		case cur != nil:
+			for name, p := range cur.Profiles {
+				if old != nil && old.Profiles[name] != nil && s.sameStoredLogin(ctx, p, old.Profiles[name]) {
+					removeFrom(cur, name)
+				} else {
+					o.kept = append(o.kept, name)
+				}
+			}
+			if len(o.kept) > 0 {
+				slices.Sort(o.kept)
+				return o, s.write(ctx, cur)
+			}
+			if err := os.Remove(s.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return o, localIO(err, "deleting "+s.Path)
+			}
+			o.deleted = true
 		}
-		if len(kept) > 0 {
-			slices.Sort(kept)
-			return outcome{kept: kept}, s.write(ctx, f)
+		// Without a v2 file now, what was read came from the pre-0.8 one,
+		// if anything: it goes too, canceled or not once the v2 file is
+		// gone. Its lock is taken within this one, as Update does.
+		legacy := legacyPath(s.Path)
+		if legacy == "" || (!o.deleted && old == nil && !unreadable) {
+			return o, nil
 		}
-		if err := os.Remove(s.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return outcome{}, localIO(err, "deleting "+s.Path)
+		lctx := ctx
+		if o.deleted {
+			c, cancel := committed(ctx)
+			defer cancel()
+			lctx = c
 		}
-		return outcome{gone: true}, nil
+		gone, err := removeUnderLock(lctx, legacy)
+		o.deleted = o.deleted || gone
+		return o, err
 	})
-	if err != nil {
-		return false, nil, err
-	}
-	if len(res.kept) > 0 {
-		return false, res.kept, nil
-	}
-	if !res.gone {
-		// No v2 file: Delete takes the pre-0.8 one, if any.
-		deleted, err := s.Delete(ctx)
-		return deleted, nil, err
-	}
-	// The v2 file is gone; its pre-0.8 copy goes too, canceled or not, as
-	// Delete does. A v2 file written since is another login's and stays.
-	if legacy := legacyPath(s.Path); legacy != "" {
-		cleanup, cancel := committed(ctx)
-		defer cancel()
-		if _, err := removeUnderLock(cleanup, legacy); err != nil {
-			return true, nil, err
-		}
-	}
-	return true, nil, nil
+	return res.deleted, res.kept, err
 }
 
 // Delete removes the whole file, and the pre-0.8 file it replaces, and

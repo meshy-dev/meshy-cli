@@ -191,3 +191,24 @@ func TestReplayResolvesNothingToSend(t *testing.T) {
 		t.Errorf("%d requests, %d resolutions for sending; want 1 and 1 (the replay resolves none)", len(f.requests()), creds.resolves)
 	}
 }
+
+// The journal decides an --operation-id before any credential is resolved
+// for sending: one whose record file another operation id already holds is
+// refused from the journal, with no token refresh either.
+func TestJournalConflictResolvesNothingToSend(t *testing.T) {
+	f := newFake(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, rigTask)
+	})
+	x, _ := f.executor(t, nil)
+	creds := &refreshCounter{}
+	x.Credentials = creds
+	if _, _, err := x.Run(t.Context(), command(t, "rigging", "create"), rigRequest("https://example.com/a.glb"), Options{OperationID: "job"}); err != nil {
+		t.Fatal(err)
+	}
+	// "job." is stored in the same journal file as "job".
+	_, _, err := x.Run(t.Context(), command(t, "rigging", "create"), rigRequest("https://example.com/a.glb"), Options{OperationID: "job."})
+	if e := asError(t, err); e.Code != output.CodeOperationConflict || len(f.requests()) != 1 || creds.resolves != 1 {
+		t.Errorf("error %v, %d requests, %d resolutions for sending; want operation_conflict, 1 and 1", err, len(f.requests()), creds.resolves)
+	}
+}
