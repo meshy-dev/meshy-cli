@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -66,118 +64,36 @@ func TestScopeNotGrantedGolden(t *testing.T) {
 	}
 }
 
-// The hint's next step replaces the credential the run used, wherever it
-// came from: after doing what it says, the same command sends the new key.
-func TestScopeHintReplacesTheCredentialInUse(t *testing.T) {
-	cases := []struct {
-		name string
-		// setup puts msy_limited where the case reads it from and returns
-		// the extra arguments of the command.
-		setup func(t *testing.T, env map[string]string) []string
-		hint  string
-		// recover does what the hint says, with msy_full.
-		recover func(t *testing.T, env map[string]string, hint string)
-	}{
-		{
-			name: "MESHY_API_KEY",
-			setup: func(t *testing.T, env map[string]string) []string {
-				env["MESHY_API_KEY"] = "msy_limited"
-				return nil
-			},
-			hint: "The credential is limited to some permissions, and this request needs task:task:read. " +
-				"Set MESHY_API_KEY to a key that has them; it takes precedence over a stored login.",
-			recover: func(t *testing.T, env map[string]string, _ string) { env["MESHY_API_KEY"] = "msy_full" },
-		},
-		{
-			name: "--api-key-file",
-			setup: func(t *testing.T, env map[string]string) []string {
-				file := filepath.Join(env["MESHY_CONFIG_DIR"], "meshy.env")
-				writeFile(t, file, "MESHY_API_KEY=msy_limited\n")
-				return []string{"--api-key-file", file}
-			},
-			hint: "The credential is limited to some permissions, and this request needs task:task:read. " +
-				"Set MESHY_API_KEY in the --api-key-file to a key that has them.",
-			recover: func(t *testing.T, env map[string]string, _ string) {
-				writeFile(t, filepath.Join(env["MESHY_CONFIG_DIR"], "meshy.env"), "MESHY_API_KEY=msy_full\n")
-			},
-		},
-		{
-			name: "host credential",
-			setup: func(t *testing.T, env map[string]string) []string {
-				env["DSH_MESHY_CREDENTIAL"] = "msy_limited"
-				return nil
-			},
-			hint: "The credential is limited to some permissions, and this request needs task:task:read. " +
-				"The key comes from DSH_MESHY_CREDENTIAL, which the app running meshy sets: give that app a key that has them.",
-			recover: func(t *testing.T, env map[string]string, _ string) { env["DSH_MESHY_CREDENTIAL"] = "msy_full" },
-		},
-		{
-			name: "active stored profile",
-			setup: func(t *testing.T, env map[string]string) []string {
-				login(t, env, "auth", "login", "--with-key", "msy_limited")
-				return nil
-			},
-			hint: "The credential is limited to some permissions, and this request needs task:task:read. " +
-				"Sign in again with a key that has them: meshy auth login --with-key msy_... (or export MESHY_API_KEY).",
-			recover: runHintLogin,
-		},
-		{
-			name: "stored profile named by --profile",
-			setup: func(t *testing.T, env map[string]string) []string {
-				login(t, env, "auth", "login", "--with-key", "msy_full")
-				login(t, env, "auth", "login", "--with-key", "msy_limited", "--profile", "work")
-				return []string{"--profile", "work"}
-			},
-			hint: "The credential is limited to some permissions, and this request needs task:task:read. " +
-				"Sign in again with a key that has them: meshy auth login --with-key msy_... --profile work (or export MESHY_API_KEY).",
-			recover: runHintLogin,
-		},
+// For a stored profile named by --profile, the login the hint prints, run
+// as printed with a key that has the permission, replaces that profile's
+// key: the same command then succeeds. The default profile holds msy_full,
+// so a login without --profile would leave the refused key in use.
+func TestScopeHintLoginReplacesTheProfileInUse(t *testing.T) {
+	a := scopeAPI(t)
+	env := a.env(t)
+	delete(env, "MESHY_API_KEY")
+	run := func(args ...string) run {
+		t.Helper()
+		r := runEnv(t, env, args...)
+		if r.code != 0 && r.code != 15 {
+			t.Fatalf("%v: exit %d\n%s%s", args, r.code, r.stdout, r.stderr)
+		}
+		return r
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			a := scopeAPI(t)
-			env := a.env(t)
-			delete(env, "MESHY_API_KEY")
-			args := append(append([]string{}, getTask...), tc.setup(t, env)...)
-			r := runEnv(t, env, args...)
-			if r.code != 15 {
-				t.Fatalf("exit %d, want 15\n%s%s", r.code, r.stdout, r.stderr)
-			}
-			hint := hintOf(t, r)
-			const paused = " If the API's message says credentials limited to some permissions are not accepted at the moment, retry later or use a key with full access."
-			if hint != tc.hint+paused {
-				t.Errorf("hint %q\nwant %q", hint, tc.hint+paused)
-			}
-			tc.recover(t, env, hint)
-			if r := runEnv(t, env, args...); r.code != 0 {
-				t.Errorf("after doing what the hint says: exit %d, want 0\n%s", r.code, r.stdout)
-			}
-		})
+	run("auth", "login", "--with-key", "msy_full")
+	run("auth", "login", "--with-key", "msy_limited", "--profile", "work")
+	get := append(append([]string{}, getTask...), "--profile", "work")
+	r := run(get...)
+	if r.code != 15 {
+		t.Fatalf("exit %d, want 15\n%s", r.code, r.stdout)
 	}
-}
-
-func writeFile(t *testing.T, path, content string) {
-	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
+	_, login, _ := strings.Cut(hintOf(t, r), ": meshy ")
+	login, _, ok := strings.Cut(login, " (or export")
+	if !ok || !strings.Contains(login, "--profile work") {
+		t.Fatalf("hint %q prints no login under --profile work", hintOf(t, r))
 	}
-}
-
-func login(t *testing.T, env map[string]string, args ...string) {
-	t.Helper()
-	if r := runEnv(t, env, args...); r.code != 0 {
-		t.Fatalf("%v: exit %d\n%s%s", args, r.code, r.stdout, r.stderr)
+	run(strings.Fields(strings.ReplaceAll(login, "msy_...", "msy_full"))...)
+	if r := run(get...); r.code != 0 {
+		t.Errorf("after the printed login: exit %d, want 0\n%s", r.code, r.stdout)
 	}
-}
-
-// runHintLogin runs the login command the hint prints, as printed, with
-// msy_full for the key.
-func runHintLogin(t *testing.T, env map[string]string, hint string) {
-	t.Helper()
-	_, cmd, ok := strings.Cut(hint, ": meshy ")
-	cmd, _, _ = strings.Cut(cmd, " (or export")
-	if !ok {
-		t.Fatalf("hint %q prints no meshy command", hint)
-	}
-	login(t, env, strings.Fields(strings.ReplaceAll(cmd, "msy_...", "msy_full"))...)
 }

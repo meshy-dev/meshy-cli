@@ -40,6 +40,15 @@ func TestScopeNotGranted(t *testing.T) {
 		{"v2, stored login", v2Body, stored, v2Message, v2Details,
 			"The credential is limited to some permissions, and this request needs task:task:read, asset:file:download. " +
 				"Sign in again with a key that has them: meshy auth login --with-key msy_... (or export MESHY_API_KEY)."},
+		{"v2, stored profile other than default", v2Body, credential.Credential{Secret: "msy_l", Kind: credential.APIKey, Source: "file", Profile: "work"}, v2Message, v2Details,
+			"The credential is limited to some permissions, and this request needs task:task:read, asset:file:download. " +
+				"Sign in again with a key that has them: meshy auth login --with-key msy_... --profile work (or export MESHY_API_KEY)."},
+		{"v2, --api-key-file", v2Body, credential.Credential{Secret: "msy_l", Kind: credential.APIKey, Source: "env-file"}, v2Message, v2Details,
+			"The credential is limited to some permissions, and this request needs task:task:read, asset:file:download. " +
+				"Set MESHY_API_KEY in the --api-key-file to a key that has them."},
+		{"v2, host app's credential", v2Body, credential.Credential{Secret: "msy_l", Kind: credential.APIKey, Source: "host"}, v2Message, v2Details,
+			"The credential is limited to some permissions, and this request needs task:task:read, asset:file:download. " +
+				"The key comes from DSH_MESHY_CREDENTIAL, which the app running meshy sets: give that app a key that has them."},
 		{"v2 while limited credentials are not accepted", v2OffBody, credentialFromEnv(),
 			"POST /v2/remesh returned 403: Credentials limited to some permissions are not accepted at the moment", v2Details,
 			"The credential is limited to some permissions, and this request needs task:task:read, asset:file:download. " +
