@@ -17,7 +17,8 @@ func newOperationsCommand() *cobra.Command {
 	group := &cobra.Command{
 		Use:   "operations",
 		Short: "The local journal of create requests: list, show, resolve",
-		Long: "Every create is journaled before it is sent, under operations/ in the configuration directory.\n" +
+		Long: "Every create command is journaled before it is sent, under operations/ in the configuration directory\n" +
+			"(a POST through meshy api is not).\n" +
 			"When its outcome is unknown (submission_unknown, exit 10), find the task with meshy tasks list,\n" +
 			"then record what you found with meshy operations resolve. Local only: no credential, no request.",
 	}

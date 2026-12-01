@@ -10,7 +10,8 @@
 // Records live in <config dir>/operations/<operation id>.json, one file each,
 // in the format the 0.x releases write, under the same lock, so either
 // version can list and resolve the other's records. They hold no secret:
-// the credential and the request are kept only as one-way digests.
+// the credential and the request are kept only as one-way digests, and a
+// failure keeps the error message it ended with.
 //
 // It is a local record, not a server-side idempotency key: it cannot tell
 // whether the server created a task whose response was lost.
@@ -454,9 +455,10 @@ var (
 	windowsReserved = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$`)
 )
 
-// idPattern is what a new operation id may be: it is its own file name, a
-// single shell word, and not an option, so the commands the CLI prints with
-// it run as printed.
+// idPattern is what a new operation id may be: a single shell word that is
+// not an option, so the commands the CLI prints with it run as printed. Its
+// file name still comes from fileSegment, so two valid ids can share one
+// (a and a.); Begin refuses the second.
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,119}$`)
 
 // CheckID refuses an operation id a create may not start under. Records
