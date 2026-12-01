@@ -16,10 +16,17 @@ cli_flags:
   - name: format
   - name: workspace
   - name: debug
+  # On generated commands.
+  - name: dry-run
+  - name: operation-id
 
 # Hand-written commands. No generated command may take one of these paths.
 commands:
   - schema
+  - api
+  - operations list
+  - operations show
+  - operations resolve
   - auth login
   - auth logout
   - auth status

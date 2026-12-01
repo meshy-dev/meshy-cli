@@ -1,0 +1,11 @@
+{
+  "schema_version": "meshy.cli/v2",
+  "command": "tasks.list",
+  "ok": true,
+  "result": {
+    "data": [],
+    "has_more": false
+  },
+  "error": null,
+  "warnings": []
+}

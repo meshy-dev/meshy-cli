@@ -1,0 +1,15 @@
+{
+  "schema_version": "meshy.cli/v2",
+  "command": "api",
+  "ok": true,
+  "result": {
+    "http_status": 200,
+    "method": "GET",
+    "path": "/v2/balance",
+    "body": {
+      "balance": 42
+    }
+  },
+  "error": null,
+  "warnings": []
+}

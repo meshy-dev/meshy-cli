@@ -1,0 +1,342 @@
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/spf13/cobra"
+
+	"github.com/meshy-dev/meshy-cli/internal/auth"
+	"github.com/meshy-dev/meshy-cli/internal/catalog"
+	"github.com/meshy-dev/meshy-cli/internal/credential"
+	"github.com/meshy-dev/meshy-cli/internal/exec"
+	"github.com/meshy-dev/meshy-cli/internal/operations"
+	"github.com/meshy-dev/meshy-cli/internal/output"
+)
+
+// The flags the CLI adds to generated commands. overlay/cli.yaml reserves
+// them, so no generated parameter takes these names.
+const (
+	flagDryRun      = "dry-run"
+	flagOperationID = "operation-id"
+)
+
+// newExecutor builds the executor of a run; tests replace it. The API base
+// and the credential both come from the run's credential resolver (the
+// base picks the credentials file).
+var newExecutor = func(inv *Invocation) *exec.Executor {
+	x := exec.New(inv.Getenv, inv.Globals.Profile, inv.Log)
+	// The base is chosen once per run: a login made meanwhile in another
+	// process must not move this run's requests, retries or journal record
+	// to another site.
+	x.Base = sync.OnceValues(inv.Auth().BaseURL)
+	x.Credentials = storedCredentials{inv.Auth()}
+	return x
+}
+
+// storedCredentials is a credential.Resolver over the stored-credential
+// resolver: MESHY_API_KEY, --api-key-file, a host credential, then the
+// stored profile.
+type storedCredentials struct{ r *auth.Resolver }
+
+func (s storedCredentials) Resolve(ctx context.Context, q credential.Query) (credential.Credential, error) {
+	c, err := s.r.Resolve(ctx, q.BaseURL)
+	if err != nil {
+		return credential.Credential{}, err
+	}
+	return credential.Credential{
+		Secret:  c.Token,
+		Kind:    credential.Kind(c.Kind),
+		Source:  string(c.Source),
+		Profile: c.Profile,
+		Subject: c.Subject,
+		LoginID: c.LoginID,
+	}, nil
+}
+
+// apiCommands are the commands generated from the catalog, under their
+// group commands. Commands whose response is a stream are left to the
+// hand-written commands that follow one.
+func apiCommands(cat *catalog.Catalog) []*cobra.Command {
+	var top []*cobra.Command
+	groups := map[string]*cobra.Command{}
+	group := func(path []string) *cobra.Command {
+		var parent *cobra.Command
+		for i := range path {
+			key := strings.Join(path[:i+1], " ")
+			g, ok := groups[key]
+			if !ok {
+				g = &cobra.Command{Use: path[i], Short: "Commands for the " + key + " API"}
+				groups[key] = g
+				if parent == nil {
+					top = append(top, g)
+				} else {
+					parent.AddCommand(g)
+				}
+			}
+			parent = g
+		}
+		return parent
+	}
+	for i := range cat.Commands {
+		c := &cat.Commands[i]
+		if c.Response.Kind == catalog.ResponseStream {
+			continue
+		}
+		group(c.Path[:len(c.Path)-1]).AddCommand(apiCommand(c))
+	}
+	return top
+}
+
+// apiCommand is the command of one API operation: its path parameters are
+// arguments, every other parameter a flag named after its field.
+func apiCommand(c *catalog.Command) *cobra.Command {
+	use := []string{c.Path[len(c.Path)-1]}
+	for _, a := range c.Args {
+		use = append(use, "<"+a.Name+">")
+	}
+	long := c.Summary
+	if c.Description != "" {
+		long += "\n\n" + c.Description
+	}
+	long += "\n\nFull parameter descriptions and schemas: meshy schema " + strings.Join(c.Path, " ")
+	cmd := &cobra.Command{
+		Use:   strings.Join(use, " "),
+		Short: c.Summary,
+		Long:  long,
+		Args:  cobra.ExactArgs(len(c.Args)),
+	}
+
+	values := make([]*paramValue, len(c.Params))
+	for i := range c.Params {
+		p := &c.Params[i]
+		v := newParamValue(p.Schema)
+		values[i] = v
+		usage := firstSentence(p.Description)
+		if p.Required {
+			usage += " (required)"
+		}
+		f := cmd.Flags().VarPF(v, p.Name, "", usage)
+		if v.kind == "bool" {
+			f.NoOptDefVal = "true"
+		}
+	}
+	dryRun := cmd.Flags().Bool(flagDryRun, false, "print the request that would be sent, and send nothing")
+	var operationID *string
+	if c.Method == "POST" {
+		operationID = cmd.Flags().String(flagOperationID, "",
+			"local journal id of this create (letters, digits, '.', '_', '-'): running it again with the same id and request returns the recorded outcome instead of creating again")
+	}
+
+	cmd.RunE = RunE(func(ctx context.Context, inv *Invocation, args []string) (any, []output.Warning, error) {
+		req := catalog.Request{Path: map[string]string{}, Query: map[string]any{}, Header: map[string]any{}, Body: map[string]any{}}
+		for i, a := range c.Args {
+			req.Path[a.Field] = args[i]
+		}
+		for i := range c.Params {
+			p := &c.Params[i]
+			if !cmd.Flags().Changed(p.Name) {
+				continue
+			}
+			v, err := values[i].value(p.Schema)
+			if err != nil {
+				return nil, nil, output.Errorf(output.CodeUsage, "--%s: %v", p.Name, err)
+			}
+			switch p.In {
+			case catalog.InQuery:
+				req.Query[p.Field] = v
+			case catalog.InHeader:
+				req.Header[p.Field] = v
+			case catalog.InBody:
+				req.Body[p.Field] = v
+			}
+		}
+		o := exec.Options{DryRun: *dryRun}
+		if operationID != nil && cmd.Flags().Changed(flagOperationID) {
+			o.OperationID = *operationID
+			if err := operations.CheckID(o.OperationID); err != nil {
+				return nil, nil, output.Errorf(output.CodeUsage, "--%s: %v", flagOperationID, err)
+			}
+		}
+		return newExecutor(inv).Run(ctx, c, req, o)
+	})
+	return cmd
+}
+
+// paramValue collects what was typed for one parameter's flag. A list
+// parameter's flag can be repeated; any other keeps the last value.
+type paramValue struct {
+	kind string
+	raw  []string
+}
+
+func newParamValue(schema map[string]any) *paramValue {
+	types := schemaTypes(schema)
+	kind := "string"
+	switch {
+	case slices.Contains(types, "array"):
+		kind = "list"
+	case slices.Contains(types, "object"):
+		kind = "json"
+	case slices.Contains(types, "string"):
+	case slices.Contains(types, "boolean"):
+		kind = "bool"
+	case slices.Contains(types, "integer"):
+		kind = "int"
+	case slices.Contains(types, "number"):
+		kind = "number"
+	}
+	return &paramValue{kind: kind}
+}
+
+func (v *paramValue) String() string { return "" }
+func (v *paramValue) Type() string   { return v.kind }
+
+func (v *paramValue) Set(s string) error {
+	if v.kind == "list" {
+		v.raw = append(v.raw, s)
+	} else {
+		v.raw = []string{s}
+	}
+	return nil
+}
+
+// value is the typed value for the request. A list flag takes one item
+// per use, a JSON array, or, when its items are numbers, booleans or one of
+// fixed values, comma-separated items. An object flag takes a JSON object.
+// A value that does not parse as the type asked for stays a string, which
+// validation then reports with the type it wanted.
+func (v *paramValue) value(schema map[string]any) (any, error) {
+	switch v.kind {
+	case "list":
+		items, _ := schema["items"].(map[string]any)
+		out := []any{}
+		for _, r := range v.raw {
+			if strings.HasPrefix(strings.TrimSpace(r), "[") {
+				var list []any
+				if err := decodeJSON(r, &list); err != nil {
+					return nil, fmt.Errorf("want a JSON array: %v", err)
+				}
+				out = append(out, list...)
+				continue
+			}
+			parts := []string{r}
+			if commaSeparated(items) {
+				parts = strings.Split(r, ",")
+			}
+			for _, part := range parts {
+				out = append(out, scalarValue(items, part))
+			}
+		}
+		return out, nil
+	case "json":
+		var obj any
+		if err := decodeJSON(v.raw[0], &obj); err != nil {
+			return nil, fmt.Errorf("want a JSON object: %v", err)
+		}
+		return obj, nil
+	}
+	return scalarValue(schema, v.raw[0]), nil
+}
+
+// commaSeparated says whether a list's items can be given comma-separated:
+// only when no item can itself hold a comma.
+func commaSeparated(items map[string]any) bool {
+	if items == nil {
+		return false
+	}
+	if _, ok := items["enum"]; ok {
+		return true
+	}
+	types := schemaTypes(items)
+	if len(types) == 0 {
+		return false
+	}
+	for _, t := range types {
+		if t != "integer" && t != "number" && t != "boolean" {
+			return false
+		}
+	}
+	return true
+}
+
+// scalarValue reads one typed value: a string as typed, a boolean or a
+// number when the schema asks for one and it parses.
+func scalarValue(schema map[string]any, raw string) any {
+	types := schemaTypes(schema)
+	if slices.Contains(types, "string") || len(types) == 0 {
+		return raw
+	}
+	text := strings.TrimSpace(raw)
+	if slices.Contains(types, "boolean") {
+		if b, err := strconv.ParseBool(text); err == nil {
+			return b
+		}
+	}
+	if slices.Contains(types, "integer") || slices.Contains(types, "number") {
+		// Decode into any: decoding null into a json.Number gives an
+		// empty one, which encodes as 0.
+		var v any
+		if err := decodeJSON(text, &v); err == nil {
+			if n, ok := v.(json.Number); ok {
+				return n
+			}
+		}
+	}
+	return raw
+}
+
+func decodeJSON(s string, v any) error {
+	dec := json.NewDecoder(bytes.NewReader([]byte(s)))
+	dec.UseNumber()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if rest := strings.TrimSpace(s[dec.InputOffset():]); rest != "" {
+		return fmt.Errorf("unexpected %q after the JSON value", clipText(rest, 20))
+	}
+	return nil
+}
+
+func clipText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}
+
+// schemaTypes are the non-null JSON types a schema allows.
+func schemaTypes(s map[string]any) []string {
+	var out []string
+	switch t := s["type"].(type) {
+	case string:
+		out = append(out, t)
+	case []any:
+		for _, x := range t {
+			if x, ok := x.(string); ok {
+				out = append(out, x)
+			}
+		}
+	}
+	return slices.DeleteFunc(out, func(t string) bool { return t == "null" })
+}
+
+// firstSentence is a description's first sentence, for flag help, without
+// backquotes: pflag would take the first backquoted word for the value's
+// name.
+func firstSentence(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "`", ""))
+	if i := strings.Index(s, "\n"); i >= 0 {
+		s = s[:i]
+	}
+	if i := strings.Index(s, ". "); i >= 0 {
+		s = s[:i+1]
+	}
+	return s
+}

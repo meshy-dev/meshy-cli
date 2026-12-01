@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/meshy-dev/meshy-cli/internal/auth"
+	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 	"github.com/meshy-dev/meshy-cli/internal/version"
 )
@@ -106,7 +107,13 @@ func RunE(action Action) func(*cobra.Command, []string) error {
 
 // Execute runs one invocation and returns its exit code.
 func Execute(ctx context.Context, o Options) int {
-	return execute(ctx, o, builtins()...)
+	cat, err := catalog.Load()
+	if err != nil {
+		// The catalog is embedded at build time and a test loads it, so
+		// this is a broken build, like a bad regexp.MustCompile.
+		panic(err)
+	}
+	return execute(ctx, o, append(builtins(), apiCommands(cat)...)...)
 }
 
 func execute(ctx context.Context, o Options, extra ...*cobra.Command) int {

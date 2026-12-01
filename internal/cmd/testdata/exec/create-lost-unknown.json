@@ -1,0 +1,26 @@
+{
+  "schema_version": "meshy.cli/v2",
+  "command": "remesh.create",
+  "ok": false,
+  "result": {
+    "task": null,
+    "submission": {
+      "state": "unknown",
+      "operation_id": "op-create-lost-unknown",
+      "task_id": null
+    }
+  },
+  "error": {
+    "code": "submission_unknown",
+    "message": "remesh.create was sent but its outcome is unknown (the connection closed before a response arrived: EOF); the server may or may not have created a task",
+    "http_status": null,
+    "retryable": false,
+    "recovery": {
+      "action": "reconcile",
+      "automatic": false,
+      "command": "meshy tasks list"
+    },
+    "hint": "Look for a task created around 2026-11-30T12:00:00.000Z in `meshy tasks list`, then record what you found: `meshy operations resolve op-create-lost-unknown --task-id <task-id>` binds the task (a replay of this --operation-id returns it); `meshy operations resolve op-create-lost-unknown --not-created` releases the id when there is none. Do not create again before that."
+  },
+  "warnings": []
+}

@@ -1,0 +1,23 @@
+{
+  "schema_version": "meshy.cli/v2",
+  "command": "remesh.create",
+  "ok": false,
+  "result": {
+    "conflict": [
+      "payload"
+    ],
+    "submission": {
+      "state": "accepted",
+      "operation_id": "op-replay",
+      "task_id": "0193a1b2-0000-7000-8000-000000000001"
+    }
+  },
+  "error": {
+    "code": "operation_conflict",
+    "message": "operation op-replay already exists for a different request (payload differ); nothing was submitted. Use a new --operation-id for a new request",
+    "http_status": null,
+    "retryable": false,
+    "recovery": null
+  },
+  "warnings": []
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": "meshy.cli/v2",
+  "command": "remesh.create",
+  "ok": true,
+  "result": {
+    "task": null,
+    "submission": {
+      "state": "accepted",
+      "operation_id": "op-replay",
+      "task_id": "0193a1b2-0000-7000-8000-000000000001",
+      "replayed": true
+    }
+  },
+  "error": null,
+  "warnings": [
+    {
+      "code": "operation_replayed",
+      "message": "operation op-replay was already accepted as task 0193a1b2-0000-7000-8000-000000000001 on 2026-11-30T12:00:00.000Z; no new request was sent"
+    }
+  ]
+}

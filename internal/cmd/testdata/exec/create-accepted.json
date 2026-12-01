@@ -1,0 +1,25 @@
+{
+  "schema_version": "meshy.cli/v2",
+  "command": "remesh.create",
+  "ok": true,
+  "result": {
+    "task": {
+      "id": "0193a1b2-0000-7000-8000-000000000001",
+      "type": "remesh",
+      "status": "PENDING",
+      "progress": 0,
+      "input": {
+        "input_task_id": "0193a1b2-0000-7000-8000-0000000000aa",
+        "target_polycount": 30000
+      },
+      "output": null
+    },
+    "submission": {
+      "state": "accepted",
+      "operation_id": "op-create-accepted",
+      "task_id": "0193a1b2-0000-7000-8000-000000000001"
+    }
+  },
+  "error": null,
+  "warnings": []
+}
