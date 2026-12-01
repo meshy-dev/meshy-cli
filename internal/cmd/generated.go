@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -32,7 +33,10 @@ const (
 // base picks the credentials file).
 var newExecutor = func(inv *Invocation) *exec.Executor {
 	x := exec.New(inv.Getenv, inv.Globals.Profile, inv.Log)
-	x.Base = inv.Auth().BaseURL
+	// The base is chosen once per run: a login made meanwhile in another
+	// process must not move this run's requests, retries or journal record
+	// to another site.
+	x.Base = sync.OnceValues(inv.Auth().BaseURL)
 	x.Credentials = storedCredentials{inv.Auth()}
 	return x
 }

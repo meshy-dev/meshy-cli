@@ -575,3 +575,24 @@ func TestAPICommandsUseTheStoredCredential(t *testing.T) {
 		t.Errorf("--profile overridden by MESHY_API_KEY: exit %d after %d new requests, want 2 after 0", r.code, len(auths)-n)
 	}
 }
+
+// A run uses one API base from start to end, even when the stored login
+// changes site while it runs.
+func TestARunKeepsItsBase(t *testing.T) {
+	base := "https://api.meshy.ai/openapi/v2"
+	inv := &Invocation{Getenv: func(k string) string {
+		if k == "MESHY_BASE_URL_V2" {
+			return base
+		}
+		return ""
+	}}
+	x := newExecutor(inv)
+	first, err := x.BaseURL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base = "https://api.meshy.cn/openapi/v2"
+	if again, _ := x.BaseURL(); again != first {
+		t.Errorf("the base moved from %s to %s within one run", first, again)
+	}
+}
