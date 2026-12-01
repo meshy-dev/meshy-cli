@@ -80,12 +80,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, platform: windows/amd64, node: 24 }
-          - { os: ubuntu-latest, platform: linux/amd64, node: 24 }
-          - { os: macos-latest, platform: darwin/arm64, node: 24 }
-          # Node before 22.15 has no process.execve, so npm/meshy.js runs the
-          # binary as a child process instead of becoming it.
-          - { os: ubuntu-latest, platform: linux/amd64, node: 22.12.0 }
+          # execve: whether npm/meshy.js replaces itself with the binary.
+          # Windows never does, and Node before 22.15 has no process.execve,
+          # so there it runs the binary as a child process.
+          - { os: windows-latest, platform: windows/amd64, node: 24, execve: false }
+          - { os: ubuntu-latest, platform: linux/amd64, node: 24, execve: true }
+          - { os: macos-latest, platform: darwin/arm64, node: 24, execve: true }
+          - { os: ubuntu-latest, platform: linux/amd64, node: 22.12.0, execve: false }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
@@ -97,9 +98,10 @@ jobs:
           name: packages
           path: packages
 
+      # The registry needs Node 24; the Node under test is set up after it starts.
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 24
 
       - name: Start a local npm registry
         run: |
@@ -129,6 +131,15 @@ jobs:
             | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).token')"
           printf 'registry=http://127.0.0.1:4873/\n//127.0.0.1:4873/:_authToken=%s\n' "$token" > "$RUNNER_TEMP/npmrc"
           echo "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/npmrc" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: The launcher takes the ${{ matrix.execve && 'execve' || 'child process' }} path
+        run: |
+          execve="$(node -p 'process.platform !== "win32" && typeof process.execve === "function"')"
+          test "$execve" = "${{ matrix.execve }}" || { echo "::error::Node $(node -v) execve=$execve"; exit 1; }
 
       # The order release.yml publishes in: meshy-cli names each platform
       # package at its own version.
