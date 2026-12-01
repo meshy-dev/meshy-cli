@@ -16,7 +16,7 @@ func TestExitCode(t *testing.T) {
 		"usage": 2, "auth": 3, "validation": 4, "not_found": 5, "rate_limit": 6,
 		"network": 7, "timed_out": 8, "credit": 9, "server": 1, "task_failed": 1,
 		"submission_unknown": 10, "local_io": 11, "check_failed": 12, "check_unknown": 13,
-		"conflict": 14, "interrupted": 130, "protocol": 1, "operation_conflict": 2, "internal": 1,
+		"conflict": 14, "scope_not_granted": 15, "interrupted": 130, "protocol": 1, "operation_conflict": 2, "internal": 1,
 	}
 	if len(want) != len(exitCodes) {
 		t.Errorf("exitCodes has %d codes, want %d", len(exitCodes), len(want))

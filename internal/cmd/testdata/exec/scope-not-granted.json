@@ -1,0 +1,26 @@
+{
+  "schema_version": "meshy.cli/v2",
+  "command": "tasks.get",
+  "ok": false,
+  "result": null,
+  "error": {
+    "code": "scope_not_granted",
+    "message": "GET /v2/tasks/0193a1b2-0000-7000-8000-000000000001 returned 403: This credential lacks the permissions the request needs: task:task:read",
+    "http_status": 403,
+    "retryable": false,
+    "recovery": {
+      "action": "login",
+      "automatic": false
+    },
+    "hint": "The credential is limited to some permissions, and this request needs task:task:read. Set MESHY_API_KEY to a key that has them, or unset it and sign in: meshy auth login.",
+    "details": {
+      "code": "scope_not_granted",
+      "doc_url": null,
+      "required_scopes": [
+        "task:task:read"
+      ],
+      "type": "permission_denied"
+    }
+  },
+  "warnings": []
+}

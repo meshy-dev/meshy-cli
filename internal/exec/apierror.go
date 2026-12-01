@@ -12,13 +12,20 @@ import (
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
-// apiErrorBody is the v2 error body.
+// apiErrorBody is the v2 error body. A scope_not_granted refusal adds
+// required_scopes.
 type apiErrorBody struct {
-	Type    string  `json:"type"`
-	Code    string  `json:"code"`
-	Message string  `json:"message"`
-	DocURL  *string `json:"doc_url"`
+	Type           string   `json:"type"`
+	Code           string   `json:"code"`
+	Message        string   `json:"message"`
+	DocURL         *string  `json:"doc_url"`
+	RequiredScopes []string `json:"required_scopes"`
 }
+
+// scopeNotGranted is the API's code for a credential limited to some
+// permissions that the request goes beyond. The v2 body names the
+// permissions in required_scopes; v1 answers {"message", "code"} alone.
+const scopeNotGranted = "scope_not_granted"
 
 // creditHint is what a 402 tells the caller to do next.
 const creditHint = "Out of credits, or this request needs a paid plan (the message says which). " +
@@ -37,18 +44,24 @@ const (
 )
 
 // ResponseError is the envelope error for a response that is not a 2xx.
-// error.code comes from the HTTP status, as in the 0.x releases; the v2
-// body's type, code and doc_url go in error.details.
+// error.code comes from the HTTP status, as in the 0.x releases, except for
+// the API's scope_not_granted, which is its own code; the v2 body's type,
+// code and doc_url go in error.details.
 func ResponseError(c Call, resp *Response, cred credential.Credential, route RouteNotFound) *output.Error {
+	var body apiErrorBody
+	parsed := json.Unmarshal(resp.Body, &body) == nil
+	isV2 := parsed && body.Type != "" && body.Code != ""
+	scope := parsed && body.Code == scopeNotGranted
+
 	code := output.CodeForHTTPStatus(resp.Status)
+	if scope {
+		code = output.CodeScopeNotGranted
+	}
 	e := &output.Error{
 		Code:       code,
 		HTTPStatus: resp.Status,
 		Retryable:  resp.Status == http.StatusTooManyRequests || resp.Status >= 500,
 	}
-
-	var body apiErrorBody
-	isV2 := json.Unmarshal(resp.Body, &body) == nil && body.Type != "" && body.Code != ""
 	msg := body.Message
 	details := map[string]any{}
 	switch {
@@ -64,6 +77,11 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 			details["body"] = snippet
 		}
 		msg = http.StatusText(resp.Status)
+	}
+	if scope {
+		details["code"] = body.Code
+		// null when the body names none (v1).
+		details["required_scopes"] = body.RequiredScopes
 	}
 	if d, ok := RetryAfter(resp.Header); ok {
 		details["retry_after_seconds"] = int(d.Seconds())
@@ -81,6 +99,9 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 		} else {
 			e.Hint = "The credential was rejected or has expired."
 		}
+	case output.CodeScopeNotGranted:
+		e.Recovery = &output.Recovery{Action: "login"}
+		e.Hint = scopeHint(body.RequiredScopes, cred)
 	case output.CodeCredit:
 		e.Recovery = &output.Recovery{Action: "top_up", Command: "meshy balance get"}
 		e.Hint = creditHint
@@ -100,6 +121,20 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 		}
 	}
 	return e
+}
+
+// scopeHint says which permissions a scope_not_granted refusal names and how
+// to get a credential that has them. MESHY_API_KEY takes precedence over a
+// login, so for a key from it signing in again changes nothing.
+func scopeHint(required []string, cred credential.Credential) string {
+	what, key := "The credential is limited to some permissions, and the API does not accept it for this request.", "a key with full access"
+	if len(required) > 0 {
+		what, key = "The credential is limited to some permissions, and this request needs "+strings.Join(required, ", ")+".", "a key that has them"
+	}
+	if cred.Source == credential.SourceEnv {
+		return what + " Set " + credential.APIKeyEnv + " to " + key + ", or unset it and sign in: meshy auth login."
+	}
+	return what + " Sign in again with meshy auth login, or switch to " + key + ": meshy auth login --with-key msy_... (or export " + credential.APIKeyEnv + ")."
 }
 
 // SendFailure is the envelope error for a read that got no response: a

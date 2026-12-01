@@ -8,7 +8,7 @@ import (
 
 // Code is the closed vocabulary of error.code. Scripts branch on it; each
 // code maps to one exit code. The set and the mapping are those of the 0.x
-// releases.
+// releases, plus scope_not_granted (exit 15).
 type Code string
 
 // Error codes.
@@ -28,6 +28,7 @@ const (
 	CodeCheckFailed       Code = "check_failed"
 	CodeCheckUnknown      Code = "check_unknown"
 	CodeConflict          Code = "conflict"
+	CodeScopeNotGranted   Code = "scope_not_granted"
 	CodeInterrupted       Code = "interrupted"
 	CodeProtocol          Code = "protocol"
 	CodeOperationConflict Code = "operation_conflict"
@@ -51,6 +52,7 @@ const (
 	ExitCheckFailed       = 12  // a local check failed
 	ExitCheckUnknown      = 13  // a local check could not decide
 	ExitConflict          = 14  // 409
+	ExitScopeNotGranted   = 15  // 403 scope_not_granted: the credential lacks a permission the request needs
 	ExitInterrupted       = 130 // Ctrl-C or a terminate signal
 )
 
@@ -70,6 +72,7 @@ var exitCodes = map[Code]int{
 	CodeCheckFailed:       ExitCheckFailed,
 	CodeCheckUnknown:      ExitCheckUnknown,
 	CodeConflict:          ExitConflict,
+	CodeScopeNotGranted:   ExitScopeNotGranted,
 	CodeInterrupted:       ExitInterrupted,
 	CodeProtocol:          ExitGeneric,
 	CodeOperationConflict: ExitUsage,
