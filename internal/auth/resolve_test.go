@@ -47,7 +47,7 @@ func TestResolveOrder(t *testing.T) {
 		want       Credential
 	}{
 		"the variable beats everything": {
-			env: []string{APIKeyEnv, envKey, HostCredentialEnv, hostKey}, apiKeyFile: keyFile, profile: "work",
+			env: []string{APIKeyEnv, envKey, HostCredentialEnv, hostKey}, apiKeyFile: keyFile,
 			want: Credential{Token: envKey, Kind: KindAPIKey, Source: SourceEnv},
 		},
 		"an empty variable is unset": {
@@ -68,10 +68,6 @@ func TestResolveOrder(t *testing.T) {
 		"--profile picks a stored profile": {
 			profile: "work",
 			want:    Credential{Token: workToken, Kind: KindOAuth, Source: SourceFile, Profile: "work", ExpiresAt: 42, Subject: "user_1", LoginID: "login_1"},
-		},
-		"--profile does not beat the variable": {
-			env: []string{APIKeyEnv, envKey}, profile: "work",
-			want: Credential{Token: envKey, Kind: KindAPIKey, Source: SourceEnv},
 		},
 	}
 	for name, c := range cases {
@@ -108,6 +104,9 @@ func TestResolveFailures(t *testing.T) {
 		"an --api-key-file without the key":    {apiKeyFile: "OTHER=1\n", code: output.CodeAuth, message: "does not define a usable MESHY_API_KEY"},
 		"a broken file even when env wins":     {env: []string{APIKeyEnv, envKey}, apiKeyFile: "not an assignment\n", code: output.CodeUsage, message: "line 1"},
 		"a missing --api-key-file":             {apiKeyFile: "-", code: output.CodeUsage, message: "file not found"},
+		"--profile under MESHY_API_KEY":        {env: []string{APIKeyEnv, envKey}, seed: true, profile: "work", code: output.CodeUsage, message: "MESHY_API_KEY is set"},
+		"--profile under --api-key-file":       {apiKeyFile: "MESHY_API_KEY=" + fileKey + "\n", seed: true, profile: "work", code: output.CodeUsage, message: "--api-key-file is given"},
+		"--profile under a host credential":    {env: []string{HostCredentialEnv, hostKey}, seed: true, profile: "work", code: output.CodeUsage, message: "DSH_MESHY_CREDENTIAL is set"},
 		"a corrupt credentials file":           {corruptFile: true, code: output.CodeLocalIO, message: "Invalid credentials file"},
 		"a stored key this machine can't open": {seed: true, foreignKey: true, code: output.CodeAuth, message: "cannot be read"},
 	}
@@ -137,6 +136,19 @@ func TestResolveFailures(t *testing.T) {
 				t.Fatalf("Resolve error = %v (%T); want code %s containing %q", err, err, c.code, c.message)
 			}
 		})
+	}
+}
+
+// An API key from the environment needs no home directory: the
+// credentials file is not looked for.
+func TestResolveEnvKeyWithoutAHome(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	t.Setenv("home", "")
+	getenv := mapEnv(map[string]string{APIKeyEnv: envKey, "MESHY_KEYRING": "file"})
+	got, err := NewResolver(getenv, "", "").Resolve(t.Context(), "")
+	if err != nil || got.Token != envKey || got.Source != SourceEnv {
+		t.Fatalf("Resolve = %+v, %v; want the variable's key", got, err)
 	}
 }
 
@@ -192,6 +204,7 @@ func TestParseEnvFile(t *testing.T) {
 		"single quotes":           "MESHY_API_KEY='msy_a'",
 		"comment after the value": "MESHY_API_KEY=msy_a # note",
 		"CRLF and other keys":     "# keys\r\nOTHER=$HOME\r\nMESHY_API_KEY=msy_a\r\n",
+		"a byte-order mark":       "\uFEFFMESHY_API_KEY=msy_a\r\n",
 	}
 	for name, text := range ok {
 		t.Run(name, func(t *testing.T) {

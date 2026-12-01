@@ -145,6 +145,28 @@ func TestAuthLoginRegion(t *testing.T) {
 	if res := result(env); res["base_url"] != "https://api.meshy.cn/openapi/v2" {
 		t.Errorf("status after login --region cn: base_url %v", res["base_url"])
 	}
+	// A login to another profile without --region keeps the active
+	// profile's site, as in 0.8.
+	if r, _ := e.run(t, "auth", "login", "--with-key", "msy_cn_second_key_00000000", "--profile", "second"); r.code != 0 {
+		t.Fatalf("login --profile second: exit %d\n%s", r.code, r.stderr)
+	}
+	_, env = e.run(t, "auth", "status", "--profile", "second")
+	if res := result(env); res["base_url"] != "https://api.meshy.cn/openapi/v2" {
+		t.Errorf("status --profile second: base_url %v, want the China site", res["base_url"])
+	}
+}
+
+// --profile with MESHY_API_KEY set is refused rather than ignored.
+func TestAuthStatusRefusesAnOverriddenProfile(t *testing.T) {
+	e := newAuthEnv(t)
+	if r, _ := e.run(t, "auth", "login", "--with-key", "msy_stored_key_0000000000", "--profile", "work"); r.code != 0 {
+		t.Fatalf("login: exit %d\n%s", r.code, r.stderr)
+	}
+	e["MESHY_API_KEY"] = "msy_from_env_0000000000"
+	r, env := e.run(t, "auth", "status", "--profile", "work")
+	if r.code != output.ExitUsage || errorCode(env) != "usage" || !strings.Contains(r.stderr, "MESHY_API_KEY is set") {
+		t.Errorf("exit %d, envelope %v\n%s", r.code, env, r.stderr)
+	}
 }
 
 func TestAuthLoginUsageErrors(t *testing.T) {

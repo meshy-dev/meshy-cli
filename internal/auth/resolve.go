@@ -199,37 +199,60 @@ func (r *Resolver) Store(baseURL string) (*Store, error) {
 // MESHY_API_KEY and must not be overridden by whatever someone once logged
 // into on that machine. An --api-key-file is checked even when the variable
 // wins: naming a broken file is a mistake worth hearing about.
+//
+// A --profile is an instruction to use that stored profile, so when one of
+// the sources above it supplies the credential instead, Resolve refuses
+// (usage) rather than send the request as another account.
 func (r *Resolver) Resolve(ctx context.Context, baseURL string) (*Credential, error) {
-	store, err := r.Store(baseURL)
-	if err != nil {
-		return nil, err
-	}
 	var envFile, envFileKey string
 	if r.APIKeyFile != "" {
+		var err error
 		if envFile, envFileKey, err = loadEnvFile(r.APIKeyFile); err != nil {
 			return nil, err
 		}
 	}
+	// The credentials file is located only when it is needed: an API key
+	// from the environment works where no home directory is known.
+	file, _ := CredentialsPath(r.Getenv, baseURL)
+	var c *Credential
 	if key := strings.TrimSpace(r.Getenv(APIKeyEnv)); !placeholderKeys[key] {
-		return &Credential{Token: key, Kind: KindAPIKey, Source: SourceEnv, File: store.Path}, nil
-	}
-	if r.APIKeyFile != "" {
+		c = &Credential{Token: key, Kind: KindAPIKey, Source: SourceEnv, File: file}
+	} else if r.APIKeyFile != "" {
 		key := strings.TrimSpace(envFileKey)
 		if placeholderKeys[key] {
 			return nil, output.Errorf(output.CodeAuth,
 				"--api-key-file %s does not define a usable %s (missing, empty or placeholder). Fix the file or drop --api-key-file to use another credential source.",
 				r.APIKeyFile, APIKeyEnv)
 		}
-		return &Credential{Token: key, Kind: KindAPIKey, Source: SourceEnvFile, File: store.Path, EnvFile: envFile}, nil
-	}
-	if host := r.hostCredential(); host != "" {
-		c := &Credential{Token: host, Kind: KindAPIKey, Source: SourceHost, File: store.Path, Subject: strings.TrimSpace(r.Getenv(HostSubjectEnv))}
+		c = &Credential{Token: key, Kind: KindAPIKey, Source: SourceEnvFile, File: file, EnvFile: envFile}
+	} else if host := r.hostCredential(); host != "" {
+		c = &Credential{Token: host, Kind: KindAPIKey, Source: SourceHost, File: file, Subject: strings.TrimSpace(r.Getenv(HostSubjectEnv))}
 		if jwtShape.MatchString(host) {
 			c.Kind = KindOAuth
 		}
+	}
+	if c != nil {
+		if r.Profile != "" {
+			return nil, profileOverridden(r.Profile, c.Source)
+		}
 		return c, nil
 	}
+	store, err := r.Store(baseURL)
+	if err != nil {
+		return nil, err
+	}
 	return r.stored(store)
+}
+
+func profileOverridden(profile string, source Source) *output.Error {
+	by := map[Source]string{
+		SourceEnv:     APIKeyEnv + " is set",
+		SourceEnvFile: "--api-key-file is given",
+		SourceHost:    HostCredentialEnv + " is set",
+	}[source]
+	return output.Errorf(output.CodeUsage,
+		"--profile %s cannot be used: %s, and it takes precedence over stored profiles. Drop --profile, or unset that credential to use the profile.",
+		profile, by)
 }
 
 func (r *Resolver) stored(store *Store) (*Credential, error) {

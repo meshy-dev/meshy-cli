@@ -83,8 +83,12 @@ func newAuthLoginCommand() *cobra.Command {
 			}
 			baseURL = r.BaseURLIn(parsed)
 		} else {
+			// Like 0.x, the region a login is stored for defaults to the
+			// active profile's, not to that of the profile being written.
+			active := *r
+			active.Profile = ""
 			var err error
-			if baseURL, err = r.BaseURL(); err != nil {
+			if baseURL, err = active.BaseURL(); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -167,8 +171,8 @@ func newAuthStatusCommand() *cobra.Command {
 			CredentialsFile: store.Path, BaseURL: baseURL, Profiles: f.ProfileNames(), ActiveProfile: active}
 		if cred.Source == auth.SourceFile {
 			res.Profile = &cred.Profile
-			if p := f.Profiles[cred.Profile]; p != nil {
-				res.Account = p.Account
+			if f != nil && f.Profiles[cred.Profile] != nil {
+				res.Account = f.Profiles[cred.Profile].Account
 			}
 			if cred.Kind == auth.KindOAuth && cred.ExpiresAt != 0 {
 				res.ExpiresAt = &cred.ExpiresAt

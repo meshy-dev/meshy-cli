@@ -145,7 +145,7 @@ func newRoot(inv *Invocation, extra ...*cobra.Command) *cobra.Command {
 	root.Flags().BoolP("version", "V", false, "print the version")
 
 	g := root.PersistentFlags()
-	g.StringVar(&inv.Globals.Profile, "profile", "", "stored credential profile to use when MESHY_API_KEY and --api-key-file are not set (default: the active one)")
+	g.StringVar(&inv.Globals.Profile, "profile", "", "stored credential profile to use (default: the active one); refused when MESHY_API_KEY, --api-key-file or DSH_MESHY_CREDENTIAL supplies the credential")
 	g.StringVar(&inv.Globals.APIKeyFile, "api-key-file", "", "read MESHY_API_KEY from this dotenv-style file (only that key is read)")
 	g.StringVar(&inv.Globals.Format, "format", "", "output format: json, pretty or ndjson (default: pretty on a terminal, json otherwise)")
 	g.StringVar(&inv.Globals.Workspace, "workspace", "", "confine every file the CLI writes to this directory")

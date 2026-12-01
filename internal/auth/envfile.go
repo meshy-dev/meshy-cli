@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
@@ -40,7 +41,7 @@ func parseEnvFile(text, path string) (string, error) {
 	}
 	apiKey, seen := "", false
 	for i, raw := range envLineBreak.Split(text, -1) {
-		line := strings.TrimSpace(raw)
+		line := jsTrim(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -63,7 +64,7 @@ func parseEnvFile(text, path string) (string, error) {
 			if loc := envComment.FindStringIndex(rest); loc != nil {
 				rest = rest[:loc[0]]
 			}
-			value = strings.TrimSpace(rest)
+			value = jsTrim(rest)
 		}
 		if key != envFileKey {
 			continue
@@ -81,6 +82,13 @@ func parseEnvFile(text, path string) (string, error) {
 		apiKey = value
 	}
 	return apiKey, nil
+}
+
+// jsTrim trims what JavaScript's String.prototype.trim does, which 0.x
+// applies to every line: Unicode white space and the byte-order mark, so a
+// file saved with a BOM (Windows PowerShell 5.1 writes one) reads the same.
+func jsTrim(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
 }
 
 // loadEnvFile reads, checks and parses an --api-key-file. Anything other
