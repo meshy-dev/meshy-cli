@@ -81,7 +81,9 @@ func newAuthLoginCommand() *cobra.Command {
 			if err != nil {
 				return nil, nil, err
 			}
-			baseURL = r.BaseURLIn(parsed)
+			if baseURL, err = r.BaseURLIn(parsed); err != nil {
+				return nil, nil, err
+			}
 		} else {
 			// Like 0.x, the region a login is stored for defaults to the
 			// active profile's, not to that of the profile being written.

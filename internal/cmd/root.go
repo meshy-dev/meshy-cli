@@ -31,8 +31,9 @@ type Globals struct {
 	APIKeyFile string
 	// Format is --format as typed; empty when it was not given.
 	Format string
-	// Workspace, when set, is the directory the files the CLI writes must
-	// stay inside; the commands that write files enforce it.
+	// Workspace, when set, is the directory the output files commands write
+	// must stay inside; the commands that write them enforce it. Files in
+	// the configuration directory (credentials, the journal) are not output.
 	Workspace string
 	// Debug logs request and decision details to stderr.
 	Debug bool
@@ -148,7 +149,7 @@ func newRoot(inv *Invocation, extra ...*cobra.Command) *cobra.Command {
 	g.StringVar(&inv.Globals.Profile, "profile", "", "stored credential profile to use (default: the active one); refused when MESHY_API_KEY, --api-key-file or DSH_MESHY_CREDENTIAL supplies the credential")
 	g.StringVar(&inv.Globals.APIKeyFile, "api-key-file", "", "read MESHY_API_KEY from this dotenv-style file (only that key is read)")
 	g.StringVar(&inv.Globals.Format, "format", "", "output format: json, pretty or ndjson (default: pretty on a terminal, json otherwise)")
-	g.StringVar(&inv.Globals.Workspace, "workspace", "", "confine every file the CLI writes to this directory")
+	g.StringVar(&inv.Globals.Workspace, "workspace", "", "confine the files commands write as output to this directory (the configuration directory, with credentials and the operations journal, is not affected)")
 	g.BoolVar(&inv.Globals.Debug, "debug", false, "log debug details to stderr")
 
 	for _, c := range extra {

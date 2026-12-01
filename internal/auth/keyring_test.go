@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -16,11 +17,11 @@ import (
 func TestSealOpenRoundTrip(t *testing.T) {
 	getenv, dir := testEnv(t)
 	k := &Keyring{Getenv: getenv}
-	a, err := k.Seal(dir, "msy_secret_value")
+	a, err := k.Seal(t.Context(), dir, "msy_secret_value")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := k.Seal(dir, "msy_secret_value")
+	b, err := k.Seal(t.Context(), dir, "msy_secret_value")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +32,7 @@ func TestSealOpenRoundTrip(t *testing.T) {
 		t.Errorf("sealed = %q, want v1.file.<ciphertext>", a)
 	}
 	// A new keyring reads the key from the store, not from its cache.
-	got, err := (&Keyring{Getenv: getenv}).Open(dir, a)
+	got, err := (&Keyring{Getenv: getenv}).Open(t.Context(), dir, a)
 	if err != nil || got != "msy_secret_value" {
 		t.Fatalf("Open = %q, %v", got, err)
 	}
@@ -42,7 +43,7 @@ func TestFileKeyIsPrivateAndReused(t *testing.T) {
 		t.Skip("Windows has no POSIX modes")
 	}
 	getenv, dir := testEnv(t)
-	if _, err := (&Keyring{Getenv: getenv}).Seal(dir, "x"); err != nil {
+	if _, err := (&Keyring{Getenv: getenv}).Seal(t.Context(), dir, "x"); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(fileKeyPath(dir))
@@ -53,7 +54,7 @@ func TestFileKeyIsPrivateAndReused(t *testing.T) {
 		t.Errorf("master.key mode = %v, want 0600", info.Mode().Perm())
 	}
 	before, _ := os.ReadFile(fileKeyPath(dir))
-	if _, err := (&Keyring{Getenv: getenv}).Seal(dir, "y"); err != nil {
+	if _, err := (&Keyring{Getenv: getenv}).Seal(t.Context(), dir, "y"); err != nil {
 		t.Fatal(err)
 	}
 	if after, _ := os.ReadFile(fileKeyPath(dir)); string(after) != string(before) {
@@ -64,7 +65,7 @@ func TestFileKeyIsPrivateAndReused(t *testing.T) {
 func TestOpenRefusesWhatItCannotOpen(t *testing.T) {
 	getenv, dir := testEnv(t)
 	k := &Keyring{Getenv: getenv}
-	sealed, err := k.Seal(dir, "msy_secret_value")
+	sealed, err := k.Seal(t.Context(), dir, "msy_secret_value")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +90,7 @@ func TestOpenRefusesWhatItCannotOpen(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			got, err := c.k.Open(c.dir, c.sealed)
+			got, err := c.k.Open(t.Context(), c.dir, c.sealed)
 			if _, ok := errors.AsType[*UnreadableError](err); !ok {
 				t.Fatalf("Open = %q, %v; want an *UnreadableError", got, err)
 			}
@@ -99,14 +100,14 @@ func TestOpenRefusesWhatItCannotOpen(t *testing.T) {
 
 func TestCorruptMasterKeyIsUnreadable(t *testing.T) {
 	getenv, dir := testEnv(t)
-	sealed, err := (&Keyring{Getenv: getenv}).Seal(dir, "x")
+	sealed, err := (&Keyring{Getenv: getenv}).Seal(t.Context(), dir, "x")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(fileKeyPath(dir), []byte("c2hvcnQ="), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err = (&Keyring{Getenv: getenv}).Open(dir, sealed)
+	_, err = (&Keyring{Getenv: getenv}).Open(t.Context(), dir, sealed)
 	if u, ok := errors.AsType[*UnreadableError](err); !ok || !strings.Contains(u.Detail, "corrupt") {
 		t.Fatalf("Open = %v, want an unreadable error naming the corrupt key", err)
 	}
@@ -140,9 +141,12 @@ func TestKeychainWithoutDefaultKeychainUsesTheFile(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS only")
 	}
+	if os.Getenv("MESHY_TEST_OS_KEYRING") != "1" {
+		t.Skip("set MESHY_TEST_OS_KEYRING=1 to call this machine's security tool")
+	}
 	t.Setenv("HOME", t.TempDir())
 	getenv, dir := testEnv(t, "MESHY_KEYRING", "")
-	sealed, err := (&Keyring{Getenv: getenv}).Seal(dir, "x")
+	sealed, err := (&Keyring{Getenv: getenv}).Seal(t.Context(), dir, "x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +159,7 @@ func TestKeychainWithoutDefaultKeychainUsesTheFile(t *testing.T) {
 // sealed after a fallback keeps using the same key.
 func TestExistingFileKeyWinsOverTheOSStore(t *testing.T) {
 	getenv, dir := testEnv(t)
-	if _, err := (&Keyring{Getenv: getenv}).Seal(dir, "x"); err != nil {
+	if _, err := (&Keyring{Getenv: getenv}).Seal(t.Context(), dir, "x"); err != nil {
 		t.Fatal(err)
 	}
 	osEnv := func(k string) string {
@@ -164,12 +168,29 @@ func TestExistingFileKeyWinsOverTheOSStore(t *testing.T) {
 		}
 		return getenv(k)
 	}
-	sealed, err := (&Keyring{Getenv: osEnv}).Seal(dir, "y")
+	sealed, err := (&Keyring{Getenv: osEnv}).Seal(t.Context(), dir, "y")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(sealed, "v1.file.") {
 		t.Fatalf("sealed = %q, want the existing file key", sealed)
+	}
+}
+
+// A canceled command stops a key store helper and gets the cancellation
+// back, not an error that would send the key to master.key instead.
+func TestRunReportsCancellation(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := run(canceled, exe, []string{"-test.run=^$"}, ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("run with a canceled context = %v, want context.Canceled", err)
+	}
+	if _, _, err := run(t.Context(), exe, []string{"-test.run=^$"}, ""); err != nil {
+		t.Fatalf("run = %v", err)
 	}
 }
 
@@ -195,7 +216,7 @@ func osKeyringEnv(t *testing.T) (getenv func(string) string, dir string) {
 
 func TestOSKeyStoreSealsAndOpens(t *testing.T) {
 	getenv, dir := osKeyringEnv(t)
-	sealed, err := (&Keyring{Getenv: getenv}).Seal(dir, "msy_os_store")
+	sealed, err := (&Keyring{Getenv: getenv}).Seal(t.Context(), dir, "msy_os_store")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +227,7 @@ func TestOSKeyStoreSealsAndOpens(t *testing.T) {
 	if _, err := os.Stat(fileKeyPath(dir)); err == nil {
 		t.Error("master.key was created although the OS store took the key")
 	}
-	got, err := (&Keyring{Getenv: getenv}).Open(dir, sealed)
+	got, err := (&Keyring{Getenv: getenv}).Open(t.Context(), dir, sealed)
 	if err != nil || got != "msy_os_store" {
 		t.Fatalf("Open = %q, %v", got, err)
 	}
@@ -226,13 +247,13 @@ func TestOSKeyStoreKeepsAKeyStoredMeanwhile(t *testing.T) {
 	first := []byte("0123456789abcdef0123456789abcdef")
 	second := []byte("fedcba9876543210fedcba9876543210")
 	b := backends[store]
-	if err := b.set(dir, first, getenv); err != nil {
+	if err := b.set(t.Context(), dir, first, getenv); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.set(dir, second, getenv); err != nil {
+	if err := b.set(t.Context(), dir, second, getenv); err != nil {
 		t.Fatalf("second set: %v", err)
 	}
-	got, err := b.get(dir, getenv)
+	got, err := b.get(t.Context(), dir, getenv)
 	if err != nil || string(got) != string(first) {
 		t.Fatalf("%s holds %q, %v; want the first key", store, got, err)
 	}
@@ -251,7 +272,7 @@ func TestDPAPIMatchesPowerShell(t *testing.T) {
 	key := []byte("0123456789abcdef0123456789abcdef")
 
 	// Go protects, PowerShell unprotects.
-	if err := (dpapiStore{}).set(dir, key, nil); err != nil {
+	if err := (dpapiStore{}).set(t.Context(), dir, key, nil); err != nil {
 		t.Fatal(err)
 	}
 	blob, err := os.ReadFile(dpapiKeyPath(dir))
@@ -270,7 +291,7 @@ func TestDPAPIMatchesPowerShell(t *testing.T) {
 	if err := os.WriteFile(dpapiKeyPath(other), []byte(powershellDPAPI(t, "Protect", base64.StdEncoding.EncodeToString(key))), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := (dpapiStore{}).get(other, nil)
+	got, err := (dpapiStore{}).get(t.Context(), other, nil)
 	if err != nil || string(got) != string(key) {
 		t.Fatalf("get = %q, %v; want the key", got, err)
 	}

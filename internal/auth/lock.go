@@ -93,6 +93,12 @@ func withLock[T any](ctx context.Context, file string, fn func() (T, error)) (T,
 		return zero, err
 	}
 	defer release()
+	// A command canceled while it waited, or before it started, changes
+	// nothing.
+	if err := ctx.Err(); err != nil {
+		var zero T
+		return zero, err
+	}
 	return fn()
 }
 

@@ -183,14 +183,20 @@ func IsNonProdBaseURL(baseURL string) bool {
 		return false
 	}
 	u, err := url.Parse(baseURL)
-	if err != nil {
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
 		return true
 	}
+	return !slices.Contains(prodAPIHosts, strings.TrimPrefix(origin(u), u.Scheme+"://"))
+}
+
+// origin is scheme://host of u, lower-cased and without the scheme's
+// default port, as a WHATWG URL's origin is.
+func origin(u *url.URL) string {
 	host := strings.ToLower(u.Host)
 	if (u.Scheme == "https" && strings.HasSuffix(host, ":443")) || (u.Scheme == "http" && strings.HasSuffix(host, ":80")) {
 		host = host[:strings.LastIndexByte(host, ':')]
 	}
-	return !slices.Contains(prodAPIHosts, host)
+	return u.Scheme + "://" + host
 }
 
 // CredentialsPath is the credentials file for an API base URL:
@@ -256,7 +262,7 @@ func readStateFile(file string) (*File, error) {
 	}
 	invalid := func(detail string) error {
 		return &output.Error{Code: output.CodeLocalIO, Message: fmt.Sprintf("Invalid credentials file at %s: %s", file, detail),
-			Hint: "Fix or delete that file, then sign in again: meshy auth login"}
+			Hint: "Fix or delete that file, then sign in again. " + LoginHint}
 	}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &top); err != nil || top == nil {
@@ -294,11 +300,14 @@ func readShared(file string) ([]byte, error) {
 // Secrets opens the secrets of one profile from its sealed form, or reads
 // them as they are from a pre-0.8 plaintext profile. Failing to open them is
 // an auth error.
-func (s *Store) Secrets(p *Profile) (Secrets, error) {
+func (s *Store) Secrets(ctx context.Context, p *Profile) (Secrets, error) {
 	if p.Secret == "" || p.APIKey != "" || p.AccessToken != "" {
 		return Secrets{APIKey: p.APIKey, AccessToken: p.AccessToken, RefreshToken: p.RefreshToken}, nil
 	}
-	plain, err := s.Keyring.Open(s.dir(), p.Secret)
+	plain, err := s.Keyring.Open(ctx, s.dir(), p.Secret)
+	if ctx.Err() != nil {
+		return Secrets{}, ctx.Err()
+	}
 	if err != nil {
 		return Secrets{}, unreadableError(err)
 	}
@@ -316,13 +325,13 @@ func unreadableError(err error) *output.Error {
 		msg = "The stored login cannot be read: " + u.Detail + "."
 	}
 	return &output.Error{Code: output.CodeAuth, Message: msg, Err: err,
-		Hint:     "Unlock the OS keychain and retry, or sign in again: meshy auth login",
-		Recovery: &output.Recovery{Action: "login", Command: "meshy auth login"}}
+		Hint:     "Unlock the OS keychain and retry, or sign in again. " + LoginHint,
+		Recovery: &output.Recovery{Action: "login"}}
 }
 
 // seal is the on-disk form of a profile: any secret it carries in the clear
 // is sealed into Secret, with a masked Hint.
-func (s *Store) seal(p *Profile) (*Profile, error) {
+func (s *Store) seal(ctx context.Context, p *Profile) (*Profile, error) {
 	secrets := Secrets{APIKey: p.APIKey, AccessToken: p.AccessToken, RefreshToken: p.RefreshToken}
 	if secrets == (Secrets{}) {
 		return p, nil
@@ -331,7 +340,10 @@ func (s *Store) seal(p *Profile) (*Profile, error) {
 	if err != nil {
 		return nil, err
 	}
-	sealed, err := s.Keyring.Seal(s.dir(), string(plain))
+	sealed, err := s.Keyring.Seal(ctx, s.dir(), string(plain))
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		return nil, localIO(err, "sealing the credential")
 	}
@@ -345,13 +357,13 @@ func (s *Store) seal(p *Profile) (*Profile, error) {
 // write replaces the file with f, through a temp file and a rename, so a
 // crash mid-write cannot leave a half-written file. Secrets are sealed on
 // the way out; f itself is left as it is. Callers hold the lock.
-func (s *Store) write(f *File) error {
+func (s *Store) write(ctx context.Context, f *File) error {
 	if err := os.MkdirAll(s.dir(), 0o700); err != nil {
 		return localIO(err, "creating the configuration directory")
 	}
 	onDisk := File{AuthVersion: AuthVersion, ActiveProfile: f.ActiveProfile, Profiles: map[string]*Profile{}}
 	for name, p := range f.Profiles {
-		sealed, err := s.seal(p)
+		sealed, err := s.seal(ctx, p)
 		if err != nil {
 			return err
 		}
@@ -362,6 +374,11 @@ func (s *Store) write(f *File) error {
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(onDisk); err != nil {
+		return err
+	}
+	// The last point a canceled command can stop at: from here the write
+	// is committed.
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	tmp := fmt.Sprintf("%s.%d.tmp", s.Path, os.Getpid())
@@ -438,11 +455,15 @@ func (s *Store) Update(ctx context.Context, mutate func(*File) error) (*File, er
 		} else if err != nil {
 			return nil, err
 		}
-		if err := s.write(f); err != nil {
+		if err := s.write(ctx, f); err != nil {
 			return nil, err
 		}
 		if seeded {
-			if _, err := removeUnderLock(ctx, legacy); err != nil {
+			// The profiles are in the v2 file now: the plaintext copy goes
+			// even if the command was canceled meanwhile.
+			cleanup, cancel := committed(ctx)
+			defer cancel()
+			if _, err := removeUnderLock(cleanup, legacy); err != nil {
 				return nil, err
 			}
 		}
@@ -461,6 +482,12 @@ func removeUnderLock(ctx context.Context, file string) (bool, error) {
 		}
 		return true, nil
 	})
+}
+
+// committed is the context for finishing a change that has been committed:
+// the command's values without its cancellation, bounded by the lock wait.
+func committed(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), lockTimeout+time.Second)
 }
 
 // SaveProfile stores p under name and makes it the active profile.
@@ -505,7 +532,11 @@ func (s *Store) Delete(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if legacy := legacyPath(s.Path); legacy != "" {
-		gone, err := removeUnderLock(ctx, legacy)
+		// Once the v2 file is gone, its pre-0.8 copy goes too, canceled or
+		// not, so a logout never leaves a login behind.
+		cleanup, cancel := committed(ctx)
+		defer cancel()
+		gone, err := removeUnderLock(cleanup, legacy)
 		if err != nil {
 			return false, err
 		}

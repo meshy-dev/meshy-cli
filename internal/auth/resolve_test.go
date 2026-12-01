@@ -52,7 +52,7 @@ func TestResolveOrder(t *testing.T) {
 		},
 		"an empty variable is unset": {
 			env: []string{APIKeyEnv, "  ", HostCredentialEnv, hostKey}, apiKeyFile: keyFile,
-			want: Credential{Token: fileKey, Kind: KindAPIKey, Source: SourceEnvFile, EnvFile: keyFile},
+			want: Credential{Token: fileKey, Kind: KindAPIKey, Source: SourceEnvFile},
 		},
 		"the placeholder is unset": {
 			env:  []string{APIKeyEnv, "YOUR_MESHY_API_KEY_HERE", HostCredentialEnv, hostKey, HostSubjectEnv, "user_host"},
@@ -79,7 +79,6 @@ func TestResolveOrder(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			c.want.File = testStore(t, getenv, "").Path
 			if *got != c.want {
 				t.Errorf("Resolve =\n %+v\nwant\n %+v", *got, c.want)
 			}
@@ -242,7 +241,7 @@ func TestLoadEnvFileRefusesWhatIsNotASmallFile(t *testing.T) {
 	big := envFileWith(t, "MESHY_API_KEY=msy_a\n"+strings.Repeat("#", envFileMaxBytes))
 	for name, path := range map[string]string{"a directory": t.TempDir(), "too large": big} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := loadEnvFile(path)
+			_, err := loadEnvFile(path)
 			if e, ok := errors.AsType[*output.Error](err); !ok || e.Code != output.CodeUsage {
 				t.Errorf("loadEnvFile = %v; want a usage error", err)
 			}

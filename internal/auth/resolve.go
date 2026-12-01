@@ -76,14 +76,8 @@ type Credential struct {
 	Token  string
 	Kind   Kind
 	Source Source
-	// File is the credentials file this invocation consults, whether or
-	// not the credential came from it.
-	File string
 	// Profile is the stored profile, when Source is SourceFile.
 	Profile string
-	// EnvFile is the absolute --api-key-file path, when Source is
-	// SourceEnvFile.
-	EnvFile string
 	// ExpiresAt is when a stored OAuth access token expires, in Unix epoch
 	// milliseconds; 0 when unknown.
 	ExpiresAt int64
@@ -147,8 +141,8 @@ func (r *Resolver) Region() (Region, error) {
 // BaseURL is the v2 API base: MESHY_BASE_URL_V2 when set, else the base of
 // Region.
 func (r *Resolver) BaseURL() (string, error) {
-	if explicit := r.explicitBaseURL(); explicit != "" {
-		return explicit, nil
+	if explicit, err := r.explicitBaseURL(); explicit != "" || err != nil {
+		return explicit, err
 	}
 	region, err := r.Region()
 	if err != nil {
@@ -159,21 +153,33 @@ func (r *Resolver) BaseURL() (string, error) {
 
 // BaseURLIn is the v2 API base for a region named outright (auth login
 // --region): MESHY_BASE_URL_V2 when set, else the region's base.
-func (r *Resolver) BaseURLIn(region Region) string {
-	if explicit := r.explicitBaseURL(); explicit != "" {
-		return explicit
+func (r *Resolver) BaseURLIn(region Region) (string, error) {
+	if explicit, err := r.explicitBaseURL(); explicit != "" || err != nil {
+		return explicit, err
 	}
-	return RegionBaseURL(region)
+	return RegionBaseURL(region), nil
 }
 
-func (r *Resolver) explicitBaseURL() string {
-	return strings.TrimRight(strings.TrimSpace(r.Getenv(BaseURLEnv)), "/")
+// explicitBaseURL is MESHY_BASE_URL_V2 without trailing slashes, or "" when
+// it is unset. A value that is not an http(s) URL is a usage error, not a
+// fall-back to the default: the base selects the credentials file, and a
+// typo must not land on the production login.
+func (r *Resolver) explicitBaseURL() (string, error) {
+	raw := strings.TrimSpace(r.Getenv(BaseURLEnv))
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", output.Errorf(output.CodeUsage, "%s must be an http(s) URL such as https://api.meshy.ai/openapi/v2, got %q", BaseURLEnv, raw)
+	}
+	return strings.TrimRight(raw, "/"), nil
 }
 
 // RegionOf is the region a stored login on baseURL belongs to: cn for the
 // China API host, otherwise none.
 func RegionOf(baseURL string) Region {
-	if u, err := url.Parse(baseURL); err == nil && u.Scheme+"://"+strings.ToLower(u.Host) == regionAPI[RegionCN] {
+	if u, err := url.Parse(baseURL); err == nil && origin(u) == regionAPI[RegionCN] {
 		return RegionCN
 	}
 	return ""
@@ -204,19 +210,19 @@ func (r *Resolver) Store(baseURL string) (*Store, error) {
 // the sources above it supplies the credential instead, Resolve refuses
 // (usage) rather than send the request as another account.
 func (r *Resolver) Resolve(ctx context.Context, baseURL string) (*Credential, error) {
-	var envFile, envFileKey string
+	var envFileKey string
 	if r.APIKeyFile != "" {
 		var err error
-		if envFile, envFileKey, err = loadEnvFile(r.APIKeyFile); err != nil {
+		if envFileKey, err = loadEnvFile(r.APIKeyFile); err != nil {
 			return nil, err
 		}
 	}
-	// The credentials file is located only when it is needed: an API key
-	// from the environment works where no home directory is known.
-	file, _ := CredentialsPath(r.Getenv, baseURL)
+	// The credentials file is located only when the stored profile is
+	// reached: an API key from the environment works where no home
+	// directory is known.
 	var c *Credential
 	if key := strings.TrimSpace(r.Getenv(APIKeyEnv)); !placeholderKeys[key] {
-		c = &Credential{Token: key, Kind: KindAPIKey, Source: SourceEnv, File: file}
+		c = &Credential{Token: key, Kind: KindAPIKey, Source: SourceEnv}
 	} else if r.APIKeyFile != "" {
 		key := strings.TrimSpace(envFileKey)
 		if placeholderKeys[key] {
@@ -224,9 +230,9 @@ func (r *Resolver) Resolve(ctx context.Context, baseURL string) (*Credential, er
 				"--api-key-file %s does not define a usable %s (missing, empty or placeholder). Fix the file or drop --api-key-file to use another credential source.",
 				r.APIKeyFile, APIKeyEnv)
 		}
-		c = &Credential{Token: key, Kind: KindAPIKey, Source: SourceEnvFile, File: file, EnvFile: envFile}
+		c = &Credential{Token: key, Kind: KindAPIKey, Source: SourceEnvFile}
 	} else if host := r.hostCredential(); host != "" {
-		c = &Credential{Token: host, Kind: KindAPIKey, Source: SourceHost, File: file, Subject: strings.TrimSpace(r.Getenv(HostSubjectEnv))}
+		c = &Credential{Token: host, Kind: KindAPIKey, Source: SourceHost, Subject: strings.TrimSpace(r.Getenv(HostSubjectEnv))}
 		if jwtShape.MatchString(host) {
 			c.Kind = KindOAuth
 		}
@@ -241,7 +247,7 @@ func (r *Resolver) Resolve(ctx context.Context, baseURL string) (*Credential, er
 	if err != nil {
 		return nil, err
 	}
-	return r.stored(store)
+	return r.stored(ctx, store)
 }
 
 func profileOverridden(profile string, source Source) *output.Error {
@@ -255,7 +261,7 @@ func profileOverridden(profile string, source Source) *output.Error {
 		profile, by)
 }
 
-func (r *Resolver) stored(store *Store) (*Credential, error) {
+func (r *Resolver) stored(ctx context.Context, store *Store) (*Credential, error) {
 	f, err := store.Read()
 	if err != nil {
 		return nil, err
@@ -277,11 +283,11 @@ func (r *Resolver) stored(store *Store) (*Credential, error) {
 	if p == nil {
 		return nil, AuthRequired()
 	}
-	secrets, err := store.Secrets(p)
+	secrets, err := store.Secrets(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	c := &Credential{Kind: KindAPIKey, Source: SourceFile, File: store.Path, Profile: name, Token: secrets.APIKey}
+	c := &Credential{Kind: KindAPIKey, Source: SourceFile, Profile: name, Token: secrets.APIKey}
 	if p.Kind != KindAPIKey {
 		c.Kind, c.Token = KindOAuth, secrets.AccessToken
 		c.ExpiresAt, c.Subject, c.LoginID = p.ExpiresAt, p.UserID, p.LoginID

@@ -27,12 +27,14 @@ func newAuthEnv(t *testing.T) authEnv {
 func (e authEnv) run(t *testing.T, args ...string) (run, map[string]any) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	code := execute(t.Context(), Options{
+	// Execute, the entry point main calls, so the commands are the ones it
+	// registers.
+	code := Execute(t.Context(), Options{
 		Args:   append(args, "--format", "json"),
 		Stdout: &out,
 		Stderr: &errOut,
 		Getenv: func(k string) string { return e[k] },
-	}, newAuthCommand())
+	})
 	r := run{code, out.String(), errOut.String()}
 	return r, r.envelope(t)
 }
@@ -78,6 +80,12 @@ func TestAuthLoginStatusLogout(t *testing.T) {
 	_, env = e.run(t, "auth", "login", "--with-key", "msy_cmd_other_key_0000000", "--profile", "other")
 	if res := result(env); res["profile"] != "other" || res["active_profile"] != "other" {
 		t.Errorf("login --profile other = %v", res)
+	}
+
+	// Without --show-token the credential itself is never printed.
+	r, env = e.run(t, "auth", "status", "--profile", "default")
+	if _, ok := result(env)["token"]; r.code != 0 || ok || strings.Contains(r.stdout, "msy_cmd_test_key_00000000") {
+		t.Errorf("status without --show-token printed the credential: exit %d\n%s", r.code, r.stdout)
 	}
 
 	r, env = e.run(t, "auth", "status", "--profile", "default", "--show-token")
@@ -186,5 +194,47 @@ func TestAuthLoginUsageErrors(t *testing.T) {
 				t.Error("a refused login wrote to the configuration directory")
 			}
 		})
+	}
+}
+
+// An override that is not an http(s) URL is refused before any credentials
+// file is chosen: falling back to the default base would act on the
+// production login.
+func TestAuthRefusesAnInvalidBaseURL(t *testing.T) {
+	for _, bad := range []string{"/", "//api.meshy.ai/openapi/v2", "api.meshy.ai/openapi/v2", "ftp://api.meshy.ai"} {
+		t.Run(bad, func(t *testing.T) {
+			e := newAuthEnv(t)
+			if r, _ := e.run(t, "auth", "login", "--with-key", "msy_prod_key_00000000000"); r.code != 0 {
+				t.Fatalf("login: exit %d\n%s", r.code, r.stderr)
+			}
+			prod := filepath.Join(e["MESHY_CONFIG_DIR"], "credentials.v2.json")
+			e["MESHY_BASE_URL_V2"] = bad
+			for _, args := range [][]string{{"auth", "logout", "--all"}, {"auth", "logout"}, {"auth", "status"}, {"auth", "login", "--with-key", "msy_other_key_0000000000"}} {
+				if r, env := e.run(t, args...); r.code != output.ExitUsage || errorCode(env) != "usage" {
+					t.Errorf("%v: exit %d, envelope %v; want usage", args, r.code, env)
+				}
+			}
+			delete(e, "MESHY_BASE_URL_V2")
+			if _, err := os.Stat(prod); err != nil {
+				t.Fatalf("the production file is gone: %v", err)
+			}
+			if _, env := e.run(t, "auth", "status", "--show-token"); result(env)["token"] != "msy_prod_key_00000000000" {
+				t.Errorf("the production login changed: %v", result(env))
+			}
+		})
+	}
+}
+
+// A login on the China host keeps its region with the default port spelled
+// out, as 0.8 compares origins.
+func TestAuthLoginOnTheChinaHostWithItsDefaultPort(t *testing.T) {
+	e := newAuthEnv(t)
+	e["MESHY_BASE_URL_V2"] = "https://api.meshy.cn:443/openapi/v2"
+	if r, _ := e.run(t, "auth", "login", "--with-key", "msy_cn_port_key_000000000"); r.code != 0 {
+		t.Fatalf("login: exit %d\n%s", r.code, r.stderr)
+	}
+	delete(e, "MESHY_BASE_URL_V2")
+	if _, env := e.run(t, "auth", "status"); result(env)["base_url"] != "https://api.meshy.cn/openapi/v2" {
+		t.Errorf("status after the login: base_url %v, want the China site", result(env)["base_url"])
 	}
 }

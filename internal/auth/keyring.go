@@ -93,8 +93,8 @@ var errStoreUnavailable = errors.New("not available on this machine")
 // keyBackend reads and writes the master key of one store. get returns nil
 // and no error when the store holds no key yet.
 type keyBackend interface {
-	get(dir string, getenv func(string) string) ([]byte, error)
-	set(dir string, key []byte, getenv func(string) string) error
+	get(ctx context.Context, dir string, getenv func(string) string) ([]byte, error)
+	set(ctx context.Context, dir string, key []byte, getenv func(string) string) error
 }
 
 var backends = map[KeyStore]keyBackend{
@@ -112,16 +112,20 @@ func decodeKey(text, where string) ([]byte, error) {
 	return key, nil
 }
 
-// run runs a key store's helper binary with stdin, bounded by storeTimeout.
-func run(name string, args []string, stdin string) (stdout string, stderr string, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+// run runs a key store's helper binary with stdin, bounded by storeTimeout
+// and stopped when ctx is canceled; a canceled ctx is returned as such.
+func run(ctx context.Context, name string, args []string, stdin string) (stdout string, stderr string, err error) {
+	bounded, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	c := exec.CommandContext(ctx, name, args...)
+	c := exec.CommandContext(bounded, name, args...)
 	c.Stdin = strings.NewReader(stdin)
 	var out, errOut bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errOut
 	err = c.Run()
-	if ctx.Err() != nil {
+	switch {
+	case ctx.Err() != nil:
+		err = ctx.Err()
+	case bounded.Err() != nil:
 		err = fmt.Errorf("%s did not answer within %s", name, storeTimeout)
 	}
 	return out.String(), errOut.String(), err
@@ -149,8 +153,8 @@ const (
 
 type keychain struct{}
 
-func (keychain) get(_ string, getenv func(string) string) ([]byte, error) {
-	out, stderr, err := run(security, []string{"find-generic-password", "-s", serviceName(getenv), "-a", account, "-w"}, "")
+func (keychain) get(ctx context.Context, _ string, getenv func(string) string) ([]byte, error) {
+	out, stderr, err := run(ctx, security, []string{"find-generic-password", "-s", serviceName(getenv), "-a", account, "-w"}, "")
 	switch {
 	case err == nil:
 		return decodeKey(out, "the keychain")
@@ -162,12 +166,15 @@ func (keychain) get(_ string, getenv func(string) string) ([]byte, error) {
 	return nil, fmt.Errorf("%w: %s", err, firstLine(stderr))
 }
 
-func (keychain) set(_ string, key []byte, getenv func(string) string) error {
+func (keychain) set(ctx context.Context, _ string, key []byte, getenv func(string) string) error {
 	// Without a default keychain (a HOME that is not the user's own: CI,
 	// sandboxes, test harnesses) macOS answers an add with a "A keychain
 	// cannot be found" dialog rather than an error, so ask first; the query
 	// itself never prompts.
-	if _, _, err := run(security, []string{"default-keychain"}, ""); err != nil {
+	if _, _, err := run(ctx, security, []string{"default-keychain"}, ""); err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
 		return fmt.Errorf("no default keychain: %w", errStoreUnavailable)
 	}
 	// `security -i` reads the command from stdin, so the key never appears
@@ -178,7 +185,7 @@ func (keychain) set(_ string, key []byte, getenv func(string) string) error {
 	// that process sealed with it could not be opened again. The add then
 	// fails with exit 45 and the read-back returns that key instead.
 	cmd := fmt.Sprintf("add-generic-password -s %s -a %s -w %s\n", serviceName(getenv), account, base64.StdEncoding.EncodeToString(key))
-	_, stderr, err := run(security, []string{"-i"}, cmd)
+	_, stderr, err := run(ctx, security, []string{"-i"}, cmd)
 	if err != nil && exitCode(err) != securityDuplicate {
 		return fmt.Errorf("%w: %s", err, firstLine(stderr))
 	}
@@ -187,8 +194,8 @@ func (keychain) set(_ string, key []byte, getenv func(string) string) error {
 
 type secretService struct{}
 
-func (secretService) get(_ string, getenv func(string) string) ([]byte, error) {
-	out, stderr, err := run("secret-tool", []string{"lookup", "service", serviceName(getenv), "account", account}, "")
+func (secretService) get(ctx context.Context, _ string, getenv func(string) string) ([]byte, error) {
+	out, stderr, err := run(ctx, "secret-tool", []string{"lookup", "service", serviceName(getenv), "account", account}, "")
 	switch {
 	case err == nil:
 		if strings.TrimSpace(out) == "" {
@@ -204,8 +211,8 @@ func (secretService) get(_ string, getenv func(string) string) ([]byte, error) {
 	return nil, fmt.Errorf("%w: %s", err, firstLine(stderr))
 }
 
-func (secretService) set(_ string, key []byte, getenv func(string) string) error {
-	_, stderr, err := run("secret-tool", []string{"store", "--label=Meshy CLI", "service", serviceName(getenv), "account", account}, base64.StdEncoding.EncodeToString(key))
+func (secretService) set(ctx context.Context, _ string, key []byte, getenv func(string) string) error {
+	_, stderr, err := run(ctx, "secret-tool", []string{"store", "--label=Meshy CLI", "service", serviceName(getenv), "account", account}, base64.StdEncoding.EncodeToString(key))
 	if missingBinary(err) {
 		return fmt.Errorf("secret-tool: %w", errStoreUnavailable)
 	}
@@ -217,7 +224,7 @@ func (secretService) set(_ string, key []byte, getenv func(string) string) error
 
 type dpapiStore struct{}
 
-func (dpapiStore) get(dir string, _ func(string) string) ([]byte, error) {
+func (dpapiStore) get(_ context.Context, dir string, _ func(string) string) ([]byte, error) {
 	blob, err := os.ReadFile(dpapiKeyPath(dir))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -239,7 +246,7 @@ func (dpapiStore) get(dir string, _ func(string) string) ([]byte, error) {
 	return key, nil
 }
 
-func (dpapiStore) set(dir string, key []byte, _ func(string) string) error {
+func (dpapiStore) set(_ context.Context, dir string, key []byte, _ func(string) string) error {
 	sealed, err := dpapiProtect(key)
 	if err != nil {
 		return err
@@ -268,7 +275,7 @@ func writeNewFile(file, content string) error {
 
 type fileStore struct{}
 
-func (fileStore) get(dir string, _ func(string) string) ([]byte, error) {
+func (fileStore) get(_ context.Context, dir string, _ func(string) string) ([]byte, error) {
 	b, err := os.ReadFile(fileKeyPath(dir))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -279,7 +286,7 @@ func (fileStore) get(dir string, _ func(string) string) ([]byte, error) {
 	return decodeKey(string(b), fileKeyPath(dir))
 }
 
-func (fileStore) set(dir string, key []byte, _ func(string) string) error {
+func (fileStore) set(_ context.Context, dir string, key []byte, _ func(string) string) error {
 	err := writeNewFile(fileKeyPath(dir), base64.StdEncoding.EncodeToString(key))
 	if errors.Is(err, fs.ErrExist) {
 		return nil
@@ -322,7 +329,7 @@ func (k *Keyring) logger() *slog.Logger {
 	return slog.New(slog.DiscardHandler)
 }
 
-func (k *Keyring) readKey(store KeyStore, dir string) ([]byte, error) {
+func (k *Keyring) readKey(ctx context.Context, store KeyStore, dir string) ([]byte, error) {
 	id := string(store) + ":" + serviceName(k.Getenv)
 	if store == StoreFile || store == StoreDPAPI {
 		id = string(store) + ":" + dir
@@ -333,7 +340,7 @@ func (k *Keyring) readKey(store KeyStore, dir string) ([]byte, error) {
 	if hit != nil {
 		return hit, nil
 	}
-	key, err := backends[store].get(dir, k.Getenv)
+	key, err := backends[store].get(ctx, dir, k.Getenv)
 	if err != nil || key == nil {
 		return nil, err
 	}
@@ -351,7 +358,7 @@ func (k *Keyring) readKey(store KeyStore, dir string) ([]byte, error) {
 // the value used is the value stored. The Keychain, DPAPI and file stores
 // also keep a key another process stored at the same moment; secret-tool
 // has no way to refuse, so the Secret Service replaces it, as in 0.x.
-func (k *Keyring) sealingKey(dir string) (KeyStore, []byte, error) {
+func (k *Keyring) sealingKey(ctx context.Context, dir string) (KeyStore, []byte, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", nil, err
 	}
@@ -360,32 +367,36 @@ func (k *Keyring) sealingKey(dir string) (KeyStore, []byte, error) {
 		preferred = StoreFile
 	}
 	if preferred != StoreFile {
-		key, err := k.createKey(preferred, dir)
+		key, err := k.createKey(ctx, preferred, dir)
 		if err == nil {
 			return preferred, key, nil
+		}
+		if ctx.Err() != nil {
+			// Canceled, not unusable: falling back would still write.
+			return "", nil, ctx.Err()
 		}
 		k.logger().Debug("OS key store unavailable for the credentials key; using the key file",
 			"store", string(preferred), "file", fileKeyPath(dir), "reason", err.Error())
 	}
-	key, err := k.createKey(StoreFile, dir)
+	key, err := k.createKey(ctx, StoreFile, dir)
 	if err != nil {
 		return "", nil, fmt.Errorf("could not create %s: %w", fileKeyPath(dir), err)
 	}
 	return StoreFile, key, nil
 }
 
-func (k *Keyring) createKey(store KeyStore, dir string) ([]byte, error) {
-	if key, err := k.readKey(store, dir); err != nil || key != nil {
+func (k *Keyring) createKey(ctx context.Context, store KeyStore, dir string) ([]byte, error) {
+	if key, err := k.readKey(ctx, store, dir); err != nil || key != nil {
 		return key, err
 	}
 	fresh := make([]byte, keyBytes)
 	if _, err := rand.Read(fresh); err != nil {
 		return nil, err
 	}
-	if err := backends[store].set(dir, fresh, k.Getenv); err != nil {
+	if err := backends[store].set(ctx, dir, fresh, k.Getenv); err != nil {
 		return nil, err
 	}
-	key, err := k.readKey(store, dir)
+	key, err := k.readKey(ctx, store, dir)
 	if err == nil && key == nil {
 		err = errors.New("the key did not read back after it was stored")
 	}
@@ -393,8 +404,11 @@ func (k *Keyring) createKey(store KeyStore, dir string) ([]byte, error) {
 }
 
 // Seal encrypts plaintext for the credentials file in dir.
-func (k *Keyring) Seal(dir, plaintext string) (string, error) {
-	store, key, err := k.sealingKey(dir)
+func (k *Keyring) Seal(ctx context.Context, dir, plaintext string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	store, key, err := k.sealingKey(ctx, dir)
 	if err != nil {
 		return "", err
 	}
@@ -412,15 +426,21 @@ func (k *Keyring) Seal(dir, plaintext string) (string, error) {
 
 // Open decrypts a value from Seal. Every failure (an unknown format, a key
 // that is gone or cannot be read, a value that does not decrypt) is an
-// *UnreadableError.
-func (k *Keyring) Open(dir, sealed string) (string, error) {
+// *UnreadableError, except a canceled ctx, which is returned as such.
+func (k *Keyring) Open(ctx context.Context, dir, sealed string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	parts := strings.Split(sealed, ".")
 	if len(parts) != 3 || parts[0] != sealPrefix || !slices.Contains(stores, KeyStore(parts[1])) || parts[2] == "" {
 		return "", &UnreadableError{Detail: "the sealed value has an unknown format"}
 	}
 	store := KeyStore(parts[1])
-	key, err := k.readKey(store, dir)
+	key, err := k.readKey(ctx, store, dir)
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		return "", &UnreadableError{Detail: fmt.Sprintf("the %s key could not be read (%s)", store, firstLine(err.Error())), Err: err}
 	}
 	if key == nil {

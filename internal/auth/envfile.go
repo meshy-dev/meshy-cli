@@ -93,24 +93,23 @@ func jsTrim(s string) string {
 
 // loadEnvFile reads, checks and parses an --api-key-file. Anything other
 // than a readable, valid file is an error: naming a file is an instruction.
-func loadEnvFile(path string) (abs, apiKey string, err error) {
-	abs, err = filepath.Abs(path)
+func loadEnvFile(path string) (apiKey string, err error) {
+	abs, err := filepath.Abs(path)
 	if err != nil {
-		return "", "", output.Errorf(output.CodeUsage, "--api-key-file: %v", err)
+		return "", output.Errorf(output.CodeUsage, "--api-key-file: %v", err)
 	}
 	info, err := os.Stat(abs)
 	switch {
 	case err != nil:
-		return "", "", output.Errorf(output.CodeUsage, "--api-key-file: file not found: %s", path)
+		return "", output.Errorf(output.CodeUsage, "--api-key-file: file not found: %s", path)
 	case !info.Mode().IsRegular():
-		return "", "", output.Errorf(output.CodeUsage, "--api-key-file: not a regular file: %s", path)
+		return "", output.Errorf(output.CodeUsage, "--api-key-file: not a regular file: %s", path)
 	case info.Size() > envFileMaxBytes:
-		return "", "", output.Errorf(output.CodeUsage, "--api-key-file: %s is larger than %d bytes; env files hold keys, not data", path, envFileMaxBytes)
+		return "", output.Errorf(output.CodeUsage, "--api-key-file: %s is larger than %d bytes; env files hold keys, not data", path, envFileMaxBytes)
 	}
 	text, err := os.ReadFile(abs)
 	if err != nil {
-		return "", "", output.Errorf(output.CodeUsage, "--api-key-file: %s: %v", path, err)
+		return "", output.Errorf(output.CodeUsage, "--api-key-file: %s: %v", path, err)
 	}
-	apiKey, err = parseEnvFile(string(text), path)
-	return abs, apiKey, err
+	return parseEnvFile(string(text), path)
 }

@@ -61,7 +61,7 @@ func asSpec(t *testing.T, s *Store) specFile {
 	}
 	out := specFile{ActiveProfile: f.ActiveProfile, Profiles: map[string]map[string]any{}}
 	for name, p := range f.Profiles {
-		secrets, err := s.Secrets(p)
+		secrets, err := s.Secrets(t.Context(), p)
 		if err != nil {
 			t.Fatalf("Secrets(%s): %v", name, err)
 		}

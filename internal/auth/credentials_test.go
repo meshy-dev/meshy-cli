@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +31,7 @@ func TestCredentialsPath(t *testing.T) {
 		"other port":                   {"https://api.meshy.ai:8443/openapi/v2", "credentials.v2.dev.json"},
 		"unparseable":                  {"http://[::1", "credentials.v2.dev.json"},
 		"no scheme":                    {"api.meshy.ai", "credentials.v2.dev.json"},
+		"scheme-relative":              {"//api.meshy.ai/openapi/v2", "credentials.v2.dev.json"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -86,6 +88,12 @@ func TestSaveSealsSecretsAndReadsBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var version struct {
+		AuthVersion int `json:"auth_version"`
+	}
+	if err := json.Unmarshal(raw, &version); err != nil || version.AuthVersion != 2 {
+		t.Errorf("auth_version on disk = %d (%v), want 2", version.AuthVersion, err)
+	}
 	for _, secret := range []string{"eyJ.access.token", "msy_rt_refresh", "access_token", "refresh_token"} {
 		if strings.Contains(string(raw), secret) {
 			t.Errorf("the file holds %q in the clear:\n%s", secret, raw)
@@ -104,7 +112,7 @@ func TestSaveSealsSecretsAndReadsBack(t *testing.T) {
 	if f.ActiveProfile != "work" || p.Hint != "eyJ.acce…oken" || p.CreatedAt == 0 || p.ExpiresAt != 1764464400000 {
 		t.Errorf("read back active=%q profile=%+v", f.ActiveProfile, p)
 	}
-	secrets, err := s.Secrets(p)
+	secrets, err := s.Secrets(t.Context(), p)
 	if err != nil || secrets != (Secrets{AccessToken: "eyJ.access.token", RefreshToken: "msy_rt_refresh"}) {
 		t.Errorf("Secrets = %+v, %v", secrets, err)
 	}
@@ -131,7 +139,7 @@ func TestRewriteKeepsUnknownFields(t *testing.T) {
 		t.Errorf("unknown field after rewrite = %s (%v), want {\"a\":[1,2]}", got.String(), err)
 	}
 	f, _ := s.Read()
-	if secrets, err := s.Secrets(f.Profiles["old"]); err != nil || secrets.APIKey != "msy_old_key_0000000000" {
+	if secrets, err := s.Secrets(t.Context(), f.Profiles["old"]); err != nil || secrets.APIKey != "msy_old_key_0000000000" {
 		t.Errorf("old profile Secrets = %+v, %v", secrets, err)
 	}
 }
@@ -150,7 +158,7 @@ func TestLegacyFileMovesOnFirstWrite(t *testing.T) {
 			if err != nil || f == nil || f.ActiveProfile != "work" {
 				t.Fatalf("Read before the move = %+v, %v", f, err)
 			}
-			if secrets, _ := s.Secrets(f.Profiles["work"]); secrets.RefreshToken != "msy_rt_legacy" {
+			if secrets, _ := s.Secrets(t.Context(), f.Profiles["work"]); secrets.RefreshToken != "msy_rt_legacy" {
 				t.Fatalf("legacy Secrets = %+v", secrets)
 			}
 
@@ -165,7 +173,7 @@ func TestLegacyFileMovesOnFirstWrite(t *testing.T) {
 				t.Errorf("the moved profile is in the clear:\n%s", raw)
 			}
 			f, _ = s.Read()
-			if secrets, err := s.Secrets(f.Profiles["work"]); err != nil || secrets.RefreshToken != "msy_rt_legacy" || secrets.AccessToken != "eyJ.legacy.token" {
+			if secrets, err := s.Secrets(t.Context(), f.Profiles["work"]); err != nil || secrets.RefreshToken != "msy_rt_legacy" || secrets.AccessToken != "eyJ.legacy.token" {
 				t.Errorf("moved Secrets = %+v, %v", secrets, err)
 			}
 		})
@@ -259,7 +267,7 @@ func TestConcurrentSavesAllLand(t *testing.T) {
 		t.Fatalf("after %d concurrent saves: %v profiles, %v", n, f.ProfileNames(), err)
 	}
 	for name, p := range f.Profiles {
-		if secrets, err := s.Secrets(p); err != nil || !strings.HasPrefix(secrets.APIKey, "msy_key_"+name[1:]) {
+		if secrets, err := s.Secrets(t.Context(), p); err != nil || !strings.HasPrefix(secrets.APIKey, "msy_key_"+name[1:]) {
 			t.Errorf("profile %s: %+v, %v", name, secrets, err)
 		}
 	}
@@ -320,6 +328,51 @@ func TestRenameOverAnOpenReader(t *testing.T) {
 	defer reader.Close()
 	if _, err := s.SaveProfile(t.Context(), "b", Profile{Kind: KindAPIKey, APIKey: "msy_b_0000000000000000"}); err != nil {
 		t.Fatalf("writing while a reader has the file open: %v", err)
+	}
+}
+
+// A command canceled before it changes the file changes nothing: no file
+// is created, no profile removed, nothing deleted.
+func TestCanceledChangesNothing(t *testing.T) {
+	getenv, dir := testEnv(t)
+	s := testStore(t, getenv, "")
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, err := s.SaveProfile(canceled, "default", Profile{Kind: KindAPIKey, APIKey: "msy_canceled_000000000"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("SaveProfile with a canceled context = %v, want context.Canceled", err)
+	}
+	for _, f := range []string{s.Path, fileKeyPath(dir)} {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("a canceled save created %s", f)
+		}
+	}
+
+	if _, err := s.SaveProfile(t.Context(), "default", Profile{Kind: KindAPIKey, APIKey: "msy_kept_000000000000"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.RemoveProfile(canceled, "default"); !errors.Is(err, context.Canceled) {
+		t.Errorf("RemoveProfile with a canceled context = %v, want context.Canceled", err)
+	}
+	if _, err := s.Delete(canceled); !errors.Is(err, context.Canceled) {
+		t.Errorf("Delete with a canceled context = %v, want context.Canceled", err)
+	}
+	if f, err := s.Read(); err != nil || f.Profiles["default"] == nil {
+		t.Errorf("after canceled changes: %v, %v; want the profile still there", f, err)
+	}
+
+	// Canceled while the change is being made, after the lock was taken.
+	during, cancelDuring := context.WithCancel(t.Context())
+	_, err := s.Update(during, func(f *File) error {
+		cancelDuring()
+		delete(f.Profiles, "default")
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Update canceled midway = %v, want context.Canceled", err)
+	}
+	if f, err := s.Read(); err != nil || f.Profiles["default"] == nil {
+		t.Errorf("after an Update canceled midway: %v, %v; want the profile still there", f, err)
 	}
 }
 
