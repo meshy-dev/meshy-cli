@@ -124,17 +124,28 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 }
 
 // scopeHint says which permissions a scope_not_granted refusal names and how
-// to get a credential that has them. MESHY_API_KEY takes precedence over a
-// stored login, so for a key from it signing in again changes nothing.
+// to replace the credential where it came from. MESHY_API_KEY,
+// --api-key-file and a host app's credential all take precedence over a
+// stored login, so for them signing in again changes nothing; a stored
+// profile is replaced by signing in again under the same name.
 func scopeHint(required []string, cred credential.Credential) string {
 	what, key := "The credential is limited to some permissions, and the API does not accept it for this request.", "a key with full access"
 	if len(required) > 0 {
 		what, key = "The credential is limited to some permissions, and this request needs "+strings.Join(required, ", ")+".", "a key that has them"
 	}
-	if cred.Source == credential.SourceEnv {
+	switch cred.Source {
+	case credential.SourceEnv:
 		return what + " Set " + credential.APIKeyEnv + " to " + key + "; it takes precedence over a stored login."
+	case credential.SourceEnvFile:
+		return what + " Set " + credential.APIKeyEnv + " in the --api-key-file to " + key + "."
+	case credential.SourceHost:
+		return what + " The key comes from " + credential.HostCredentialEnv + ", which the app running meshy sets: give that app " + key + "."
 	}
-	return what + " Sign in again with " + key + ": meshy auth login --with-key msy_... (or export " + credential.APIKeyEnv + ")."
+	login := "meshy auth login --with-key msy_..."
+	if cred.Profile != "" && cred.Profile != "default" {
+		login += " --profile " + cred.Profile
+	}
+	return what + " Sign in again with " + key + ": " + login + " (or export " + credential.APIKeyEnv + ")."
 }
 
 // SendFailure is the envelope error for a read that got no response: a

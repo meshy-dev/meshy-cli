@@ -27,11 +27,22 @@ const (
 	OAuth Kind = "oauth"
 )
 
-// Sources: where a credential came from.
+// Sources: where a credential came from, as the stored-credential resolver
+// (internal/auth) names them.
 const (
 	// SourceEnv is the MESHY_API_KEY environment variable.
 	SourceEnv = "env"
+	// SourceEnvFile is the MESHY_API_KEY line of --api-key-file.
+	SourceEnvFile = "env-file"
+	// SourceHost is the credential a host app runs meshy with, in
+	// HostCredentialEnv.
+	SourceHost = "host"
+	// SourceStored is a stored profile.
+	SourceStored = "file"
 )
+
+// HostCredentialEnv holds a host app's credential.
+const HostCredentialEnv = "DSH_MESHY_CREDENTIAL"
 
 // APIKeyEnv holds an API key. It takes precedence over a stored login, so CI
 // and containers that export it are never overridden by a login someone once
