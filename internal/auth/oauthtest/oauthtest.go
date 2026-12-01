@@ -21,9 +21,11 @@ import (
 // revoking its login: a concurrent client, as the real server allows.
 const Grace = 30 * time.Second
 
-// Server is a fake authorization server and API on one origin.
+// Server is a fake authorization server and API on one origin. Change its
+// settings with Set once it serves.
 type Server struct {
 	*httptest.Server
+	cfg sync.RWMutex
 	// Now is the server's clock; time.Now when nil.
 	Now func() time.Time
 	// AccessLifetime is the lifetime of an issued access token.
@@ -89,12 +91,37 @@ func New(t *testing.T) *Server {
 	return s
 }
 
+// Set changes the server's settings.
+func (s *Server) Set(f func(*Server)) {
+	s.cfg.Lock()
+	defer s.cfg.Unlock()
+	f(s)
+}
+
+// settings is a copy of the settings, read under their lock.
+type settings struct {
+	accessLifetime                     time.Duration
+	noMetadata, noDevice, noRevocation bool
+	userID, name, email                string
+	onRefresh                          func() bool
+	refreshStatus, revokeStatus        int
+}
+
+func (s *Server) settings() settings {
+	s.cfg.RLock()
+	defer s.cfg.RUnlock()
+	return settings{s.AccessLifetime, s.NoMetadata, s.NoDevice, s.NoRevocation, s.UserID, s.Name, s.Email, s.OnRefresh, s.RefreshStatus, s.RevokeStatus}
+}
+
 // BaseURL is the v2 API base of the server.
 func (s *Server) BaseURL() string { return s.URL + "/openapi/v2" }
 
 func (s *Server) now() time.Time {
-	if s.Now != nil {
-		return s.Now()
+	s.cfg.RLock()
+	now := s.Now
+	s.cfg.RUnlock()
+	if now != nil {
+		return now()
 	}
 	return time.Now()
 }
@@ -120,7 +147,7 @@ func (s *Server) rotateLocked(l *Login) {
 	}
 	l.AccessToken = fmt.Sprintf("at_%d", s.next)
 	l.RefreshToken = fmt.Sprintf("rt_%d", s.next)
-	l.ExpiresAt = s.now().Add(s.AccessLifetime)
+	l.ExpiresAt = s.now().Add(s.settings().accessLifetime)
 }
 
 // Logins are the logins issued so far.
@@ -167,7 +194,8 @@ func oauthError(w http.ResponseWriter, status int, code string) {
 }
 
 func (s *Server) metadata(w http.ResponseWriter, _ *http.Request) {
-	if s.NoMetadata {
+	set := s.settings()
+	if set.noMetadata {
 		http.NotFound(w, nil)
 		return
 	}
@@ -178,10 +206,10 @@ func (s *Server) metadata(w http.ResponseWriter, _ *http.Request) {
 		"userinfo_endpoint":      s.URL + "/openapi/oauth/userinfo",
 		"grant_types_supported":  []string{"refresh_token", "urn:ietf:params:oauth:grant-type:device_code"},
 	}
-	if !s.NoDevice {
+	if !set.noDevice {
 		m["device_authorization_endpoint"] = s.URL + "/openapi/oauth/device_authorization"
 	}
-	if !s.NoRevocation {
+	if !set.noRevocation {
 		m["revocation_endpoint"] = s.URL + "/openapi/oauth/revoke"
 	}
 	writeJSON(w, http.StatusOK, m)
@@ -200,7 +228,7 @@ func formOf(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (s *Server) device(w http.ResponseWriter, r *http.Request) {
-	if s.NoDevice {
+	if s.settings().noDevice {
 		http.NotFound(w, r)
 		return
 	}
@@ -221,12 +249,13 @@ func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) tokens(w http.ResponseWriter, l *Login) {
+	set := s.settings()
 	body := map[string]any{
 		"access_token": l.AccessToken, "token_type": "Bearer", "refresh_token": l.RefreshToken,
-		"expires_in": int(s.AccessLifetime.Seconds()), "scope": "openid",
+		"expires_in": int(set.accessLifetime.Seconds()), "scope": "openid",
 	}
-	if s.UserID != "" {
-		body["user_id"] = s.UserID
+	if set.userID != "" {
+		body["user_id"] = set.userID
 	}
 	writeJSON(w, http.StatusOK, body)
 }
@@ -237,12 +266,14 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.PostForm.Get("grant_type") {
 	case "urn:ietf:params:oauth:grant-type:device_code":
-		s.mu.Lock()
-		s.DevicePolls++
 		var answer string
+		s.cfg.Lock()
 		if len(s.DeviceAnswers) > 0 {
 			answer, s.DeviceAnswers = s.DeviceAnswers[0], s.DeviceAnswers[1:]
 		}
+		s.cfg.Unlock()
+		s.mu.Lock()
+		s.DevicePolls++
 		var l *Login
 		if answer == "" {
 			l = s.issueLocked()
@@ -262,12 +293,13 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	rt := r.PostForm.Get("refresh_token")
+	set := s.settings()
 	s.mu.Lock()
 	s.RefreshRequests++
 	s.RefreshTokensSeen[rt]++
-	if s.RefreshStatus != 0 {
+	if set.refreshStatus != 0 {
 		s.mu.Unlock()
-		oauthError(w, s.RefreshStatus, "server_error")
+		oauthError(w, set.refreshStatus, "server_error")
 		return
 	}
 	var current *Login
@@ -289,9 +321,8 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	s.rotated[rt] = rotation{login: current, at: s.now()}
 	s.rotateLocked(current)
 	snapshot := *current
-	hook := s.OnRefresh
 	s.mu.Unlock()
-	if hook != nil && !hook() {
+	if hook := set.onRefresh; hook != nil && !hook() {
 		if hj, ok := w.(http.Hijacker); ok {
 			if conn, _, err := hj.Hijack(); err == nil {
 				_ = conn.Close()
@@ -303,15 +334,16 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
-	if s.NoRevocation {
+	set := s.settings()
+	if set.noRevocation {
 		http.NotFound(w, r)
 		return
 	}
 	if !formOf(w, r) {
 		return
 	}
-	if s.RevokeStatus != 0 {
-		oauthError(w, s.RevokeStatus, "server_error")
+	if set.revokeStatus != 0 {
+		oauthError(w, set.revokeStatus, "server_error")
 		return
 	}
 	token := r.PostForm.Get("token")
@@ -357,7 +389,8 @@ func (s *Server) userinfo(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"sub": s.UserID, "name": s.Name, "email": s.Email})
+	set := s.settings()
+	writeJSON(w, http.StatusOK, map[string]string{"sub": set.userID, "name": set.name, "email": set.email})
 }
 
 func (s *Server) balance(w http.ResponseWriter, r *http.Request) {

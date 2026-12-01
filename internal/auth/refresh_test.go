@@ -51,7 +51,7 @@ func newOAuthFixture(t *testing.T) *oauthFixture {
 	t.Helper()
 	c := newClock()
 	srv := oauthtest.New(t)
-	srv.Now = c.Now
+	srv.Set(func(s *oauthtest.Server) { s.Now = c.Now })
 	getenv, _ := testEnv(t, BaseURLEnv, srv.BaseURL())
 	fx := &oauthFixture{srv: srv, clock: c, getenv: getenv, store: testStore(t, getenv, srv.BaseURL()), login: srv.Issue()}
 	fx.save(t, DefaultProfile, fx.login.AccessToken, fx.login.RefreshToken)
@@ -64,7 +64,7 @@ func (fx *oauthFixture) save(t *testing.T, name, access, refresh string) {
 	now := fx.clock.Now()
 	if _, err := fx.store.SaveProfile(t.Context(), name, Profile{
 		Kind: KindOAuth, AccessToken: access, RefreshToken: refresh, LoginID: "login-1", UserID: "user-1",
-		IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(fx.srv.AccessLifetime).UnixMilli(),
+		IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(15 * time.Minute).UnixMilli(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -201,13 +201,15 @@ func TestInvalidGrantMarksTheLoginAndIsNotSentAgain(t *testing.T) {
 func TestLostRefreshAnswerEndsInOneRefusal(t *testing.T) {
 	fx := newOAuthFixture(t)
 	dropped := false
-	fx.srv.OnRefresh = func() bool {
-		if dropped {
-			return true
+	fx.srv.Set(func(s *oauthtest.Server) {
+		s.OnRefresh = func() bool {
+			if dropped {
+				return true
+			}
+			dropped = true
+			return false
 		}
-		dropped = true
-		return false
-	}
+	})
 	fx.clock.Advance(6 * time.Minute)
 	cred, err := fx.resolve(t.Context())
 	if err != nil || cred.Token != "at_1" {
@@ -237,7 +239,7 @@ func TestLostRefreshAnswerEndsInOneRefusal(t *testing.T) {
 func TestCanceledCommandStoresTheRefresh(t *testing.T) {
 	fx := newOAuthFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	fx.srv.OnRefresh = func() bool { cancel(); return true }
+	fx.srv.Set(func(s *oauthtest.Server) { s.OnRefresh = func() bool { cancel(); return true } })
 	fx.clock.Advance(6 * time.Minute)
 	_, _ = fx.resolve(ctx)
 	if _, s := fx.stored(t); s.RefreshToken != "rt_2" || s.AccessToken != "at_2" {
@@ -256,7 +258,7 @@ func TestRefreshFailureKeepsTheLogin(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			fx := newOAuthFixture(t)
-			fx.srv.RefreshStatus = http.StatusServiceUnavailable
+			fx.srv.Set(func(s *oauthtest.Server) { s.RefreshStatus = http.StatusServiceUnavailable })
 			fx.clock.Advance(c.elapsed)
 			cred, err := fx.resolve(t.Context())
 			if c.wantCode == "" {

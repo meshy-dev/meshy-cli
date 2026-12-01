@@ -48,8 +48,10 @@ func (e authEnv) profile(t *testing.T, name string) *auth.Profile {
 
 func TestAuthLoginWithADeviceCode(t *testing.T) {
 	e, srv := oauthEnv(t)
-	srv.DeviceAnswers = []string{"authorization_pending", "slow_down"}
-	srv.UserID, srv.Name, srv.Email = "user-7", "Ada", "ada@example.com"
+	srv.Set(func(s *oauthtest.Server) {
+		s.DeviceAnswers = []string{"authorization_pending", "slow_down"}
+		s.UserID, s.Name, s.Email = "user-7", "Ada", "ada@example.com"
+	})
 
 	r, env := e.run(t, "auth", "login")
 	res := result(env)
@@ -97,7 +99,7 @@ func TestAuthLoginFailures(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			e, srv := oauthEnv(t)
-			c.setup(srv)
+			srv.Set(c.setup)
 			r, env := e.run(t, "auth", "login")
 			recovery, _ := env["error"].(map[string]any)["recovery"].(map[string]any)
 			if r.code != c.wantExit || recovery["action"] != c.wantRecovery {
@@ -204,7 +206,7 @@ func TestAuthLogoutRevokesOnTheServer(t *testing.T) {
 					t.Fatalf("login %s: exit %d %v", p, r.code, env)
 				}
 			}
-			srv.RevokeStatus = c.revokeStatus
+			srv.Set(func(s *oauthtest.Server) { s.RevokeStatus = c.revokeStatus })
 			r, env := e.run(t, c.args...)
 			res := result(env)
 			_, _, _, revocations, _ := srv.Counts()
@@ -321,15 +323,17 @@ func TestRefreshAfterAProcessWasKilledMidRefresh(t *testing.T) {
 	dueLogin(t, e, srv)
 	inFlight, killed := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	srv.OnRefresh = func() bool {
-		first := false
-		once.Do(func() { first = true })
-		if first {
-			close(inFlight)
-			<-killed
+	srv.Set(func(s *oauthtest.Server) {
+		s.OnRefresh = func() bool {
+			first := false
+			once.Do(func() { first = true })
+			if first {
+				close(inFlight)
+				<-killed
+			}
+			return true
 		}
-		return true
-	}
+	})
 	victim := e.cli("balance", "get")
 	if err := victim.Start(); err != nil {
 		t.Fatal(err)
