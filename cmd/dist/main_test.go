@@ -166,6 +166,10 @@ func TestRun(t *testing.T) {
 	if string(raw) != want {
 		t.Errorf("win32-x64 package.json:\n%s\nwant:\n%s", raw, want)
 	}
+	// Its README installs the matching version: a prerelease is not on `latest`.
+	if readme, _ := os.ReadFile(filepath.Join(out, "npm", "win32-x64", "README.md")); !strings.Contains(string(readme), "npm install -g meshy-cli@1.2.3-beta.1\n") {
+		t.Errorf("win32-x64 README.md:\n%s", readme)
+	}
 
 	// Every platform package holds its own binary, executable, and the license.
 	for _, dir := range []string{"darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"} {

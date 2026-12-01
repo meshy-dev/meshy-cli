@@ -69,7 +69,9 @@ if (process.platform !== 'win32' && typeof process.execve === 'function') {
 // console), the binary included, so this process only
 // waits for the binary to finish. Passing them on as well would deliver each
 // one twice, and the binary takes a second interrupt as "stop at once". A
-// terminate signal is usually sent to this process alone, so it is passed on.
+// terminate signal is usually sent to this process alone, so it is passed on
+// (POSIX only: on Windows, terminating this process runs no handler, and the
+// binary keeps running).
 // The handlers go in before the binary starts: a signal that arrived between
 // the two would otherwise end this process and leave the binary running.
 let child;

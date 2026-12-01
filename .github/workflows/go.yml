@@ -150,6 +150,15 @@ jobs:
           done
           echo "VERSION=$(npm view meshy-cli@next version)" >> "$GITHUB_ENV"
 
+      # Before the global install, so a meshy already on PATH cannot answer
+      # in place of the package npm exec fetched.
+      - name: npm exec runs meshy-cli@next and @meshy-ai/cli@next
+        working-directory: ${{ runner.temp }}
+        run: |
+          if command -v meshy; then echo "::error::meshy is already on PATH"; exit 1; fi
+          test "$(npm exec --yes --package=meshy-cli@next -- meshy --version)" = "$VERSION"
+          test "$(npm exec --yes --package=@meshy-ai/cli@next -- meshy --version)" = "$VERSION"
+
       - name: npm install -g meshy-cli@next
         run: npm install -g meshy-cli@next
 
@@ -237,9 +246,3 @@ jobs:
             process.exit();
           })();
           JS
-
-      - name: npm exec runs meshy-cli@next and @meshy-ai/cli@next
-        working-directory: ${{ runner.temp }}
-        run: |
-          test "$(npm exec --yes --package=meshy-cli@next -- meshy --version)" = "$VERSION"
-          test "$(npm exec --yes --package=@meshy-ai/cli@next -- meshy --version)" = "$VERSION"

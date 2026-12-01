@@ -246,9 +246,10 @@ func writePlatformPackage(dir string, t target, m manifest, license []byte) erro
 	if err != nil {
 		return err
 	}
+	// The version, not a dist-tag: a prerelease is not what `latest` installs.
 	readme := fmt.Sprintf("# %s\n\nThe `meshy` binary for %s %s. Install [`%s`](https://www.npmjs.com/package/%s) instead:\n\n"+
-		"```bash\nnpm install -g %s\n```\n\nIt depends on this package and runs the binary from it.\n",
-		t.packageName(), t.os, t.cpu, m.Name, m.Name, m.Name)
+		"```bash\nnpm install -g %s@%s\n```\n\nIt depends on this package and runs the binary from it.\n",
+		t.packageName(), t.os, t.cpu, m.Name, m.Name, m.Name, m.Version)
 	for name, content := range map[string][]byte{
 		"package.json": append(data, '\n'),
 		"README.md":    []byte(readme),
