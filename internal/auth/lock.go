@@ -48,13 +48,20 @@ func lockFile(ctx context.Context, file string) (release func(), err error) {
 		case errors.Is(err, fs.ErrExist):
 			refused = nil
 			info, serr := os.Stat(lock)
-			if serr != nil {
+			switch {
+			case errors.Is(serr, fs.ErrNotExist):
 				// The holder released it between the open and the stat.
 				continue
-			}
-			if time.Since(info.ModTime()) > lockStale {
-				_ = os.Remove(lock)
-				continue
+			case serr != nil:
+				refused = serr
+			case time.Since(info.ModTime()) > lockStale:
+				rerr := os.Remove(lock)
+				if rerr == nil || errors.Is(rerr, fs.ErrNotExist) {
+					continue
+				}
+				// A leftover that cannot be removed is waited on like a
+				// held lock, so the deadline and Ctrl-C still end the wait.
+				refused = rerr
 			}
 		case runtime.GOOS == "windows" && errors.Is(err, fs.ErrPermission):
 			// A lock file another process has just removed stays "delete

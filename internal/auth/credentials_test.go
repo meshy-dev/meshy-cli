@@ -376,6 +376,76 @@ func TestCanceledChangesNothing(t *testing.T) {
 	}
 }
 
+// A logout that has removed nothing yet stops on Ctrl-C while it waits for
+// the pre-0.8 file's lock, and leaves that file in place.
+func TestDeleteOfALegacyFileStopsOnCancel(t *testing.T) {
+	getenv, _ := testEnv(t)
+	s := testStore(t, getenv, "")
+	legacy := legacyPath(s.Path)
+	writeFile(t, legacy, `{"profiles":{"old":{"kind":"api_key","api_key":"msy_legacy_0000000000"}}}`)
+	release, err := lockFile(t.Context(), legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Delete(ctx)
+		done <- err
+	}()
+	time.Sleep(100 * time.Millisecond) // let Delete reach the held lock
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Delete canceled while waiting = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Delete kept waiting after it was canceled")
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		t.Errorf("the legacy file is gone after a canceled logout: %v", err)
+	}
+}
+
+// A leftover lock that cannot be removed is waited on like a held one: the
+// wait ends on cancellation instead of spinning.
+func TestUnremovableStaleLockEndsOnCancel(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory the test user cannot write")
+	}
+	getenv, _ := testEnv(t)
+	s := testStore(t, getenv, "")
+	lock := lockPathFor(s.Path)
+	writeFile(t, lock, "")
+	old := time.Now().Add(-2 * lockStale)
+	if err := os.Chtimes(lock, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(lock), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(lock), 0o700) })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := lockFile(ctx, s.Path)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("lockFile = %v, want the context's deadline", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("lockFile kept spinning on a stale lock it cannot remove")
+	}
+}
+
 func TestMaskSecret(t *testing.T) {
 	cases := map[string]string{
 		"msy_abcdefghijklmnop": "msy_abcd…mnop",

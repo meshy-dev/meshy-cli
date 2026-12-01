@@ -533,10 +533,15 @@ func (s *Store) Delete(ctx context.Context) (bool, error) {
 	}
 	if legacy := legacyPath(s.Path); legacy != "" {
 		// Once the v2 file is gone, its pre-0.8 copy goes too, canceled or
-		// not, so a logout never leaves a login behind.
-		cleanup, cancel := committed(ctx)
-		defer cancel()
-		gone, err := removeUnderLock(cleanup, legacy)
+		// not, so a logout never leaves a login behind. While nothing has
+		// been removed, a cancellation still stops the logout here.
+		lctx := ctx
+		if deleted {
+			cleanup, cancel := committed(ctx)
+			defer cancel()
+			lctx = cleanup
+		}
+		gone, err := removeUnderLock(lctx, legacy)
 		if err != nil {
 			return false, err
 		}
