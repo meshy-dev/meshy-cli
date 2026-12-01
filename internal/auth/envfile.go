@@ -33,8 +33,10 @@ const jsDot = `[^\n\r\x{2028}\x{2029}]`
 const jsSpace = `[\t\n\v\f\r \x{00a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]`
 
 var (
-	// jsDot is JavaScript's ".", which stops at a line terminator: a line
-	// holding U+2028 or U+2029 inside it is not an assignment to 0.x.
+	// The value is captured with jsDot, JavaScript's ".", which stops at a
+	// line terminator: to 0.x a value holding U+2028 or U+2029 makes the
+	// line no assignment, while around "=" and after "export" they are
+	// white space like the others.
 	envAssignment = regexp.MustCompile(`^(?:export` + jsSpace + `+)?([A-Za-z_][A-Za-z0-9_]*)` + jsSpace + `*=` + jsSpace + `*(` + jsDot + `*)$`)
 	envLineBreak  = regexp.MustCompile(`\r?\n|\r`)
 	envExpansion  = regexp.MustCompile("\\$\\{|\\$\\(|`|\\$[A-Za-z_]")
