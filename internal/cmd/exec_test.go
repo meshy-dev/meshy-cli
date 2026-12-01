@@ -80,17 +80,15 @@ func runEnv(t *testing.T, env map[string]string, args ...string) run {
 		x.Now = func() time.Time { return time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC) }
 		return x
 	}
-	cat, err := catalog.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Through Execute, the entry point main calls, so the goldens also prove
+	// what Execute registers.
 	var out, errOut bytes.Buffer
-	code := execute(t.Context(), Options{
+	code := Execute(t.Context(), Options{
 		Args:   args,
 		Stdout: &out,
 		Stderr: &errOut,
 		Getenv: func(k string) string { return env[k] },
-	}, append(builtins(), apiCommands(cat)...)...)
+	})
 	return run{code, out.String(), errOut.String()}
 }
 
@@ -348,6 +346,8 @@ func TestFlagValueErrors(t *testing.T) {
 		"a word for a number":       {"rigging", "create", "--model-url", "u", "--height-meters", "tall"},
 		"bad JSON object":           {"animations", "create", "--rig-task-id", "r", "--post-process", "{"},
 		"bad JSON array":            {"convert", "create", "--model-url", "u", "--target-formats", "[glb"},
+		"text after a JSON object":  {"animations", "create", "--rig-task-id", "r", "--action-id", "3", "--post-process", `{"operation_type":"change_fps","fps":24}}`},
+		"text after a JSON array":   {"convert", "create", "--model-url", "u", "--target-formats", `["glb"]]`},
 		"two exclusive fields":      {"rigging", "create", "--model-url", "u", "--input-task-id", "t"},
 		"missing argument":          {"tasks", "get"},
 		"blank operation id":        {"remesh", "create", "--model-url", "u", "--operation-id", " "},

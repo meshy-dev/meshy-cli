@@ -310,10 +310,17 @@ func decodeJSON(s string, v any) error {
 	if err := dec.Decode(v); err != nil {
 		return err
 	}
-	if dec.More() {
-		return fmt.Errorf("unexpected data after the JSON value")
+	if rest := strings.TrimSpace(s[dec.InputOffset():]); rest != "" {
+		return fmt.Errorf("unexpected %q after the JSON value", clipText(rest, 20))
 	}
 	return nil
+}
+
+func clipText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
 }
 
 // schemaTypes are the non-null JSON types a schema allows.

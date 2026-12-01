@@ -104,6 +104,10 @@ type Store struct {
 	// (tests).
 	Now   func() time.Time
 	Alive func(pid int) bool
+
+	// beforeCreate, when set, runs in Begin after it found no record and
+	// before it writes one (tests: another process wins that race).
+	beforeCreate func()
 }
 
 // Dir is the journal directory: operations under the configuration
@@ -153,7 +157,18 @@ func (s *Store) Begin(id string, ident Identity) (rec *Record, existing bool, er
 			PID:                   s.PID,
 			CLIVersion:            s.CLIVersion,
 		}
-		return s.write(s.path(id), rec)
+		if s.beforeCreate != nil {
+			s.beforeCreate()
+		}
+		if err := s.create(s.path(id), rec); errors.Is(err, errExists) {
+			return &output.Error{
+				Code:    output.CodeOperationConflict,
+				Message: fmt.Sprintf("operation %s was started by another process at the same moment; nothing was submitted. Run it again to see that operation's outcome", id),
+			}
+		} else if err != nil {
+			return err
+		}
+		return nil
 	})
 	return rec, existing, err
 }
@@ -230,9 +245,21 @@ func (s *Store) Update(id string, p Patch) (*Record, error) {
 	return rec, err
 }
 
+// Readers hold the journal lock too. On Windows a file this process has
+// open cannot be renamed over or removed by another, so an unlocked read
+// could make another process's update or release fail.
+
 // Read returns record id, or a not_found error naming the directory.
 func (s *Store) Read(id string) (*Record, error) {
-	rec, err := s.read(id)
+	if !s.exists() {
+		return nil, s.notFound(id)
+	}
+	var rec *Record
+	err := s.locked(func() error {
+		var err error
+		rec, err = s.read(id)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -244,10 +271,28 @@ func (s *Store) Read(id string) (*Record, error) {
 
 // List returns every record, oldest first, and the files it could not read.
 func (s *Store) List() ([]Record, []string, error) {
-	entries, err := os.ReadDir(s.Root)
-	if errors.Is(err, fs.ErrNotExist) {
+	if !s.exists() {
 		return []Record{}, nil, nil
 	}
+	var records []Record
+	var unreadable []string
+	err := s.locked(func() error {
+		var err error
+		records, unreadable, err = s.list()
+		return err
+	})
+	return records, unreadable, err
+}
+
+// exists reports whether the journal directory is there; reading a journal
+// that was never written creates nothing.
+func (s *Store) exists() bool {
+	_, err := os.Stat(s.Root)
+	return err == nil
+}
+
+func (s *Store) list() ([]Record, []string, error) {
+	entries, err := os.ReadDir(s.Root)
 	if err != nil {
 		return nil, nil, output.Errorf(output.CodeLocalIO, "cannot read the operations journal %s: %v", s.Root, err)
 	}
@@ -334,7 +379,9 @@ func (s *Store) Resolve(id, taskID string, force bool) (*ResolveResult, error) {
 		stamp.As = "not_created"
 		rec.UpdatedAt, rec.Resolution = at, stamp
 		archived := filepath.Join(s.Root, "resolved", fileSegment(id)+"."+strings.NewReplacer(":", "-", ".", "-").Replace(at)+".json")
-		if err := s.write(archived, rec); err != nil {
+		if err := s.create(archived, rec); errors.Is(err, errExists) {
+			return output.Errorf(output.CodeLocalIO, "cannot archive operation %s: %s already exists", id, archived)
+		} else if err != nil {
 			return err
 		}
 		if err := os.Remove(s.path(id)); err != nil {
@@ -403,9 +450,28 @@ func readFile(path string) (*Record, error) {
 	return &rec, nil
 }
 
+// errExists is a publish that found its target already there.
+var errExists = errors.New("already exists")
+
 // write replaces path with rec through a temporary file in the same
 // directory (created with mode 0600), so a reader never sees half a record.
 func (s *Store) write(path string, rec *Record) error {
+	return s.publish(path, rec, false)
+}
+
+// create writes rec to path only if path does not exist yet, failing with
+// errExists otherwise. It is what puts a new record or an archive in place:
+// even two processes that both believe they hold the lock (both broke the
+// same stale lock) cannot both create the same record.
+func (s *Store) create(path string, rec *Record) error {
+	return s.publish(path, rec, true)
+}
+
+// publish moves a temporary file holding rec to path: by rename, which
+// replaces path, or exclusively, by a hard link that fails when path exists.
+// Where the file system has no hard links, the exclusive form creates path
+// with O_EXCL and writes it in place, as the 0.x releases do.
+func (s *Store) publish(path string, rec *Record, exclusive bool) error {
 	b, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		return err
@@ -419,19 +485,41 @@ func (s *Store) write(path string, rec *Record) error {
 	if err != nil {
 		return output.Errorf(output.CodeLocalIO, "cannot write %s: %v", path, err)
 	}
+	defer os.Remove(tmp.Name())
 	_, werr := tmp.Write(b)
-	cerr := tmp.Close()
-	if werr == nil {
+	if cerr := tmp.Close(); werr == nil {
 		werr = cerr
 	}
-	if werr == nil {
+	switch {
+	case werr != nil:
+	case !exclusive:
 		werr = os.Rename(tmp.Name(), path)
+	default:
+		werr = os.Link(tmp.Name(), path)
+		if werr != nil && !errors.Is(werr, fs.ErrExist) {
+			werr = createInPlace(path, b)
+		}
+		if errors.Is(werr, fs.ErrExist) {
+			return errExists
+		}
 	}
 	if werr != nil {
-		os.Remove(tmp.Name())
 		return output.Errorf(output.CodeLocalIO, "cannot write %s: %v", path, werr)
 	}
 	return nil
+}
+
+// createInPlace creates path with O_EXCL and writes b to it.
+func createInPlace(path string, b []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(b)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	return werr
 }
 
 func (s *Store) timestamp() string {
