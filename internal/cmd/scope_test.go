@@ -88,7 +88,7 @@ func TestScopeHintLoginReplacesTheProfileInUse(t *testing.T) {
 		t.Fatalf("exit %d, want 15\n%s", r.code, r.stdout)
 	}
 	_, login, _ := strings.Cut(hintOf(t, r), ": meshy ")
-	login, _, ok := strings.Cut(login, " (or export")
+	login, _, ok := strings.Cut(login, ". If the API")
 	if !ok || !strings.Contains(login, "--profile work") {
 		t.Fatalf("hint %q prints no login under --profile work", hintOf(t, r))
 	}

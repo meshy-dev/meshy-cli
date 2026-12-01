@@ -146,7 +146,8 @@ func scopeHint(required []string, cred credential.Credential) string {
 		if cred.Profile != "" && cred.Profile != "default" {
 			login += " --profile " + cred.Profile
 		}
-		fix = "Sign in again with " + key + ": " + login + " (or export " + credential.APIKeyEnv + ")."
+		// Not "or export MESHY_API_KEY": with --profile that is refused.
+		fix = "Sign in again with " + key + ": " + login + "."
 	}
 	return what + " " + fix + " " + scopesPaused
 }
