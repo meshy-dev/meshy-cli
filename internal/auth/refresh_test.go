@@ -572,3 +572,28 @@ func TestLaterReadsKeepTheRunsLogin(t *testing.T) {
 		})
 	}
 }
+
+// On the production file the run's site came from a read of the file; a
+// later credential read is a new read, not that one.
+func TestLaterReadsOfTheProductionFileAreNew(t *testing.T) {
+	getenv, _ := testEnv(t)
+	store := testStore(t, getenv, "")
+	if _, err := store.SaveProfile(t.Context(), DefaultProfile, Profile{Kind: KindAPIKey, APIKey: "msy_first_login_000000"}); err != nil {
+		t.Fatal(err)
+	}
+	r := NewResolver(getenv, "", "")
+	site, err := r.Site()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ResolveAt(t.Context(), site); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.RemoveProfile(t.Context(), DefaultProfile); err != nil {
+		t.Fatal(err)
+	}
+	cred, err := r.ResolveAt(t.Context(), site)
+	if e, ok := errors.AsType[*output.Error](err); !ok || e.Code != output.CodeAuth {
+		t.Errorf("%v, %v; want an auth error: the login was removed", cred, err)
+	}
+}
