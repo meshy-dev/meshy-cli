@@ -14,6 +14,7 @@ import (
 
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
+	"github.com/meshy-dev/meshy-cli/internal/operations"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
@@ -104,7 +105,7 @@ func apiCommand(c *catalog.Command) *cobra.Command {
 	var timeout *float64
 	if c.Method == "POST" {
 		operationID = cmd.Flags().String(flagOperationID, "",
-			"local journal id of this create: running it again with the same id and request returns the recorded outcome instead of creating again")
+			"local journal id of this create (letters, digits, '.', '_', '-'): running it again with the same id and request returns the recorded outcome instead of creating again")
 		wait = cmd.Flags().Bool(flagWait, false, "after the create, wait for the task to reach a final status (as tasks wait does)")
 		timeout = cmd.Flags().Float64(flagTimeout, defaultTimeout, "with --wait: "+timeoutUsage)
 	}
@@ -134,9 +135,9 @@ func apiCommand(c *catalog.Command) *cobra.Command {
 		}
 		o := exec.Options{DryRun: *dryRun}
 		if operationID != nil && cmd.Flags().Changed(flagOperationID) {
-			o.OperationID = strings.TrimSpace(*operationID)
-			if o.OperationID == "" {
-				return nil, nil, output.Errorf(output.CodeUsage, "--%s needs a value", flagOperationID)
+			o.OperationID = *operationID
+			if err := operations.CheckID(o.OperationID); err != nil {
+				return nil, nil, output.Errorf(output.CodeUsage, "--%s: %v", flagOperationID, err)
 			}
 		}
 		var budget time.Duration
