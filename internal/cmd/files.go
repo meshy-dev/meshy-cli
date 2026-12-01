@@ -55,8 +55,9 @@ func (s saveFiles) run(ctx context.Context, inv *Invocation, task json.RawMessag
 }
 
 // rerun is the command that runs the same download again from anywhere:
-// absolute paths, the same selection and --workspace. A download of the
-// same task to the same place replaces the files its sidecar lists.
+// the same credential flags, absolute paths, the same selection and
+// --workspace. A download of the same task to the same place replaces the
+// files its sidecar lists.
 func (s saveFiles) rerun(inv *Invocation, id string) string {
 	words := []string{"meshy", "tasks", "get", id}
 	if s.download {
@@ -66,6 +67,11 @@ func (s saveFiles) rerun(inv *Invocation, id string) string {
 	if err != nil {
 		out = s.output
 	}
+	// Abs drops a trailing separator; a directory whose name looks like a
+	// file (job.v1/) needs it back.
+	if !files.LooksLikeFile(s.output) && files.LooksLikeFile(out) {
+		out += "/"
+	}
 	words = append(words, "-o", files.ShellWord(out))
 	for _, k := range s.keys {
 		words = append(words, "--asset", files.ShellWord(k))
@@ -74,12 +80,29 @@ func (s saveFiles) rerun(inv *Invocation, id string) string {
 		words = append(words, "--all")
 	}
 	if ws := inv.Globals.Workspace; ws != "" {
-		if abs, err := filepath.Abs(ws); err == nil {
-			ws = abs
-		}
-		words = append(words, "--workspace", files.ShellWord(ws))
+		words = append(words, "--workspace", files.ShellWord(absPath(ws)))
 	}
-	return strings.Join(words, " ")
+	return strings.Join(append(words, credentialFlags(inv)...), " ")
+}
+
+// credentialFlags are the flags that chose this run's credential, for a
+// command it prints to be run again.
+func credentialFlags(inv *Invocation) []string {
+	var flags []string
+	if inv.Globals.Profile != "" {
+		flags = append(flags, "--profile", files.ShellWord(inv.Globals.Profile))
+	}
+	if inv.Globals.APIKeyFile != "" {
+		flags = append(flags, "--api-key-file", files.ShellWord(absPath(inv.Globals.APIKeyFile)))
+	}
+	return flags
+}
+
+func absPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
 }
 
 // saveFailed is the error of a download that failed after the task
@@ -164,13 +187,6 @@ func newDownloadCommand() *cobra.Command {
 		_ = json.Unmarshal(t.Raw, &typ)
 		view := &downloadResult{TaskID: id, Type: typ.Type, Status: t.Status}
 
-		if list {
-			l, err := files.List(t.Raw)
-			if err != nil {
-				return nil, warnings, err
-			}
-			return listResult{TaskID: id, Type: typ.Type, Status: t.Status, Files: l}, warnings, nil
-		}
 		switch t.Status {
 		case "SUCCEEDED":
 		case "FAILED", "CANCELED":
@@ -178,14 +194,22 @@ func newDownloadCommand() *cobra.Command {
 			e.Result, e.Warnings = view, warnings
 			return nil, nil, e
 		default:
+			wait := strings.Join(append([]string{nextFor(id).Wait}, credentialFlags(inv)...), " ")
 			return nil, nil, &output.Error{
 				Code:     output.CodeTimedOut,
 				Message:  fmt.Sprintf("task %s is %s: it has no files until it SUCCEEDS", id, t.Status),
-				Recovery: &output.Recovery{Action: "wait", Command: nextFor(id).Wait},
+				Recovery: &output.Recovery{Action: "wait", Command: wait},
 				Hint:     "run this command again once the task SUCCEEDED",
 				Result:   view,
 				Warnings: warnings,
 			}
+		}
+		if list {
+			l, err := files.List(t.Raw)
+			if err != nil {
+				return nil, warnings, err
+			}
+			return listResult{TaskID: id, Type: typ.Type, Status: t.Status, Files: l}, warnings, nil
 		}
 		d, more, err := s.run(ctx, inv, t.Raw, id)
 		warnings = append(warnings, more...)

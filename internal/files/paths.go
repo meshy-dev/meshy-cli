@@ -72,10 +72,44 @@ func within(target, root, label string) (string, error) {
 	if err != nil {
 		return "", output.Errorf(output.CodeLocalIO, "cannot resolve %s: %v", target, err)
 	}
-	if !inside(realRoot, real) {
+	if !inside(realRoot, real) && !below(realRoot, real) {
 		return "", output.Errorf(output.CodeLocalIO, "%s %s is outside %s", label, target, realRoot)
 	}
 	return real, nil
+}
+
+// below reports whether an existing ancestor of path is the directory root
+// is. On a case-insensitive volume two spellings of one directory differ as
+// strings, so this asks the file system.
+func below(root, path string) bool {
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		return false
+	}
+	for cur := path; ; {
+		if fi, err := os.Stat(cur); err == nil && os.SameFile(fi, rootInfo) {
+			return true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return false
+		}
+		cur = parent
+	}
+}
+
+// sameFile reports whether two paths name one existing file, however they
+// are spelled.
+func sameFile(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Stat(b)
+	return err == nil && os.SameFile(ai, bi)
 }
 
 var fileExt = regexp.MustCompile(`\.[A-Za-z0-9]{2,6}$`)

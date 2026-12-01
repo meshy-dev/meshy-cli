@@ -37,6 +37,9 @@ func assetClient() *http.Client {
 	return &http.Client{
 		Transport: http.DefaultTransport.(*http.Transport).Clone(),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			// The client names the previous link, signature included, in
+			// Referer; the next host has no business seeing it.
+			req.Header.Del("Referer")
 			if len(via) > maxRedirects {
 				return output.Errorf(output.CodeNetwork, "more than %d redirects fetching %s", maxRedirects, redact(via[0].URL))
 			}
@@ -91,7 +94,8 @@ var errIdle = errors.New("idle")
 func fetch(ctx context.Context, client *http.Client, rawURL, target string) (*fetched, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, output.Errorf(output.CodeValidation, "the task has a file URL that does not parse: %v", err)
+		// The parse error quotes the link, signature and all.
+		return nil, output.Errorf(output.CodeValidation, "the task has a file link that does not parse")
 	}
 	if err := checkURL(u); err != nil {
 		return nil, err
@@ -114,7 +118,12 @@ func fetch(ctx context.Context, client *http.Client, rawURL, target string) (*fe
 		if e, ok := errors.AsType[*output.Error](err); ok {
 			return e
 		}
-		return &output.Error{Code: output.CodeNetwork, Message: fmt.Sprintf("fetching %s: %v", where, err), Err: err}
+		// A *url.Error prints the whole link; keep only its cause.
+		cause := err
+		if ue, ok := errors.AsType[*url.Error](err); ok {
+			cause = ue.Err
+		}
+		return &output.Error{Code: output.CodeNetwork, Message: fmt.Sprintf("fetching %s: %v", where, cause), Err: err}
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)

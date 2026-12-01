@@ -400,3 +400,48 @@ func TestTasksStreamSavesTheFiles(t *testing.T) {
 		t.Errorf("saved %q", names)
 	}
 }
+
+// The recovery command keeps the credential flag and a directory whose
+// name looks like a file, and runs as printed.
+func TestRecoveryKeepsTheCredentialAndTheDirectory(t *testing.T) {
+	h := newFileHost(t)
+	h.fail("/f/preview.png", http.StatusServiceUnavailable)
+	task := h.task("SUCCEEDED", "image-to-3d", modelOutput)
+	a := taskAPI(t, &task)
+	env := a.env(t)
+	delete(env, "MESHY_API_KEY")
+	keyFile := filepath.Join(t.TempDir(), "my keys", "meshy.env")
+	os.MkdirAll(filepath.Dir(keyFile), 0o755)
+	os.WriteFile(keyFile, []byte("MESHY_API_KEY=msy_test_key\n"), 0o600)
+	dir := filepath.Join(t.TempDir(), "job.v1") + "/"
+
+	r := runEnv(t, env, "tasks", "get", fileTaskID, "-o", dir, "--api-key-file", keyFile, "--format", "json")
+	if r.code != 7 {
+		t.Fatalf("exit %d, want 7\n%s", r.code, r.stdout)
+	}
+	command := field(r.envelope(t), "error.recovery.command").(string)
+	words := splitCommand(t, command)
+	if !slices.Contains(words, "--api-key-file") || !strings.HasSuffix(words[slices.Index(words, "-o")+1], "job.v1/") {
+		t.Fatalf("recovery command %q", command)
+	}
+	h.fail("/f/preview.png", 0)
+	r = runEnv(t, env, append(words[1:], "--format", "json")...)
+	if r.code != 0 || field(r.envelope(t), "result.downloads.state") != "completed" {
+		t.Fatalf("%s: exit %d\n%s", command, r.code, r.stdout)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "model.glb")); err != nil {
+		t.Errorf("job.v1/ was not used as a directory: %v", err)
+	}
+}
+
+func TestDownloadListChecksTheStatus(t *testing.T) {
+	h := newFileHost(t)
+	var task string
+	a := taskAPI(t, &task)
+	for status, code := range map[string]int{"IN_PROGRESS": 8, "FAILED": 1, "CANCELED": 1, "SUCCEEDED": 0} {
+		task = h.task(status, "image-to-3d", modelOutput)
+		if r := runEnv(t, a.env(t), "download", fileTaskID, "--list", "--format", "json"); r.code != code {
+			t.Errorf("--list of a %s task: exit %d, want %d", status, r.code, code)
+		}
+	}
+}

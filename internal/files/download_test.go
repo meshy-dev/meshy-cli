@@ -526,3 +526,103 @@ func TestPreflight(t *testing.T) {
 		t.Errorf("outside the workspace: %v", err)
 	}
 }
+
+// A signed link's query never reaches an error, and the next host of a
+// redirect is not told the link it came from.
+func TestDownloadKeepsSignedLinksPrivate(t *testing.T) {
+	h := newFileHost(t)
+	h.set("/o/model.glb", served{body: glbBody})
+	redirect := httptest.NewServer(http.RedirectHandler(h.srv.URL+"/o/model.glb", http.StatusFound))
+	t.Cleanup(redirect.Close)
+	task := json.RawMessage(`{"id":"t","output":{"model_urls":{"glb":"` + redirect.URL + `/o/model.glb?X-Amz-Signature=secret"}}}`)
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: outDir(t)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range h.reqs {
+		if ref := r.Header.Get("Referer"); ref != "" {
+			t.Errorf("the redirect's target got Referer %q", ref)
+		}
+	}
+
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	task = json.RawMessage(`{"id":"t","output":{"model_urls":{"glb":"` + closed.URL + `/o/model.glb?X-Amz-Signature=secret"}}}`)
+	d, _, err := Download(t.Context(), Request{Task: task, Output: outDir(t)})
+	if codeOf(err) != output.CodeNetwork || strings.Contains(err.Error(), "secret") || strings.Contains(d.Files[0].Error, "secret") {
+		t.Errorf("error = %v; files = %+v", err, d.Files)
+	}
+	task = json.RawMessage(`{"id":"t","output":{"model_urls":{"glb":"https://f.test/%zz?X-Amz-Signature=secret"}}}`)
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: outDir(t)}); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Errorf("a link that does not parse: %v", err)
+	}
+}
+
+// Without a sidecar a later download refuses the files this one saved, so
+// the error says so and points at another path instead of a rerun.
+func TestDownloadWithoutItsSidecar(t *testing.T) {
+	old := writeSidecarFile
+	t.Cleanup(func() { writeSidecarFile = old })
+	writeSidecarFile = func(string, []byte, bool) error { return errors.New("disk full") }
+
+	for name, failing := range map[string]string{"after every file": "", "after a failed transfer": "/o/preview.png"} {
+		t.Run(name, func(t *testing.T) {
+			h := newFileHost(t)
+			h.set("/o/model.glb", served{body: glbBody})
+			h.set("/o/preview.png", served{contentType: "image/png", body: pngBytes(t)})
+			if failing != "" {
+				h.set(failing, served{status: http.StatusServiceUnavailable})
+			}
+			d, _, err := Download(t.Context(), Request{Task: h.task(glbOnly), Output: outDir(t), Rerun: "again"})
+			e, ok := errors.AsType[*output.Error](err)
+			if !ok || e.Recovery == nil || e.Recovery.Action != "choose_path" || d.State != StatePartial || d.MetadataPath != nil {
+				t.Fatalf("error %#v, downloads %+v", err, d)
+			}
+			if !slices.ContainsFunc(e.Warnings, func(w output.Warning) bool {
+				return w.Code == "sidecar_not_written" && strings.Contains(w.Message, "disk full")
+			}) {
+				t.Errorf("warnings = %v", e.Warnings)
+			}
+			if failing != "" && e.HTTPStatus != 503 {
+				t.Errorf("the transfer's own error was lost: %v", e)
+			}
+		})
+	}
+}
+
+// A name the content changes is checked when the file lands: the file
+// there is kept, and the error names it.
+func TestDownloadRefusesACorrectedNameThatIsTaken(t *testing.T) {
+	h := newFileHost(t)
+	h.set("/u/image_0", served{contentType: "image/png", body: pngBytes(t)})
+	dir := outDir(t)
+	os.MkdirAll(dir, 0o755)
+	mine := filepath.Join(dir, "picture.png")
+	os.WriteFile(mine, []byte("mine"), 0o644)
+	d, _, err := Download(t.Context(), Request{Task: h.task(`{"id":"t","output":{"image_urls":["https://f.test/u/image_0"]}}`), Output: filepath.Join(dir, "picture.webp"), Rerun: "again"})
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok || e.Code != output.CodeLocalIO || e.Recovery.Action != "choose_path" || filepath.Base(d.Files[0].Path) != "picture.png" {
+		t.Fatalf("error %#v, files %+v", err, d.Files)
+	}
+	if b, _ := os.ReadFile(mine); string(b) != "mine" {
+		t.Error("the file there was replaced")
+	}
+}
+
+// On a volume that ignores case, two spellings of one path are one path.
+func TestDownloadOnACaseInsensitiveVolume(t *testing.T) {
+	ws := filepath.Join(t.TempDir(), "Work")
+	os.MkdirAll(ws, 0o755)
+	if _, err := os.Stat(filepath.Join(filepath.Dir(ws), "work")); err != nil {
+		t.Skip("this volume tells case apart")
+	}
+	h := newFileHost(t)
+	h.set("/o/model.glb", served{body: glbBody})
+	task := h.task(`{"id":"t","output":{"model_urls":{"glb":"https://f.test/o/model.glb"}}}`)
+	lower := filepath.Join(filepath.Dir(ws), "work")
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: filepath.Join(lower, "hero.glb"), Workspace: ws}); err != nil {
+		t.Fatalf("the workspace spelled another way: %v", err)
+	}
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: filepath.Join(ws, "Hero.glb"), Workspace: ws}); err != nil {
+		t.Fatalf("the same file spelled another way: %v", err)
+	}
+}

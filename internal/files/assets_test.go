@@ -193,19 +193,22 @@ func TestEverySpecFileHasARule(t *testing.T) {
 		}
 		return s
 	}
-	// example fills a schema with a URL in every uri string.
-	var example func(s map[string]any) any
-	example = func(s map[string]any) any {
+	// example fills a schema with a link in every uri string, and records
+	// where under output each one went: the keys Assets must find.
+	var want map[string]bool
+	var example func(s map[string]any, at []string) any
+	example = func(s map[string]any, at []string) any {
 		s = resolve(s)
 		for _, k := range []string{"allOf", "oneOf", "anyOf"} {
 			if list, ok := s[k].([]any); ok {
 				merged := map[string]any{}
 				for _, sub := range list {
-					if m, ok := example(sub.(map[string]any)).(map[string]any); ok {
+					v := example(sub.(map[string]any), at)
+					if m, ok := v.(map[string]any); ok {
 						for k, v := range m {
 							merged[k] = v
 						}
-					} else if v := example(sub.(map[string]any)); v != nil && len(merged) == 0 {
+					} else if v != nil && len(merged) == 0 {
 						return v
 					}
 				}
@@ -215,19 +218,22 @@ func TestEverySpecFileHasARule(t *testing.T) {
 		if props, ok := s["properties"].(map[string]any); ok {
 			m := map[string]any{}
 			for k, p := range props {
-				if v := example(p.(map[string]any)); v != nil {
+				if v := example(p.(map[string]any), append(slices.Clone(at), k)); v != nil {
 					m[k] = v
 				}
 			}
 			return m
 		}
 		if items, ok := s["items"].(map[string]any); ok {
-			if v := example(items); v != nil {
+			if v := example(items, append(slices.Clone(at), "0")); v != nil {
 				return []any{v}
 			}
 		}
 		if s["format"] == "uri" {
-			return "https://f.test/file.bin"
+			if len(at) > 1 && at[0] == "output" {
+				want[strings.Join(at[1:], ".")] = true
+			}
+			return "https://f.test/" + strings.Join(at, "/")
 		}
 		return nil
 	}
@@ -238,7 +244,8 @@ func TestEverySpecFileHasARule(t *testing.T) {
 	}
 	files := 0
 	for typ, ref := range mapping {
-		task := example(map[string]any{"$ref": ref}).(map[string]any)
+		want = map[string]bool{}
+		task := example(map[string]any{"$ref": ref}, nil).(map[string]any)
 		task["id"], task["type"] = "t", typ
 		if task["output"] != nil {
 			out := task["output"].(map[string]any)
@@ -251,10 +258,22 @@ func TestEverySpecFileHasARule(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", typ, err)
 		}
+		got := map[string]bool{}
 		for _, a := range assets {
 			files++
+			got[a.Key] = true
 			if a.Kind == KindFile {
 				t.Errorf("%s: output.%s has no rule (saved as %s)", typ, a.Key, a.Name)
+			}
+		}
+		for k := range want {
+			if !got[k] {
+				t.Errorf("%s: output.%s is a link in the spec, and Assets left it out", typ, k)
+			}
+		}
+		for k := range got {
+			if !want[k] {
+				t.Errorf("%s: Assets listed %s, which the spec has no link at", typ, k)
 			}
 		}
 	}

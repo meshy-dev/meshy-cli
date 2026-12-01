@@ -146,7 +146,9 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 		f, more, err := p.save(ctx, client, j)
 		warnings = append(warnings, more...)
 		if err != nil {
-			d.Files = append(d.Files, File{Key: j.asset.Key, Path: j.target, Status: "failed", Error: err.Error()})
+			// f names the path that failed, which a format correction may
+			// have moved from the planned one.
+			d.Files = append(d.Files, File{Key: j.asset.Key, Path: f.Path, Status: "failed", Error: err.Error()})
 			failure = err
 			break
 		}
@@ -154,27 +156,37 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 	}
 
 	written := slices.ContainsFunc(d.Files, func(f File) bool { return f.Status == "written" })
-	recovery := &output.Recovery{Action: "download", Command: r.Rerun}
+	// Running the same download again replaces what the sidecar lists and
+	// fetches the rest. Without a sidecar it would refuse the files this
+	// run saved, so the way on is another path.
+	rerun := &output.Recovery{Action: "download", Command: r.Rerun}
+	unlisted := func(e *output.Error, err error) {
+		e.Recovery = &output.Recovery{Action: "choose_path"}
+		e.Warnings = append(e.Warnings, output.Warning{Code: "sidecar_not_written", Message: fmt.Sprintf(
+			"the sidecar %s was not written (%v), so a later download refuses the files this one saved; delete them or choose another output path", p.sidecar, err)})
+	}
 	if failure != nil {
 		d.State = StateFailed
+		e := *output.Classify(failure)
+		e.Message = fmt.Sprintf("%s: %s", d.Files[len(d.Files)-1].Key, e.Message)
+		if e.Recovery == nil {
+			e.Recovery = rerun
+		}
 		if written {
 			d.State = StatePartial
-			// The sidecar lists what landed, so the same download again
-			// replaces those files and fetches the rest.
-			if p.writeSidecar(r.Task, d.Files) == nil {
+			if err := p.writeSidecar(r.Task, d.Files); err != nil {
+				unlisted(&e, err)
+			} else {
 				d.MetadataPath = &p.sidecar
 			}
 		}
-		e := *output.Classify(failure)
-		e.Message = fmt.Sprintf("%s: %s", d.Files[len(d.Files)-1].Key, e.Message)
-		e.Recovery = recovery
 		return d, warnings, &e
 	}
 	if err := p.writeSidecar(r.Task, d.Files); err != nil {
 		d.State, d.FailedStep = StatePartial, "sidecar"
 		e := *output.Classify(err)
 		e.Message = fmt.Sprintf("every file was saved, but the sidecar %s was not: %s", p.sidecar, e.Message)
-		e.Recovery = recovery
+		unlisted(&e, err)
 		return d, warnings, &e
 	}
 	d.MetadataPath = &p.sidecar
@@ -284,7 +296,7 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 		if _, err := os.Lstat(t); err != nil {
 			continue
 		}
-		if p.earlier != nil && (t == p.sidecar || p.earlier[t]) {
+		if p.earlier != nil && (t == p.sidecar || p.listed(t)) {
 			continue
 		}
 		taken = append(taken, t)
@@ -410,18 +422,34 @@ func readSidecar(path, taskID string) map[string]bool {
 	return files
 }
 
+// listed reports whether the sidecar of an earlier download of this task
+// lists the file at path, however the path is spelled.
+func (p *plan) listed(path string) bool {
+	if p.earlier[path] {
+		return true
+	}
+	for f := range p.earlier {
+		if sameFile(f, path) {
+			return true
+		}
+	}
+	return false
+}
+
 // writeSidecar writes the sidecar: the task, the files this download saved
 // and those an earlier download of the task saved that are still there.
 func (p *plan) writeSidecar(task json.RawMessage, files []File) error {
 	saved := []string{}
+	var savedPaths []string
 	for _, f := range files {
 		if f.Status == "written" {
 			saved = append(saved, filepath.Base(f.Path))
+			savedPaths = append(savedPaths, f.Path)
 		}
 	}
 	var kept []string
 	for f := range p.earlier {
-		if _, err := os.Lstat(f); err == nil && !slices.Contains(saved, filepath.Base(f)) {
+		if _, err := os.Lstat(f); err == nil && !slices.ContainsFunc(savedPaths, func(s string) bool { return sameFile(s, f) }) {
 			kept = append(kept, filepath.Base(f))
 		}
 	}
@@ -435,8 +463,11 @@ func (p *plan) writeSidecar(task json.RawMessage, files []File) error {
 	if err != nil {
 		return err
 	}
-	return writeFile(p.sidecar, append(b, '\n'), p.earlier != nil)
+	return writeSidecarFile(p.sidecar, append(b, '\n'), p.earlier != nil)
 }
+
+// writeSidecarFile publishes the sidecar; tests make it fail.
+var writeSidecarFile = writeFile
 
 // imageLike reports a file whose extension comes from what the server
 // sends rather than from the task.
@@ -450,25 +481,28 @@ func imageLike(a Asset) bool {
 
 // save fetches one file, checks it is what it should be, settles its
 // extension and moves it into place.
+//
+// The File it returns names the path written, or the path that failed.
 func (p *plan) save(ctx context.Context, client *http.Client, j job) (*File, []output.Warning, error) {
+	failed := &File{Path: j.target}
 	if ctx.Err() != nil {
-		return nil, nil, &output.Error{Code: output.CodeInterrupted, Message: "interrupted before this file was fetched", Err: ctx.Err()}
+		return failed, nil, &output.Error{Code: output.CodeInterrupted, Message: "interrupted before this file was fetched", Err: ctx.Err()}
 	}
 	got, err := fetch(ctx, client, j.asset.URL, j.target)
 	if err != nil {
-		return nil, nil, err
+		return failed, nil, err
 	}
 	tmp := got.tmp
 	defer func() { os.Remove(tmp) }()
 	head, err := readFile(tmp, true)
 	if err != nil {
-		return nil, nil, pathError("read", tmp, err)
+		return failed, nil, pathError("read", tmp, err)
 	}
 	if isHTML(got.contentType, head) {
-		return nil, nil, output.Errorf(output.CodeValidation, "the server sent a web page, not the file (the link may have expired)")
+		return failed, nil, output.Errorf(output.CodeValidation, "the server sent a web page, not the file (the link may have expired)")
 	}
 	if j.asset.Format == "glb" && !bytes.HasPrefix(head, []byte("glTF")) {
-		return nil, nil, output.Errorf(output.CodeValidation, "the server sent a file that is not a GLB (it does not start with glTF)")
+		return failed, nil, output.Errorf(output.CodeValidation, "the server sent a file that is not a GLB (it does not start with glTF)")
 	}
 
 	var warnings []output.Warning
@@ -484,12 +518,12 @@ func (p *plan) save(ctx context.Context, client *http.Client, j job) (*File, []o
 			// cut to 8.
 			converted, err := transcode(tmp, want, target)
 			if err != nil {
-				return nil, nil, output.Errorf(output.CodeLocalIO, "converting the %s image to %s: %v", actual, want, err)
+				return failed, nil, output.Errorf(output.CodeLocalIO, "converting the %s image to %s: %v", actual, want, err)
 			}
 			os.Remove(tmp)
 			tmp = converted
 			if got.bytes, got.sha256, err = digest(tmp); err != nil {
-				return nil, nil, pathError("read", tmp, err)
+				return failed, nil, pathError("read", tmp, err)
 			}
 			warnings = append(warnings, output.Warning{Code: "image_converted", Message: fmt.Sprintf("%s: the server sent %s; converted to %s as the path asks", j.asset.Key, actual, want)})
 		default:
@@ -497,13 +531,15 @@ func (p *plan) save(ctx context.Context, client *http.Client, j job) (*File, []o
 			warnings = append(warnings, output.Warning{Code: "extension_corrected", Message: fmt.Sprintf("%s: the server sent %s, so it is saved as %s", j.asset.Key, actual, filepath.Base(target))})
 		}
 		if target != j.target {
+			failed.Path = target
 			if target, err = within(target, p.root, "the file"); err != nil {
-				return nil, warnings, err
+				return failed, warnings, err
 			}
+			failed.Path = target
 		}
 	}
-	if err := publish(tmp, target, p.earlier[target]); err != nil {
-		return nil, warnings, err
+	if err := publish(tmp, target, p.listed(target)); err != nil {
+		return failed, warnings, err
 	}
 	return &File{Key: j.asset.Key, Path: target, Status: "written", Bytes: got.bytes, SHA256: got.sha256}, warnings, nil
 }
