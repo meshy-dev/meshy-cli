@@ -7,6 +7,7 @@
 package oauthtest
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -49,6 +50,8 @@ type Server struct {
 	RefreshStatus int
 	// RevokeStatus, when not zero, answers every revocation with it.
 	RevokeStatus int
+	// OnRevoke, when set, runs before a revocation is answered.
+	OnRevoke func()
 
 	mu sync.Mutex
 	// Scope is the scope of the last device authorization.
@@ -105,12 +108,13 @@ type settings struct {
 	userID, name, email                string
 	onRefresh                          func() bool
 	refreshStatus, revokeStatus        int
+	onRevoke                           func()
 }
 
 func (s *Server) settings() settings {
 	s.cfg.RLock()
 	defer s.cfg.RUnlock()
-	return settings{s.AccessLifetime, s.NoMetadata, s.NoDevice, s.NoRevocation, s.UserID, s.Name, s.Email, s.OnRefresh, s.RefreshStatus, s.RevokeStatus}
+	return settings{s.AccessLifetime, s.NoMetadata, s.NoDevice, s.NoRevocation, s.UserID, s.Name, s.Email, s.OnRefresh, s.RefreshStatus, s.RevokeStatus, s.OnRevoke}
 }
 
 // BaseURL is the v2 API base of the server.
@@ -145,9 +149,37 @@ func (s *Server) rotateLocked(l *Login) {
 	if l.AccessToken != "" {
 		l.old[l.AccessToken] = l.ExpiresAt
 	}
-	l.AccessToken = fmt.Sprintf("at_%d", s.next)
+	l.AccessToken = s.Mint(fmt.Sprintf("at_%d", s.next))
 	l.RefreshToken = fmt.Sprintf("rt_%d", s.next)
 	l.ExpiresAt = s.now().Add(s.settings().accessLifetime)
+}
+
+// Mint is an access token shaped as the server's: a JWT whose iss is the
+// server's origin and whose jti is name (Name reads it back). The signature
+// is not one; nothing here checks it.
+func (s *Server) Mint(name string) string { return MintFor(s.URL, name) }
+
+// MintFor is an access token issued by iss, named name.
+func MintFor(iss, name string) string {
+	enc := base64.RawURLEncoding.EncodeToString
+	claims, _ := json.Marshal(map[string]string{"iss": iss, "jti": name})
+	return enc([]byte(`{"alg":"RS256","typ":"at+jwt"}`)) + "." + enc(claims) + ".sig"
+}
+
+// Name is the jti of a token Mint made, or the token itself.
+func Name(token string) string {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return token
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	var claims struct {
+		Jti string `json:"jti"`
+	}
+	if err != nil || json.Unmarshal(b, &claims) != nil || claims.Jti == "" {
+		return token
+	}
+	return claims.Jti
 }
 
 // Logins are the logins issued so far.
@@ -345,6 +377,9 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	if set.revokeStatus != 0 {
 		oauthError(w, set.revokeStatus, "server_error")
 		return
+	}
+	if set.onRevoke != nil {
+		set.onRevoke()
 	}
 	token := r.PostForm.Get("token")
 	s.mu.Lock()

@@ -70,6 +70,14 @@ type Resolver interface {
 	Resolve(ctx context.Context, q Query) (Credential, error)
 }
 
+// Peeker is a Resolver that can also say which credential a request would
+// be sent with, without changing anything (no token refresh): enough to
+// match a create against its journal record, which may answer it with
+// nothing sent.
+type Peeker interface {
+	Peek(ctx context.Context, q Query) (Credential, error)
+}
+
 // Renewer is a Resolver that can offer another credential after the API
 // rejected one with a 401: the same login's token, refreshed meanwhile by
 // another process. ok is false when there is none.

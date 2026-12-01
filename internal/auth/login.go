@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -19,16 +20,16 @@ func (r *Resolver) DeviceLogin(ctx context.Context, baseURL, scope string, promp
 	}
 	ep, err := o.discover(ctx)
 	if err != nil {
-		return nil, err
+		return nil, orUseAPIKey(err)
 	}
 	g, err := o.startDevice(ctx, ep, scope)
 	if err != nil {
-		return nil, err
+		return nil, orUseAPIKey(err)
 	}
 	prompt(g.DevicePrompt)
 	tok, err := o.pollDevice(ctx, ep, g, r.now, r.sleep)
 	if err != nil {
-		return nil, err
+		return nil, orUseAPIKey(err)
 	}
 	issued := r.now()
 	return &Profile{
@@ -44,12 +45,12 @@ func (r *Resolver) DeviceLogin(ctx context.Context, baseURL, scope string, promp
 	}, nil
 }
 
-// Revoke revokes the stored OAuth login p, read from the credentials file
-// of siteBase, at the authorization server that issued it (RFC 7009):
-// revoking its refresh token ends the whole login. A profile that holds no
+// Revoke revokes the stored OAuth login p (profile name), read from the
+// credentials file of siteBase, at the authorization server that issued it
+// (RFC 7009, issuerBase): revoking its refresh token ends the whole login. A profile that holds no
 // OAuth token (an API key, a login marked as needing a new one) needs
 // nothing: revoked is false and err nil.
-func (r *Resolver) Revoke(ctx context.Context, siteBase string, store *Store, p *Profile) (revoked bool, err error) {
+func (r *Resolver) Revoke(ctx context.Context, siteBase string, store *Store, name string, p *Profile) (revoked bool, err error) {
 	if p.Kind != KindOAuth {
 		return false, nil
 	}
@@ -64,7 +65,11 @@ func (r *Resolver) Revoke(ctx context.Context, siteBase string, store *Store, p 
 	if token == "" {
 		return false, nil
 	}
-	o, err := newOAuth(r.HTTPClient, oauthBase(siteBase, p))
+	base, err := issuerBase(siteBase, name, p, secrets.AccessToken)
+	if err != nil {
+		return false, err
+	}
+	o, err := newOAuth(r.HTTPClient, base)
 	if err != nil {
 		return false, err
 	}
@@ -76,6 +81,27 @@ func (r *Resolver) Revoke(ctx context.Context, siteBase string, store *Store, p 
 		return false, err
 	}
 	return true, nil
+}
+
+// orUseAPIKey adds signing in with an API key to the hint of a login that
+// failed for a reason other than the user's decision, keeping its code,
+// retryability and recovery.
+func orUseAPIKey(err error) error {
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok || e.Recovery != nil && e.Recovery.Action == "use_api_key" {
+		return err
+	}
+	if d, _ := e.Details.(map[string]any); d["oauth_error"] == "access_denied" || d["oauth_error"] == "expired_token" {
+		return err
+	}
+	out := *e
+	alt := "Or sign in with an API key: meshy auth login --with-key msy_...  (or export MESHY_API_KEY)"
+	if out.Hint == "" || out.Hint == "Run: meshy auth login" {
+		out.Hint = "Retry: meshy auth login. " + alt
+	} else {
+		out.Hint += " " + alt
+	}
+	return &out
 }
 
 // CheckWritable fails when the credentials file cannot be written here,

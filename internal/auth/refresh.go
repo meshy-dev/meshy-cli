@@ -3,8 +3,12 @@ package auth
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -55,32 +59,68 @@ func sameLogin(a, b *Profile) bool {
 	return a.Kind == b.Kind && a.LoginID == b.LoginID && a.UserID == b.UserID
 }
 
-// oauthBase is the API base of the authorization server that issued a
-// stored login: the base in use for a non-production file, and otherwise
-// the production site of the login's own region. A login is refreshed and
-// revoked where it was issued, whatever MESHY_REGION points requests at:
-// the two production sites do not share logins, and a refresh token sent
-// to the other would be refused as invalid_grant.
-func oauthBase(siteBase string, p *Profile) string {
+// issuerOf is the origin that issued an access token: the iss claim of a
+// JWT, read without checking its signature (the token comes from this
+// CLI's own store, sealed), or "" when the token names none.
+func issuerOf(accessToken string) string {
+	parts := strings.Split(accessToken, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Iss string `json:"iss"`
+	}
+	if json.Unmarshal(payload, &claims) != nil {
+		return ""
+	}
+	u, err := url.Parse(claims.Iss)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
+		return ""
+	}
+	return origin(u)
+}
+
+// issuerBase is where the stored login p is refreshed and revoked: the
+// authorization server that issued it, never another site, whatever the
+// run's API base is. Its access token names that server (iss). A login
+// whose token names none is sent only to production, to the site of its
+// own region (the two production sites do not share logins); on any other
+// base it cannot be told apart from a login of another site sharing the
+// file (MESHY_CREDENTIALS_PATH, or one dev file for several hosts), so
+// nothing is sent and the error says so.
+func issuerBase(siteBase, name string, p *Profile, accessToken string) (string, error) {
+	if iss := issuerOf(accessToken); iss != "" {
+		return iss, nil
+	}
 	if IsNonProdBaseURL(siteBase) {
-		return siteBase
+		return "", &output.Error{
+			Code:     output.CodeAuth,
+			Message:  fmt.Sprintf("cannot tell which site issued the login stored as profile '%s', so its refresh token is not sent to %s", name, siteBase),
+			Hint:     "Sign in again with this site's own configuration directory (MESHY_CONFIG_DIR), or use an API key: " + LoginHint,
+			Recovery: &output.Recovery{Action: "login"},
+		}
 	}
 	if p.Region == string(RegionCN) {
-		return RegionBaseURL(RegionCN)
+		return RegionBaseURL(RegionCN), nil
 	}
-	return RegionBaseURL(RegionGlobal)
+	return RegionBaseURL(RegionGlobal), nil
 }
 
 // refresh renews the access token of the stored OAuth login name, which the
 // run read as snap, and returns the credential to send.
 //
 // It works from a fresh read under the lock: when another process has
-// refreshed meanwhile, that token is used and nothing is sent. The token
+// refreshed meanwhile, that token is used and nothing is sent. Nothing is
+// sent either when the file could not be written afterwards. The token
 // request is not canceled with the command, only bounded by refreshBudget,
 // and its result is written even when the command is canceled meanwhile,
 // so a Ctrl-C cannot lose a rotated refresh token.
 //
-// A refresh token the server refuses as invalid_grant is never sent again:
+// A refresh token the server refuses as invalid_grant is not sent again:
 // the profile is marked as needing a new login and its tokens are dropped,
 // which stops a 0.x release on the same file from sending it too. Any
 // other failure keeps the login as it is: its access token is used while
@@ -100,7 +140,7 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 
 	var out *Credential
 	var outErr error
-	rotated := false
+	rotated, marked := false, false
 	_, err := store.update(ctx, true, func(f *File) error {
 		cur := f.Profiles[name]
 		if cur == nil || !sameLogin(cur, snap) {
@@ -125,7 +165,18 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 			out, outErr = keep(expiredLogin(name, "it holds no refresh token"))
 			return errNoChange
 		}
-		tok, err := r.redeem(ctx, oauthBase(siteBase, cur), secrets.RefreshToken)
+		base, err := issuerBase(siteBase, name, cur, secrets.AccessToken)
+		if err != nil {
+			out, outErr = keep(err)
+			return errNoChange
+		}
+		// The lock lives in a directory of its own: holding it does not
+		// prove the file can be replaced.
+		if err := store.CheckWritable(); err != nil {
+			out, outErr = keep(cannotStore(name, store, err))
+			return errNoChange
+		}
+		tok, err := r.redeem(ctx, base, secrets.RefreshToken)
 		switch {
 		case err == nil:
 			issued := r.now()
@@ -136,14 +187,10 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 			rotated = true
 			return nil
 		case errors.Is(err, errInvalidGrant):
-			if adopted, ok := r.rotatedElsewhere(ctx, store, name, cur, secrets.RefreshToken); ok {
-				out = adopted
-				return errNoChange
-			}
 			cur.NeedsLoginAt, cur.NeedsLoginReason = r.now().UnixMilli(), "invalid_grant"
 			cur.AccessToken, cur.RefreshToken, cur.Secret, cur.Hint = "", "", "", ""
-			r.log().Debug("oauth refresh refused as invalid_grant; the profile now needs a new login", "profile", name)
 			outErr = needsLoginError(name, cur)
+			marked = true
 			return nil
 		case ctx.Err() != nil && !errors.Is(err, context.DeadlineExceeded):
 			return err
@@ -157,25 +204,40 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 		return nil, &output.Error{Code: output.CodeLocalIO, Err: err,
 			Message: fmt.Sprintf("the login stored as profile '%s' was refreshed, but the new tokens could not be stored (%v); it will have to be signed in again", name, err),
 			Hint:    "Run: meshy auth login once the credentials file can be written", Recovery: &output.Recovery{Action: "login"}}
+	case err != nil && marked:
+		return nil, &output.Error{Code: output.CodeLocalIO, Err: err,
+			Message:  fmt.Sprintf("the server refused the refresh token of the login stored as profile '%s' (invalid_grant), and marking it as needing a new login failed (%v); sign in again", name, err),
+			Hint:     "Run: meshy auth login once the credentials file can be written",
+			Recovery: &output.Recovery{Action: "login"},
+			Details:  map[string]any{"oauth_error": "invalid_grant"}}
 	case err != nil && outErr == nil && out == nil:
 		// The lock or the file: nothing was sent.
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if e, ok := errors.AsType[*output.Error](err); ok && e.Code == output.CodeLocalIO {
-			// Typically a sandbox that can read the credentials file but
-			// not write next to it: a refresh whose result could not be
-			// stored would spend the refresh token, so none is sent.
-			wrapped := *e
-			wrapped.Message = fmt.Sprintf("the login stored as profile '%s' is due for a refresh, which needs the credentials lock: %s", name, e.Message)
-			wrapped.Hint = fmt.Sprintf("Run any meshy command where %s is writable (outside a sandbox) to refresh the login, then retry; or export MESHY_API_KEY.", store.dir())
-			err = &wrapped
-		}
-		return keep(err)
+		return keep(cannotStore(name, store, err))
 	case outErr != nil:
+		if marked {
+			r.log().Debug("oauth refresh refused as invalid_grant; the profile now needs a new login", "profile", name)
+		}
 		return nil, outErr
 	}
 	return out, nil
+}
+
+// cannotStore explains a refresh that was not sent because its result
+// could not have been stored, typically in a sandbox that can read the
+// credentials file but not write next to it: a refresh spends the refresh
+// token whether or not the new one is kept.
+func cannotStore(name string, store *Store, err error) error {
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok || e.Code != output.CodeLocalIO {
+		return err
+	}
+	wrapped := *e
+	wrapped.Message = fmt.Sprintf("the login stored as profile '%s' is due for a refresh, which needs to write the credentials file: %s", name, e.Message)
+	wrapped.Hint = fmt.Sprintf("Run any meshy command where %s is writable (outside a sandbox) to refresh the login, then retry; or export MESHY_API_KEY.", store.dir())
+	return &wrapped
 }
 
 // redeem sends a refresh token to the authorization server of base. The
@@ -195,25 +257,6 @@ func (r *Resolver) redeem(ctx context.Context, base, refreshToken string) (*toke
 	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshBudget-oauthTimeout)
 	defer cancel()
 	return o.refresh(tctx, ep, refreshToken)
-}
-
-// rotatedElsewhere is the login's current credential when a process that
-// refreshes without the lock (0.x before 0.8.1) rotated the refresh token
-// while this one was refused: the refusal was for the old token.
-func (r *Resolver) rotatedElsewhere(ctx context.Context, store *Store, name string, cur *Profile, sent string) (*Credential, bool) {
-	f, err := readStateFile(store.Path)
-	if err != nil || f == nil {
-		return nil, false
-	}
-	p := f.Profiles[name]
-	if p == nil || !sameLogin(p, cur) || p.NeedsLoginAt != 0 {
-		return nil, false
-	}
-	secrets, err := store.Secrets(ctx, p)
-	if err != nil || secrets.RefreshToken == "" || secrets.RefreshToken == sent || secrets.AccessToken == "" || !usable(p, r.now()) {
-		return nil, false
-	}
-	return credentialOf(name, p, secrets), true
 }
 
 func expiredLogin(name, why string) *output.Error {

@@ -71,6 +71,20 @@ func (x *Executor) Credential(ctx context.Context) (credential.Credential, error
 	return x.Credentials.Resolve(ctx, credential.Query{Profile: x.Profile, BaseURL: base})
 }
 
+// peek is the credential a request would be sent with, without refreshing
+// it when the source can tell (credential.Peeker).
+func (x *Executor) peek(ctx context.Context) (credential.Credential, error) {
+	p, ok := x.Credentials.(credential.Peeker)
+	if !ok {
+		return x.Credential(ctx)
+	}
+	base, err := x.BaseURL()
+	if err != nil {
+		return credential.Credential{}, err
+	}
+	return p.Peek(ctx, credential.Query{Profile: x.Profile, BaseURL: base})
+}
+
 // Options are the CLI's own flags on a generated command.
 type Options struct {
 	// DryRun returns the request that would be sent and sends nothing.
@@ -111,7 +125,13 @@ func (x *Executor) Run(ctx context.Context, c *catalog.Command, req catalog.Requ
 	if o.DryRun {
 		return planOf(call, target), warnings, nil
 	}
-	cred, err := x.Credential(ctx)
+	// A create may be answered by its journal record with nothing sent; it
+	// resolves the credential it sends with only once it sends (create.go).
+	resolve := x.Credential
+	if call.Method == http.MethodPost {
+		resolve = x.peek
+	}
+	cred, err := resolve(ctx)
 	if err != nil {
 		return nil, warnings, err
 	}

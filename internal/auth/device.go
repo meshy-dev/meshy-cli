@@ -61,12 +61,7 @@ func (o *oauth) startDevice(ctx context.Context, ep *Endpoints, scope string) (*
 		return nil, err
 	}
 	if resp.status != http.StatusOK {
-		e := statusError(what, resp)
-		if code := oauthErrorOf(resp).Error; code == "invalid_client" || code == "unauthorized_client" {
-			// The site does not let this CLI sign in by device code.
-			e.Hint, e.Recovery = UseAPIKeyHint, &output.Recovery{Action: "use_api_key"}
-		}
-		return nil, e
+		return nil, statusError(what, resp)
 	}
 	var raw struct {
 		DeviceCode              string          `json:"device_code"`

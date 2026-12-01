@@ -150,3 +150,44 @@ func TestStreamOpenAfterA401(t *testing.T) {
 		t.Errorf("sent with %s, status %d; want at_1,at_2 and 200", got, resp.StatusCode)
 	}
 }
+
+// refreshCounter resolves a credential, counting how often it was resolved
+// for sending (Resolve, which may refresh) and only looked at (Peek).
+type refreshCounter struct {
+	mu              sync.Mutex
+	resolves, peeks int
+}
+
+func (r *refreshCounter) Resolve(context.Context, credential.Query) (credential.Credential, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.resolves++
+	return credential.Credential{Secret: "at_1", Kind: credential.OAuth, Source: "file", Profile: "default", LoginID: "login-1"}, nil
+}
+
+func (r *refreshCounter) Peek(context.Context, credential.Query) (credential.Credential, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.peeks++
+	return credential.Credential{Secret: "at_1", Kind: credential.OAuth, Source: "file", Profile: "default", LoginID: "login-1"}, nil
+}
+
+// An --operation-id the journal already holds is answered from its record
+// without resolving a credential for sending: no token refresh either.
+func TestReplayResolvesNothingToSend(t *testing.T) {
+	f := newFake(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, rigTask)
+	})
+	x, _ := f.executor(t, nil)
+	creds := &refreshCounter{}
+	x.Credentials = creds
+	for range 2 {
+		if _, _, err := x.Run(t.Context(), command(t, "rigging", "create"), rigRequest("https://example.com/a.glb"), Options{OperationID: "op-1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.requests()) != 1 || creds.resolves != 1 {
+		t.Errorf("%d requests, %d resolutions for sending; want 1 and 1 (the replay resolves none)", len(f.requests()), creds.resolves)
+	}
+}

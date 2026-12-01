@@ -3,6 +3,9 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -365,5 +368,125 @@ func TestRefreshAfterAProcessWasKilledMidRefresh(t *testing.T) {
 	}
 	if p := e.profile(t, "default"); p.NeedsLoginReason != "invalid_grant" {
 		t.Errorf("stored profile %+v; want it marked", p)
+	}
+}
+
+// A login another process saves while a logout is revoking is not the one
+// revoked: it stays, and the result says so.
+func TestAuthLogoutKeepsALoginSavedMeanwhile(t *testing.T) {
+	cases := map[string]struct {
+		args      []string
+		saveAs    string
+		wantState string
+		wantKept  []any
+	}{
+		"a new login under the same profile": {[]string{"auth", "logout"}, "default", "replaced", nil},
+		"a new profile, with --all":          {[]string{"auth", "logout", "--all"}, "fresh", "kept_new_logins", []any{"fresh"}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			e, srv := oauthEnv(t)
+			if r, env := e.run(t, "auth", "login"); r.code != 0 {
+				t.Fatalf("login: exit %d %v", r.code, env)
+			}
+			var once sync.Once
+			srv.Set(func(s *oauthtest.Server) {
+				s.OnRevoke = func() {
+					once.Do(func() {
+						l := srv.Issue()
+						if _, err := e.store(t).SaveProfile(context.Background(), c.saveAs, auth.Profile{Kind: auth.KindOAuth,
+							AccessToken: l.AccessToken, RefreshToken: l.RefreshToken, LoginID: "login-new"}); err != nil {
+							t.Error(err)
+						}
+					})
+				}
+			})
+			r, env := e.run(t, c.args...)
+			res := result(env)
+			if r.code != 0 || res["status"] != c.wantState {
+				t.Fatalf("exit %d, envelope %v; want status %s", r.code, env, c.wantState)
+			}
+			if c.wantKept != nil && !slices.Equal(res["kept"].([]any), c.wantKept) {
+				t.Errorf("kept = %v, want %v", res["kept"], c.wantKept)
+			}
+			if p := e.profile(t, c.saveAs); p == nil || p.LoginID != "login-new" {
+				t.Errorf("the login saved meanwhile is gone: %+v", p)
+			}
+			logins := srv.Logins()
+			if !logins[0].Revoked || logins[1].Revoked {
+				t.Errorf("revoked: old %v, new %v; want only the old one", logins[0].Revoked, logins[1].Revoked)
+			}
+		})
+	}
+}
+
+// After the server stopped accepting a China-site login, the way back is a
+// login of that profile on that site.
+func TestRecoveryFromAMarkedChinaLogin(t *testing.T) {
+	e := newAuthEnv(t)
+	if _, err := e.store(t).SaveProfile(t.Context(), "cn-work", auth.Profile{Kind: auth.KindOAuth, LoginID: "l", Region: "cn",
+		NeedsLoginAt: 1, NeedsLoginReason: "invalid_grant"}); err != nil {
+		t.Fatal(err)
+	}
+	r, env := e.run(t, "auth", "status", "--profile", "cn-work")
+	errBody, _ := env["error"].(map[string]any)
+	recovery, _ := errBody["recovery"].(map[string]any)
+	details, _ := errBody["details"].(map[string]any)
+	if r.code != output.ExitAuth || recovery["command"] != "meshy auth login --profile cn-work --region cn" || details["oauth_error"] != "invalid_grant" {
+		t.Errorf("exit %d, error %v", r.code, errBody)
+	}
+}
+
+// A login that fails for a reason of the site's, not the user's, offers an
+// API key too, keeping its own code.
+func TestAuthLoginFailureOffersAnAPIKey(t *testing.T) {
+	e, srv := oauthEnv(t)
+	srv.Set(func(s *oauthtest.Server) { s.DeviceAnswers = []string{"invalid_client"} })
+	r, env := e.run(t, "auth", "login")
+	errBody, _ := env["error"].(map[string]any)
+	recovery, _ := errBody["recovery"].(map[string]any)
+	if r.code != output.ExitAuth || recovery["action"] != "use_api_key" {
+		t.Errorf("exit %d, error %v; want auth with use_api_key", r.code, errBody)
+	}
+	srv.Close() // no answer at all: a network error, retryable
+	r, env = e.run(t, "auth", "login")
+	errBody, _ = env["error"].(map[string]any)
+	if r.code != output.ExitNetwork || errBody["retryable"] != true || !strings.Contains(errBody["hint"].(string), "--with-key") {
+		t.Errorf("exit %d, error %v; want a retryable network error that names --with-key", r.code, errBody)
+	}
+}
+
+// create --wait reads the credential again after its create: a stored
+// login removed meanwhile stops the wait, and the task it created is kept
+// in the error (with the real resolver, not a stub).
+func TestCreateWaitAfterTheLoginWasRemoved(t *testing.T) {
+	e, _ := oauthEnv(t)
+	var gets int
+	var mu sync.Mutex
+	api := http.NewServeMux()
+	api.HandleFunc("POST /openapi/v2/rigging", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := e.store(t).Delete(context.Background()); err != nil {
+			t.Error(err)
+		}
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, task("PENDING", 0, ""))
+	})
+	api.HandleFunc("GET /openapi/v2/tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gets++
+		mu.Unlock()
+		io.WriteString(w, task("SUCCEEDED", 100, ""))
+	})
+	srv := httptest.NewServer(api)
+	t.Cleanup(srv.Close)
+	e["MESHY_BASE_URL_V2"] = srv.URL + "/openapi/v2"
+	if r, env := e.run(t, "auth", "login", "--with-key", "msy_stored_key_000000"); r.code != 0 {
+		t.Fatalf("exit %d %v", r.code, env)
+	}
+	r, env := e.run(t, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait")
+	mu.Lock()
+	defer mu.Unlock()
+	if r.code != output.ExitAuth || field(env, "result.task_id") != taskID || gets != 0 {
+		t.Errorf("exit %d, %d task reads, envelope %v; want exit 3 with the task and no read", r.code, gets, env)
 	}
 }

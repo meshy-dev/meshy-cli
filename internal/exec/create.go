@@ -58,17 +58,41 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 		id = newOperationID()
 	}
 	origin := credential.Origin(base)
-	fingerprint, verified := cred.Identity(origin)
-	ident := operations.Identity{
-		Resource:              c.Name(),
-		Endpoint:              c.HTTPPath,
-		APIOrigin:             origin,
-		CredentialFingerprint: fingerprint,
-		CredentialVerified:    verified,
-		PayloadFingerprint:    payloadFingerprint(call),
+	identity := func(cred credential.Credential) operations.Identity {
+		fingerprint, verified := cred.Identity(origin)
+		return operations.Identity{
+			Resource:              c.Name(),
+			Endpoint:              c.HTTPPath,
+			APIOrigin:             origin,
+			CredentialFingerprint: fingerprint,
+			CredentialVerified:    verified,
+			PayloadFingerprint:    payloadFingerprint(call),
+		}
 	}
-
-	rec, existing, err := store.Begin(id, ident)
+	// cred is what the run would send, not yet refreshed when the source is
+	// a credential.Peeker (and final otherwise). An --operation-id
+	// the journal already holds is answered from its record, matched
+	// against cred, with nothing sent, not even a token refresh. Otherwise
+	// the credential is resolved for sending (refreshed when due) before the
+	// record is started; a refresh keeps the login, and with it the identity
+	// the record binds.
+	var rec *operations.Record
+	var existing, startedEarly bool
+	if operationID != "" {
+		if old, rerr := store.Read(id); rerr == nil && old != nil {
+			rec, existing, err = store.Begin(id, identity(cred))
+			startedEarly = true
+		}
+	}
+	_, peeked := x.Credentials.(credential.Peeker)
+	if !startedEarly {
+		if peeked {
+			if cred, err = x.Credential(ctx); err != nil {
+				return nil, nil, err
+			}
+		}
+		rec, existing, err = store.Begin(id, identity(cred))
+	}
 	if err != nil {
 		if e, ok := errors.AsType[*output.Error](err); ok && e.Code == output.CodeLocalIO {
 			e.Message += "; nothing was submitted"
@@ -127,6 +151,17 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 		e := SendFailure(call, cause)
 		e.Message += "; the request was not sent, nothing was submitted"
 		return definite(operations.NotSubmitted, 0, e)
+	}
+	if startedEarly && peeked {
+		// The record the journal held was released between the read and
+		// Begin, which started this one: resolve the credential to send.
+		send, err := x.Credential(ctx)
+		if err != nil {
+			e := *output.Classify(err)
+			e.Message += "; nothing was submitted"
+			return nil, nil, definite(operations.NotSubmitted, 0, &e)
+		}
+		cred = send
 	}
 	resp, err := x.Do(ctx, cred, call)
 	if err != nil {

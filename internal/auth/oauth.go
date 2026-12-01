@@ -272,6 +272,11 @@ func statusError(what string, resp *response) *output.Error {
 		e.Code = output.CodeServer
 		e.Retryable = true
 		e.Recovery = &output.Recovery{Action: "retry"}
+	case body.Error == "invalid_client" || body.Error == "unauthorized_client":
+		// The site does not let this CLI use OAuth.
+		e.Code = output.CodeAuth
+		e.Hint = UseAPIKeyHint
+		e.Recovery = &output.Recovery{Action: "use_api_key"}
 	case e.Code == output.CodeValidation || e.Code == output.CodeAuth:
 		// A refusal of the CLI's own request: nothing the caller can fix
 		// but signing in again.

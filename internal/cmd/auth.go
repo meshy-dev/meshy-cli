@@ -323,6 +323,9 @@ type deleteResult struct {
 	Status          string   `json:"status"`
 	CredentialsFile string   `json:"credentials_file"`
 	Revoked         []string `json:"revoked"`
+	// Kept are the profiles another process saved while the logout ran:
+	// the file then stays, holding only them.
+	Kept []string `json:"kept"`
 }
 
 func newAuthLogoutCommand() *cobra.Command {
@@ -334,7 +337,9 @@ func newAuthLogoutCommand() *cobra.Command {
 			"the current environment; --all deletes the whole file. An OAuth login is revoked on\n" +
 			"the server first. When that fails (no network, the site does not offer it) the login\n" +
 			"is still removed here, with a revoke_failed warning: it then stays valid on the server\n" +
-			"until it expires. An API key stays valid: revoke it in your Meshy account.",
+			"until it expires. An API key stays valid: revoke it in your Meshy account.\n\n" +
+			"A login another process saves while the logout runs is kept: status replaced (for the\n" +
+			"profile), or the names in kept (with --all).",
 		Args: cobra.NoArgs,
 	}
 	c.Flags().BoolVar(&all, "all", false, "delete the whole credentials file for this environment")
@@ -344,9 +349,9 @@ func newAuthLogoutCommand() *cobra.Command {
 			return nil, nil, err
 		}
 		if all {
-			// A file that cannot be read is still deleted; there is then
-			// nothing to revoke.
-			f, _ := store.Read()
+			// A file that cannot be read is still deleted, and nothing in
+			// it can be revoked.
+			f, readErr := store.Read()
 			var names []string
 			if f != nil {
 				names = f.ProfileNames()
@@ -355,15 +360,22 @@ func newAuthLogoutCommand() *cobra.Command {
 			if err != nil {
 				return nil, nil, err
 			}
-			deleted, err := store.Delete(ctx)
+			if readErr != nil {
+				warnings = append(warnings, output.Warning{Code: "revoke_skipped", Message: fmt.Sprintf(
+					"the credentials file could not be read (%s): it is deleted, but no login in it was revoked on the server", output.Classify(readErr).Message)})
+			}
+			deleted, kept, err := store.DeleteLogins(ctx, f)
 			if err != nil {
 				return nil, warnings, err
 			}
 			status := "nothing_to_delete"
-			if deleted {
+			switch {
+			case len(kept) > 0:
+				status = "kept_new_logins"
+			case deleted:
 				status = "deleted"
 			}
-			return deleteResult{Status: status, CredentialsFile: store.Path, Revoked: revoked}, warnings, nil
+			return deleteResult{Status: status, CredentialsFile: store.Path, Revoked: revoked, Kept: append([]string{}, kept...)}, warnings, nil
 		}
 		f, err := store.Read()
 		if err != nil {
@@ -378,13 +390,13 @@ func newAuthLogoutCommand() *cobra.Command {
 		if err != nil {
 			return nil, nil, err
 		}
-		removed, after, err := store.RemoveProfile(ctx, target)
+		var read *auth.Profile
+		if f != nil {
+			read = f.Profiles[target]
+		}
+		status, after, err := store.RemoveLogin(ctx, target, read)
 		if err != nil {
 			return nil, warnings, err
-		}
-		status := "nothing_to_remove"
-		if removed {
-			status = "removed"
 		}
 		return logoutResult{Status: status, Profile: target,
 			CredentialsFile: store.Path, Profiles: after.ProfileNames(), ActiveProfile: after.ActiveProfile, Revoked: revoked}, warnings, nil
@@ -407,7 +419,7 @@ func revokeProfiles(ctx context.Context, inv *Invocation, store *auth.Store, bas
 		if p == nil {
 			continue
 		}
-		ok, err := inv.Auth().Revoke(ctx, baseURL, store, p)
+		ok, err := inv.Auth().Revoke(ctx, baseURL, store, name, p)
 		switch {
 		case ctx.Err() != nil:
 			return nil, nil, ctx.Err()

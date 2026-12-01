@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -159,6 +160,12 @@ type Site struct {
 	store   *Store
 	file    *File
 	readErr error
+
+	mu sync.Mutex
+	// used is set once the run's first credential came from that read; pin
+	// is that credential when it was a stored profile.
+	used bool
+	pin  *Credential
 }
 
 // Site chooses the v2 API base of a run: MESHY_BASE_URL_V2 when set, else
@@ -275,17 +282,44 @@ func (r *Resolver) Store(baseURL string) (*Store, error) {
 // Resolve only reads: a stored OAuth login is returned as it is, never
 // refreshed. ResolveAt is what a run that sends requests uses.
 func (r *Resolver) Resolve(ctx context.Context, baseURL string) (*Credential, error) {
-	return r.resolve(ctx, &Site{BaseURL: baseURL}, false)
+	return r.resolve(ctx, &Site{BaseURL: baseURL}, false, nil)
 }
 
-// ResolveAt is the credential a run sends to site, as Resolve finds it,
-// from the read of the credentials file that chose site. A stored OAuth
-// login whose access token is due is refreshed first (refresh.go).
+// ResolveAt is the credential a run sends to site, as Resolve finds it. The
+// run's first credential comes from the read of the credentials file that
+// chose site, so that the two belong to one profile. Later ones come from a
+// new read, which must still hold that stored login: refreshed meanwhile is
+// fine, removed or replaced by another login is an auth error. A stored
+// OAuth login whose access token is due is refreshed first (refresh.go).
 func (r *Resolver) ResolveAt(ctx context.Context, site *Site) (*Credential, error) {
-	return r.resolve(ctx, site, true)
+	return r.resolveAt(ctx, site, true)
 }
 
-func (r *Resolver) resolve(ctx context.Context, site *Site, refresh bool) (*Credential, error) {
+// PeekAt is ResolveAt without the refresh: the credential a request would
+// be sent with, for deciding whether one is sent at all.
+func (r *Resolver) PeekAt(ctx context.Context, site *Site) (*Credential, error) {
+	return r.resolveAt(ctx, site, false)
+}
+
+func (r *Resolver) resolveAt(ctx context.Context, site *Site, refresh bool) (*Credential, error) {
+	site.mu.Lock()
+	defer site.mu.Unlock()
+	read := site
+	if site.used {
+		read = &Site{BaseURL: site.BaseURL}
+	}
+	c, err := r.resolve(ctx, read, refresh, site.pin)
+	if !site.used {
+		site.used = true
+		if err == nil && c.Source == SourceFile {
+			pinned := *c
+			site.pin = &pinned
+		}
+	}
+	return c, err
+}
+
+func (r *Resolver) resolve(ctx context.Context, site *Site, refresh bool, pin *Credential) (*Credential, error) {
 	var envFileKey string
 	if r.APIKeyFile != "" {
 		var err error
@@ -323,7 +357,7 @@ func (r *Resolver) resolve(ctx context.Context, site *Site, refresh bool) (*Cred
 	if err != nil {
 		return nil, err
 	}
-	return r.stored(ctx, site.BaseURL, store, f, refresh)
+	return r.stored(ctx, site.BaseURL, store, f, refresh, pin)
 }
 
 // siteFile is the credentials file of site and what it holds: the read that
@@ -364,8 +398,18 @@ func (r *Resolver) selected(f *File) (string, *Profile) {
 	return name, f.Profiles[name]
 }
 
-func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *File, refresh bool) (*Credential, error) {
+func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *File, refresh bool, pin *Credential) (*Credential, error) {
 	name, p := r.selected(f)
+	if pin != nil {
+		// The profile this run already uses, even if another became active.
+		name, p = pin.Profile, nil
+		if f != nil {
+			p = f.Profiles[name]
+		}
+		if p == nil || p.Kind != pin.Kind || p.LoginID != pin.LoginID || (pin.Subject != "" && p.UserID != pin.Subject) {
+			return nil, loginGone(name)
+		}
+	}
 	if p == nil && r.Profile != "" {
 		return nil, &output.Error{Code: output.CodeAuth,
 			Message: fmt.Sprintf("No stored profile named '%s' in %s. Known: %s", r.Profile, store.Path, knownProfiles(f)),
@@ -381,6 +425,9 @@ func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *
 	secrets, err := store.Secrets(ctx, p)
 	if err != nil {
 		return nil, err
+	}
+	if pin != nil && p.Kind == KindAPIKey && secrets.APIKey != pin.Token {
+		return nil, loginGone(name)
 	}
 	if refresh && p.Kind == KindOAuth && refreshDue(p, r.now()) {
 		return r.refresh(ctx, baseURL, store, name, p, secrets)
@@ -400,6 +447,17 @@ func credentialOf(name string, p *Profile, secrets Secrets) *Credential {
 		c.ExpiresAt, c.Subject, c.LoginID = p.ExpiresAt, p.UserID, p.LoginID
 	}
 	return c
+}
+
+// loginGone is the error for a stored login that was removed, or replaced
+// by another one, after the run started using it.
+func loginGone(name string) *output.Error {
+	return &output.Error{
+		Code:     output.CodeAuth,
+		Message:  fmt.Sprintf("the login stored as profile '%s' was removed or replaced by another login while this command ran", name),
+		Hint:     LoginHint,
+		Recovery: &output.Recovery{Action: "login"},
+	}
 }
 
 // NeedsLogin is a stored login the server stopped accepting.
@@ -422,9 +480,14 @@ func NeedsLoginOf(name string, p *Profile) *NeedsLogin {
 // needsLoginError is the error for a profile marked as needing a new login.
 func needsLoginError(name string, p *Profile) *output.Error {
 	mark := NeedsLoginOf(name, p)
+	// Signing in again writes the same profile, on its own site: a new
+	// login's region otherwise follows the active profile.
 	login := "meshy auth login"
 	if name != DefaultProfile {
 		login += " --profile " + name
+	}
+	if p.Region == string(RegionCN) {
+		login += " --region cn"
 	}
 	return &output.Error{
 		Code: output.CodeAuth,
@@ -432,7 +495,7 @@ func needsLoginError(name string, p *Profile) *output.Error {
 			name, mark.Reason, time.UnixMilli(mark.At).UTC().Format(time.RFC3339)),
 		Hint:     "Run: " + login + "  (or export MESHY_API_KEY)",
 		Recovery: &output.Recovery{Action: "login", Command: login},
-		Details:  map[string]any{"needs_login": mark},
+		Details:  map[string]any{"needs_login": mark, "oauth_error": mark.Reason},
 	}
 }
 

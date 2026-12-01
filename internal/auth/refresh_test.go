@@ -122,12 +122,12 @@ func TestRefreshWaitsUntilAThirdOfTheLifetimeIsGone(t *testing.T) {
 			if c.wantRefresh {
 				want, wantRefreshes = "at_2", 1
 			}
-			if cred.Token != want || refreshes != wantRefreshes {
-				t.Errorf("token %s after %d refreshes; want %s after %d", cred.Token, refreshes, want, wantRefreshes)
+			if oauthtest.Name(cred.Token) != want || refreshes != wantRefreshes {
+				t.Errorf("token %s after %d refreshes; want %s after %d", oauthtest.Name(cred.Token), refreshes, want, wantRefreshes)
 			}
 			p, s := fx.stored(t)
-			if s.AccessToken != want {
-				t.Errorf("stored access token %s, want %s", s.AccessToken, want)
+			if oauthtest.Name(s.AccessToken) != want {
+				t.Errorf("stored access token %s, want %s", oauthtest.Name(s.AccessToken), want)
 			}
 			if c.wantRefresh && (s.RefreshToken != "rt_2" || p.IssuedAt != fx.clock.Now().UnixMilli() ||
 				p.ExpiresAt != fx.clock.Now().Add(15*time.Minute).UnixMilli() || p.LoginID != "login-1") {
@@ -152,7 +152,7 @@ func TestConcurrentRefreshesSendOneRequest(t *testing.T) {
 			cred, err := fx.resolve(t.Context())
 			errs[i] = err
 			if cred != nil {
-				tokens[i] = cred.Token
+				tokens[i] = oauthtest.Name(cred.Token)
 			}
 		})
 	}
@@ -170,7 +170,7 @@ func TestConcurrentRefreshesSendOneRequest(t *testing.T) {
 
 func TestInvalidGrantMarksTheLoginAndIsNotSentAgain(t *testing.T) {
 	fx := newOAuthFixture(t)
-	fx.save(t, DefaultProfile, "at_unknown", "rt_unknown")
+	fx.save(t, DefaultProfile, fx.srv.Mint("at_unknown"), "rt_unknown")
 	fx.clock.Advance(10 * time.Minute)
 
 	for attempt := 1; attempt <= 2; attempt++ {
@@ -212,7 +212,7 @@ func TestLostRefreshAnswerEndsInOneRefusal(t *testing.T) {
 	})
 	fx.clock.Advance(6 * time.Minute)
 	cred, err := fx.resolve(t.Context())
-	if err != nil || cred.Token != "at_1" {
+	if err != nil || oauthtest.Name(cred.Token) != "at_1" {
 		t.Fatalf("after the lost answer: %v, %v; want the still-valid at_1", cred, err)
 	}
 	if _, s := fx.stored(t); s.RefreshToken != "rt_1" {
@@ -242,7 +242,7 @@ func TestCanceledCommandStoresTheRefresh(t *testing.T) {
 	fx.srv.Set(func(s *oauthtest.Server) { s.OnRefresh = func() bool { cancel(); return true } })
 	fx.clock.Advance(6 * time.Minute)
 	_, _ = fx.resolve(ctx)
-	if _, s := fx.stored(t); s.RefreshToken != "rt_2" || s.AccessToken != "at_2" {
+	if _, s := fx.stored(t); s.RefreshToken != "rt_2" || oauthtest.Name(s.AccessToken) != "at_2" {
 		t.Errorf("stored %+v; want the rotated at_2, rt_2", s)
 	}
 }
@@ -262,7 +262,7 @@ func TestRefreshFailureKeepsTheLogin(t *testing.T) {
 			fx.clock.Advance(c.elapsed)
 			cred, err := fx.resolve(t.Context())
 			if c.wantCode == "" {
-				if err != nil || cred.Token != "at_1" {
+				if err != nil || oauthtest.Name(cred.Token) != "at_1" {
 					t.Errorf("%v, %v; want at_1", cred, err)
 				}
 			} else if e, ok := errors.AsType[*output.Error](err); !ok || e.Code != c.wantCode || !e.Retryable {
@@ -272,49 +272,6 @@ func TestRefreshFailureKeepsTheLogin(t *testing.T) {
 				t.Errorf("stored %+v %+v; want the login kept", p, s)
 			}
 		})
-	}
-}
-
-// rotateBehindTheLock stores another refresh token while a token request is
-// on its way, as a release that refreshes without the lock (0.x before
-// 0.8.1) would.
-type rotateBehindTheLock struct {
-	store   *Store
-	profile Profile
-}
-
-func (r rotateBehindTheLock) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Path == "/openapi/oauth/token" {
-		p := r.profile
-		if err := r.store.write(context.Background(), &File{AuthVersion: AuthVersion, ActiveProfile: DefaultProfile, Profiles: map[string]*Profile{DefaultProfile: &p}}); err != nil {
-			return nil, err
-		}
-	}
-	return http.DefaultTransport.RoundTrip(req)
-}
-
-// A refusal of a refresh token another process rotated meanwhile is not the
-// login's end: its new token is used.
-func TestInvalidGrantAfterAnUnlockedRotationAdoptsIt(t *testing.T) {
-	fx := newOAuthFixture(t)
-	fx.save(t, DefaultProfile, "at_old", "rt_old")
-	fx.clock.Advance(6 * time.Minute)
-	now := fx.clock.Now()
-	r := fx.resolver()
-	r.HTTPClient = &http.Client{Transport: rotateBehindTheLock{fx.store, Profile{
-		Kind: KindOAuth, AccessToken: fx.login.AccessToken, RefreshToken: fx.login.RefreshToken, LoginID: "login-1", UserID: "user-1",
-		IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(15 * time.Minute).UnixMilli(),
-	}}}
-	site, err := r.Site()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cred, err := r.ResolveAt(t.Context(), site)
-	if err != nil || cred.Token != fx.login.AccessToken {
-		t.Fatalf("%v, %v; want %s", cred, err, fx.login.AccessToken)
-	}
-	if p, _ := fx.stored(t); p.NeedsLoginAt != 0 {
-		t.Errorf("the login was marked: %+v", p)
 	}
 }
 
@@ -405,18 +362,63 @@ func TestRenewedAfterA401(t *testing.T) {
 	}
 }
 
-func TestOAuthBaseIsTheLoginsOwnSite(t *testing.T) {
+// A login is refreshed only by the site that issued it, which its access
+// token names: never by the site the run's requests go to, when that is
+// another one.
+func TestRefreshGoesOnlyToTheIssuer(t *testing.T) {
+	fx := newOAuthFixture(t)
+	other := oauthtest.New(t)
+	other.Set(func(s *oauthtest.Server) { s.Now = fx.clock.Now })
+	getenv, _ := testEnv(t, BaseURLEnv, other.BaseURL(), CredentialsPathEnv, fx.store.Path)
+	fx.clock.Advance(6 * time.Minute)
+	r := NewResolver(getenv, "", "")
+	r.Now = fx.clock.Now
+	site, err := r.Site()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred, err := r.ResolveAt(t.Context(), site)
+	issuerRefreshes, _, _, _, _ := fx.srv.Counts()
+	otherRefreshes, _, _, _, _ := other.Counts()
+	if err != nil || oauthtest.Name(cred.Token) != "at_2" || issuerRefreshes != 1 || otherRefreshes != 0 {
+		t.Errorf("%v, %v; refreshes at the issuer %d, at the other site %d; want at_2 from 1 refresh at the issuer", cred, err, issuerRefreshes, otherRefreshes)
+	}
+}
+
+// A login whose token names no issuer cannot be told apart from another
+// site's on a non-production base: its refresh token is not sent there.
+func TestNoRefreshOfALoginOfUnknownOrigin(t *testing.T) {
+	fx := newOAuthFixture(t)
+	fx.save(t, DefaultProfile, "opaque-access-token", fx.login.RefreshToken)
+	fx.clock.Advance(16 * time.Minute)
+	_, err := fx.resolve(t.Context())
+	if refreshes, _, _, _, _ := fx.srv.Counts(); refreshes != 0 {
+		t.Errorf("%d refresh requests, want none", refreshes)
+	}
+	if e, ok := errors.AsType[*output.Error](err); !ok || e.Code != output.CodeAuth {
+		t.Errorf("%v; want an auth error", err)
+	}
+	if p, _ := fx.stored(t); p.NeedsLoginAt != 0 {
+		t.Errorf("the login was marked: %+v", p)
+	}
+}
+
+func TestIssuerBase(t *testing.T) {
 	cases := map[string]struct {
-		site, region, want string
+		site, region, token, want string
 	}{
-		"a global login while requests go to the China site": {"https://api.meshy.cn/openapi/v2", "", "https://api.meshy.ai/openapi/v2"},
-		"a China login while requests go to the global site": {"https://api.meshy.ai/openapi/v2", "cn", "https://api.meshy.cn/openapi/v2"},
-		"a login on a non-production site":                   {"https://api.example.com/openapi/v2", "", "https://api.example.com/openapi/v2"},
+		"the token's issuer, not the site in use":          {"https://api.meshy.cn/openapi/v2", "", oauthtest.MintFor("https://api.meshy.ai", "a"), "https://api.meshy.ai"},
+		"a non-production issuer":                          {"https://api.example.com/openapi/v2", "", oauthtest.MintFor("https://auth.example.org", "a"), "https://auth.example.org"},
+		"no issuer, production: the login's own region":    {"https://api.meshy.ai/openapi/v2", "cn", "opaque", "https://api.meshy.cn/openapi/v2"},
+		"no issuer, production, global region":             {"https://api.meshy.cn/openapi/v2", "", "opaque", "https://api.meshy.ai/openapi/v2"},
+		"no issuer, non-production: refused (empty)":       {"https://api.example.com/openapi/v2", "", "opaque", ""},
+		"an issuer that is not a web origin: as no issuer": {"https://api.example.com/openapi/v2", "", oauthtest.MintFor("file:///etc", "a"), ""},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			if got := oauthBase(c.site, &Profile{Region: c.region}); got != c.want {
-				t.Errorf("oauthBase(%s, region %q) = %s, want %s", c.site, c.region, got, c.want)
+			got, err := issuerBase(c.site, "default", &Profile{Region: c.region}, c.token)
+			if got != c.want || (c.want == "") != (err != nil) {
+				t.Errorf("issuerBase = %q, %v; want %q", got, err, c.want)
 			}
 		})
 	}
@@ -425,32 +427,35 @@ func TestOAuthBaseIsTheLoginsOwnSite(t *testing.T) {
 // Where the credentials file cannot be written (a sandbox), no refresh is
 // sent: its result could not be stored. The access token is used while it
 // is valid; after that the error says where the login can be refreshed.
+// The lock has a directory of its own, so a writable lock proves nothing.
 func TestNoRefreshWhereTheFileCannotBeWritten(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("a read-only directory is not enforced on Windows")
 	}
 	cases := map[string]struct {
-		elapsed time.Duration
-		wantErr bool
+		readOnly string // relative to the credentials file's directory
+		elapsed  time.Duration
+		wantErr  bool
 	}{
-		"the access token is still valid": {6 * time.Minute, false},
-		"the access token has expired":    {16 * time.Minute, true},
+		"no lock can be taken, the token is still valid": {"locks", 6 * time.Minute, false},
+		"no lock can be taken, the token has expired":    {"locks", 16 * time.Minute, true},
+		"the lock, but not the file":                     {".", 16 * time.Minute, true},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			fx := newOAuthFixture(t)
-			locks := filepath.Join(filepath.Dir(fx.store.Path), "locks")
-			if err := os.Chmod(locks, 0o500); err != nil {
+			dir := filepath.Join(filepath.Dir(fx.store.Path), c.readOnly)
+			if err := os.Chmod(dir, 0o500); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = os.Chmod(locks, 0o700) })
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 			fx.clock.Advance(c.elapsed)
 			cred, err := fx.resolve(t.Context())
 			if refreshes, _, _, _, _ := fx.srv.Counts(); refreshes != 0 {
 				t.Errorf("%d refresh requests, want none", refreshes)
 			}
 			if !c.wantErr {
-				if err != nil || cred.Token != "at_1" {
+				if err != nil || oauthtest.Name(cred.Token) != "at_1" {
 					t.Errorf("%v, %v; want at_1", cred, err)
 				}
 				return
@@ -458,6 +463,111 @@ func TestNoRefreshWhereTheFileCannotBeWritten(t *testing.T) {
 			e, ok := errors.AsType[*output.Error](err)
 			if !ok || e.Code != output.CodeLocalIO || !strings.Contains(e.Hint, filepath.Dir(fx.store.Path)) {
 				t.Errorf("%v; want local_io naming the directory to refresh from", err)
+			}
+		})
+	}
+}
+
+// readOnlyDuringTokenRequest makes the credentials directory read-only
+// while a token request is on its way: the file could be written before,
+// and cannot be after.
+type readOnlyDuringTokenRequest struct{ dir string }
+
+func (r readOnlyDuringTokenRequest) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Path == "/openapi/oauth/token" {
+		if err := os.Chmod(r.dir, 0o500); err != nil {
+			return nil, err
+		}
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+// A refusal whose mark cannot be stored says so, with the server's answer,
+// rather than claim the login is marked.
+func TestAMarkThatCannotBeStoredIsReported(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a read-only directory is not enforced on Windows")
+	}
+	fx := newOAuthFixture(t)
+	fx.save(t, DefaultProfile, fx.srv.Mint("at_unknown"), "rt_unknown")
+	fx.clock.Advance(10 * time.Minute)
+	dir := filepath.Dir(fx.store.Path)
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	r := fx.resolver()
+	r.HTTPClient = &http.Client{Transport: readOnlyDuringTokenRequest{dir}}
+	site, err := r.Site()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.ResolveAt(t.Context(), site)
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok || e.Code != output.CodeLocalIO || e.Details.(map[string]any)["oauth_error"] != "invalid_grant" {
+		t.Errorf("%v; want local_io with oauth_error invalid_grant", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := fx.stored(t); p.NeedsLoginAt != 0 {
+		t.Errorf("the file says marked: %+v", p)
+	}
+}
+
+// A command that reads the credential again (create --wait, after its
+// create) gets the login it started with: refreshed meanwhile is fine;
+// removed, or replaced by another login, is an error; another profile made
+// active meanwhile does not move it.
+func TestLaterReadsKeepTheRunsLogin(t *testing.T) {
+	cases := map[string]struct {
+		change   func(t *testing.T, fx *oauthFixture)
+		want     string
+		wantCode output.Code
+	}{
+		"refreshed by another process": {func(t *testing.T, fx *oauthFixture) {
+			fx.clock.Advance(6 * time.Minute)
+			if _, err := fx.resolve(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}, "at_2", ""},
+		"another profile made active": {func(t *testing.T, fx *oauthFixture) {
+			if _, err := fx.store.SaveProfile(t.Context(), "other", Profile{Kind: KindAPIKey, APIKey: "msy_other_login_000000"}); err != nil {
+				t.Fatal(err)
+			}
+		}, "at_1", ""},
+		"removed": {func(t *testing.T, fx *oauthFixture) {
+			if _, _, err := fx.store.RemoveProfile(t.Context(), DefaultProfile); err != nil {
+				t.Fatal(err)
+			}
+		}, "", output.CodeAuth},
+		"replaced by another login": {func(t *testing.T, fx *oauthFixture) {
+			l := fx.srv.Issue()
+			now := fx.clock.Now()
+			if _, err := fx.store.SaveProfile(t.Context(), DefaultProfile, Profile{Kind: KindOAuth, AccessToken: l.AccessToken, RefreshToken: l.RefreshToken,
+				LoginID: "login-2", UserID: "user-1", IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(15 * time.Minute).UnixMilli()}); err != nil {
+				t.Fatal(err)
+			}
+		}, "", output.CodeAuth},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			fx := newOAuthFixture(t)
+			r := fx.resolver()
+			site, err := r.Site()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first, err := r.ResolveAt(t.Context(), site); err != nil || oauthtest.Name(first.Token) != "at_1" {
+				t.Fatalf("first read: %v, %v", first, err)
+			}
+			c.change(t, fx)
+			cred, err := r.ResolveAt(t.Context(), site)
+			if c.wantCode != "" {
+				if e, ok := errors.AsType[*output.Error](err); !ok || e.Code != c.wantCode {
+					t.Errorf("%v, %v; want %s", cred, err, c.wantCode)
+				}
+				return
+			}
+			if err != nil || oauthtest.Name(cred.Token) != c.want || cred.Profile != DefaultProfile {
+				t.Errorf("%v, %v; want %s of the default profile", cred, err, c.want)
 			}
 		})
 	}

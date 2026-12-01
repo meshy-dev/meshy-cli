@@ -461,7 +461,7 @@ func TestInterop088EnvFileParser(t *testing.T) {
 func TestInterop088StopsOnAMarkedLogin(t *testing.T) {
 	pkg := tsPackage(t)
 	fx := newOAuthFixture(t)
-	fx.save(t, DefaultProfile, "at_unknown", "rt_unknown")
+	fx.save(t, DefaultProfile, fx.srv.Mint("at_unknown"), "rt_unknown")
 	fx.clock.Advance(10 * time.Minute)
 	if _, err := fx.resolve(t.Context()); err == nil {
 		t.Fatal("the refused refresh did not fail")

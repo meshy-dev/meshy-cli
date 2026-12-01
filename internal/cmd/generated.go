@@ -49,9 +49,9 @@ var newExecutor = func(inv *Invocation) *exec.Executor {
 
 // storedCredentials is a credential.Resolver over the stored-credential
 // resolver: MESHY_API_KEY, --api-key-file, a host credential, then the
-// stored profile, refreshed when due. It is also a credential.Renewer: after
-// a 401 it offers the stored login's token when another process has
-// refreshed it since.
+// stored profile, refreshed when due. It is also a credential.Peeker (the
+// same without the refresh) and a credential.Renewer: after a 401 it offers
+// the stored login's token when another process has refreshed it since.
 type storedCredentials struct {
 	r    *auth.Resolver
 	site func() (*auth.Site, error)
@@ -63,6 +63,18 @@ func (s storedCredentials) Resolve(ctx context.Context, _ credential.Query) (cre
 		return credential.Credential{}, err
 	}
 	c, err := s.r.ResolveAt(ctx, site)
+	if err != nil {
+		return credential.Credential{}, err
+	}
+	return asCredential(c), nil
+}
+
+func (s storedCredentials) Peek(ctx context.Context, _ credential.Query) (credential.Credential, error) {
+	site, err := s.site()
+	if err != nil {
+		return credential.Credential{}, err
+	}
+	c, err := s.r.PeekAt(ctx, site)
 	if err != nil {
 		return credential.Credential{}, err
 	}
