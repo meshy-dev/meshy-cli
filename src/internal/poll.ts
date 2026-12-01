@@ -125,8 +125,8 @@ export async function pollUntilTerminal(
 
   for (;;) {
     const remaining = deadline - now();
-    if (!single && polls > 0 && remaining <= 0) return done(true, false);
     if (opts.signal?.aborted) return done(false, true);
+    if (!single && remaining <= 0) return done(true, false);
 
     // Bound this request by what is left of the budget (and the transport's own
     // read timeout, whichever is smaller). A deadline-bound request that times
@@ -148,6 +148,7 @@ export async function pollUntilTerminal(
       res = await endpoint.retrieveDetailed(taskId, { signal: opts.signal, timeoutMs });
     } catch (err) {
       if (opts.signal?.aborted) return done(false, true);
+      if (!single && now() >= deadline) return done(true, false);
       if (deadlineBound && err instanceof TransportError && (err.phase === "timeout" || err.phase === "aborted")) {
         return done(true, false);
       }
@@ -159,6 +160,9 @@ export async function pollUntilTerminal(
       if (tick !== "go") return done(tick === "timeout", tick === "aborted");
       continue;
     }
+    // The transport timer can fire late or round up. Do not publish a status
+    // that was not received within the caller's monotonic budget.
+    if (!single && now() >= deadline) return done(true, false);
     polls += 1;
     last = res;
     opts.onTick?.(res.task, res.raw);
