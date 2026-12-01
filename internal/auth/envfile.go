@@ -28,10 +28,14 @@ const envFileKey = APIKeyEnv
 // jsSpace is JavaScript's \s, which 0.x's parser uses: RE2's \s is ASCII
 // only, so a no-break space or a byte-order mark around "=", before a "#"
 // or inside a key would read differently without it.
+const jsDot = `[^\n\r\x{2028}\x{2029}]`
+
 const jsSpace = `[\t\n\v\f\r \x{00a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]`
 
 var (
-	envAssignment = regexp.MustCompile(`^(?:export` + jsSpace + `+)?([A-Za-z_][A-Za-z0-9_]*)` + jsSpace + `*=` + jsSpace + `*(.*)$`)
+	// jsDot is JavaScript's ".", which stops at a line terminator: a line
+	// holding U+2028 or U+2029 inside it is not an assignment to 0.x.
+	envAssignment = regexp.MustCompile(`^(?:export` + jsSpace + `+)?([A-Za-z_][A-Za-z0-9_]*)` + jsSpace + `*=` + jsSpace + `*(` + jsDot + `*)$`)
 	envLineBreak  = regexp.MustCompile(`\r?\n|\r`)
 	envExpansion  = regexp.MustCompile("\\$\\{|\\$\\(|`|\\$[A-Za-z_]")
 	envComment    = regexp.MustCompile(jsSpace + `#`)

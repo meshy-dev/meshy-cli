@@ -257,6 +257,11 @@ var envFileUnicodeCases = []struct {
 	{"MESHY_API_KEY=msy\u00a0a", "", output.CodeAuth},
 	{"MESHY_API_KEY=msy\ufeffa", "", output.CodeAuth},
 	{"MESHY_API_KEY='msy_a'\u00a0x", "", output.CodeUsage},
+	{"MESHY_API_KEY=msy_a\u2029", "msy_a", ""}, // trimmed before the line is matched
+	{"MESHY_API_KEY=msy\u2028a", "", output.CodeUsage},
+	{"MESHY_API_KEY='msy\u2028a'", "", output.CodeUsage},
+	{"OTHER=x\u2028y", "", output.CodeUsage},
+	{"MESHY_API_KEY=msy_a # c\u2028d", "", output.CodeUsage},
 }
 
 func TestParseEnvFileUnicodeWhiteSpace(t *testing.T) {
