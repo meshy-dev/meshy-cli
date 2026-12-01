@@ -201,7 +201,8 @@ func TestAuthLoginUsageErrors(t *testing.T) {
 // file is chosen: falling back to the default base would act on the
 // production login.
 func TestAuthRefusesAnInvalidBaseURL(t *testing.T) {
-	for _, bad := range []string{"/", "//api.meshy.ai/openapi/v2", "api.meshy.ai/openapi/v2", "ftp://api.meshy.ai"} {
+	for _, bad := range []string{"/", "//api.meshy.ai/openapi/v2", "api.meshy.ai/openapi/v2", "ftp://api.meshy.ai",
+		"https://user:fake-secret-pw@api.meshy.ai/openapi/v2", "https://api.meshy.ai/openapi/v2?token=fake-secret-token"} {
 		t.Run(bad, func(t *testing.T) {
 			e := newAuthEnv(t)
 			if r, _ := e.run(t, "auth", "login", "--with-key", "msy_prod_key_00000000000"); r.code != 0 {
@@ -210,8 +211,13 @@ func TestAuthRefusesAnInvalidBaseURL(t *testing.T) {
 			prod := filepath.Join(e["MESHY_CONFIG_DIR"], "credentials.v2.json")
 			e["MESHY_BASE_URL_V2"] = bad
 			for _, args := range [][]string{{"auth", "logout", "--all"}, {"auth", "logout"}, {"auth", "status"}, {"auth", "login", "--with-key", "msy_other_key_0000000000"}} {
-				if r, env := e.run(t, args...); r.code != output.ExitUsage || errorCode(env) != "usage" {
+				r, env := e.run(t, args...)
+				if r.code != output.ExitUsage || errorCode(env) != "usage" {
 					t.Errorf("%v: exit %d, envelope %v; want usage", args, r.code, env)
+				}
+				// The refused value may hold a secret: it is never echoed.
+				if strings.Contains(r.stdout+r.stderr, "fake-secret") {
+					t.Errorf("%v echoed the refused value:\n%s%s", args, r.stdout, r.stderr)
 				}
 			}
 			delete(e, "MESHY_BASE_URL_V2")
