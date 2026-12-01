@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -681,7 +680,12 @@ type failAfter struct {
 
 func (f *failAfter) Resolve(ctx context.Context, q credential.Query) (credential.Credential, error) {
 	if f.n == 0 {
-		return credential.Credential{}, errors.New("open key file: permission denied")
+		return credential.Credential{}, &output.Error{
+			Code:     output.CodeAuth,
+			Message:  "open key file: permission denied",
+			Hint:     "run meshy auth login",
+			Recovery: &output.Recovery{Action: "login"},
+		}
 	}
 	f.n--
 	return f.Resolver.Resolve(ctx, q)
@@ -705,8 +709,10 @@ func TestCreateWaitCredentialFailsAfterTheCreate(t *testing.T) {
 		defer func() { newExecutor = saved }()
 		r := runMock(t, t.Context(), m, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait", "--format", "json")
 		env := r.envelope(t)
-		if r.code == 0 || field(env, "ok") != false {
-			t.Fatalf("exit %d, envelope %v; want a failure", r.code, env)
+		// The credential error keeps its own code, exit code, hint and
+		// recovery.
+		if r.code != output.ExitAuth || field(env, "error.code") != "auth" || field(env, "error.hint") != "run meshy auth login" || field(env, "error.recovery.action") != "login" {
+			t.Fatalf("exit %d, error %v; want the credential error's auth, 3, hint and login recovery", r.code, field(env, "error"))
 		}
 		if field(env, "result.task_id") != taskID || field(env, "result.submission.task_id") != taskID || field(env, "result.submission.state") != "accepted" {
 			t.Errorf("result = %v, want the task id and the submission", field(env, "result"))
@@ -714,8 +720,9 @@ func TestCreateWaitCredentialFailsAfterTheCreate(t *testing.T) {
 		if field(env, "result.next.wait") != "meshy tasks wait "+taskID {
 			t.Errorf("result.next = %v, want the wait command", field(env, "result.next"))
 		}
-		if msg, _ := field(env, "error.message").(string); !strings.Contains(msg, taskID) {
-			t.Errorf("error.message = %q, want the task id in it", msg)
+		// pretty prints only the message, on stderr as every format does.
+		if !strings.Contains(r.stderr, "`meshy tasks wait "+taskID+"`") {
+			t.Errorf("stderr = %q, want the wait command for the task", r.stderr)
 		}
 		if got := m.log(); len(got) != 1 || !strings.HasPrefix(got[0], "POST /v2/rigging ") {
 			t.Errorf("requests = %v, want the create alone", got)
