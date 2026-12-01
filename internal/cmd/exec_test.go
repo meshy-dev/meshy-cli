@@ -457,8 +457,9 @@ func TestAPIUsage(t *testing.T) {
 	}
 }
 
-// Every API operation whose response is not a stream has a command, and
-// every flag the CLI adds to one is reserved in overlay/cli.yaml.
+// Every API operation whose response is not a stream has a command, as
+// does tasks stream, which follows its events; and every flag the CLI adds
+// to one is reserved in overlay/cli.yaml.
 func TestGeneratedCommands(t *testing.T) {
 	cat, err := catalog.Load()
 	if err != nil {
@@ -476,7 +477,7 @@ func TestGeneratedCommands(t *testing.T) {
 	for i := range cat.Commands {
 		c := &cat.Commands[i]
 		found, _, err := root.Find(c.Path)
-		stream := c.Response.Kind == catalog.ResponseStream
+		stream := c.Response.Kind == catalog.ResponseStream && c.Name() != "tasks.stream"
 		if stream {
 			if err == nil && found != root && found.Name() == c.Path[len(c.Path)-1] {
 				t.Errorf("%s: a stream got a generated command", c.Name())

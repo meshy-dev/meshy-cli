@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -61,8 +62,9 @@ func (s storedCredentials) Resolve(ctx context.Context, q credential.Query) (cre
 }
 
 // apiCommands are the commands generated from the catalog, under their
-// group commands. Commands whose response is a stream are left to the
-// hand-written commands that follow one.
+// group commands, and tasks wait. Of the commands whose response is a
+// stream, tasks stream follows its events; others would need code of their
+// own and are left out.
 func apiCommands(cat *catalog.Catalog) []*cobra.Command {
 	var top []*cobra.Command
 	groups := map[string]*cobra.Command{}
@@ -86,28 +88,29 @@ func apiCommands(cat *catalog.Catalog) []*cobra.Command {
 	}
 	for i := range cat.Commands {
 		c := &cat.Commands[i]
-		if c.Response.Kind == catalog.ResponseStream {
+		var cmd *cobra.Command
+		switch {
+		case c.Name() == "tasks.stream":
+			cmd = newTasksStreamCommand(c)
+		case c.Response.Kind == catalog.ResponseStream:
 			continue
+		default:
+			cmd = apiCommand(c)
 		}
-		group(c.Path[:len(c.Path)-1]).AddCommand(apiCommand(c))
+		group(c.Path[:len(c.Path)-1]).AddCommand(cmd)
 	}
+	// tasks wait reads tasks get until a final status; no API operation is
+	// its own.
+	group([]string{"tasks"}).AddCommand(newTasksWaitCommand())
 	return top
 }
 
 // apiCommand is the command of one API operation: its path parameters are
 // arguments, every other parameter a flag named after its field.
 func apiCommand(c *catalog.Command) *cobra.Command {
-	use := []string{c.Path[len(c.Path)-1]}
-	for _, a := range c.Args {
-		use = append(use, "<"+a.Name+">")
-	}
-	long := c.Summary
-	if c.Description != "" {
-		long += "\n\n" + c.Description
-	}
-	long += "\n\nFull parameter descriptions and schemas: meshy schema " + strings.Join(c.Path, " ")
+	use, long := apiHelp(c)
 	cmd := &cobra.Command{
-		Use:   strings.Join(use, " "),
+		Use:   use,
 		Short: c.Summary,
 		Long:  long,
 		Args:  cobra.ExactArgs(len(c.Args)),
@@ -129,9 +132,13 @@ func apiCommand(c *catalog.Command) *cobra.Command {
 	}
 	dryRun := cmd.Flags().Bool(flagDryRun, false, "print the request that would be sent, and send nothing")
 	var operationID *string
+	var wait *bool
+	var timeout *float64
 	if c.Method == "POST" {
 		operationID = cmd.Flags().String(flagOperationID, "",
 			"local journal id of this create (letters, digits, '.', '_', '-'): running it again with the same id and request returns the recorded outcome instead of creating again")
+		wait = cmd.Flags().Bool(flagWait, false, "after the create, wait for the task to reach a final status (as tasks wait does)")
+		timeout = cmd.Flags().Float64(flagTimeout, defaultTimeout, "with --wait: "+timeoutUsage)
 	}
 
 	cmd.RunE = RunE(func(ctx context.Context, inv *Invocation, args []string) (any, []output.Warning, error) {
@@ -164,9 +171,45 @@ func apiCommand(c *catalog.Command) *cobra.Command {
 				return nil, nil, output.Errorf(output.CodeUsage, "--%s: %v", flagOperationID, err)
 			}
 		}
-		return newExecutor(inv).Run(ctx, c, req, o)
+		var budget time.Duration
+		waiting := wait != nil && *wait
+		if timeout != nil && cmd.Flags().Changed(flagTimeout) {
+			if wait == nil || !*wait {
+				return nil, nil, output.Errorf(output.CodeUsage, "--%s needs --%s", flagTimeout, flagWait)
+			}
+			var err error
+			if budget, err = seconds(flagTimeout, *timeout, true); err != nil {
+				return nil, nil, err
+			}
+		} else if waiting {
+			budget = defaultTimeout * time.Second
+		}
+		x := newExecutor(inv)
+		result, warnings, err := x.Run(ctx, c, req, o)
+		if o.DryRun {
+			return result, warnings, err
+		}
+		result, err = shapeResult(c, args, result, err)
+		if err != nil || !waiting {
+			return result, warnings, err
+		}
+		return createAndWait(ctx, inv, x, result, warnings, budget)
 	})
 	return cmd
+}
+
+// apiHelp is the usage line and long help of an API command.
+func apiHelp(c *catalog.Command) (use, long string) {
+	words := []string{c.Path[len(c.Path)-1]}
+	for _, a := range c.Args {
+		words = append(words, "<"+a.Name+">")
+	}
+	long = c.Summary
+	if c.Description != "" {
+		long += "\n\n" + c.Description
+	}
+	long += "\n\nFull parameter descriptions and schemas: meshy schema " + strings.Join(c.Path, " ")
+	return strings.Join(words, " "), long
 }
 
 // paramValue collects what was typed for one parameter's flag. A list
