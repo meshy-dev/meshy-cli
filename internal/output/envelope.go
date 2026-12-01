@@ -27,6 +27,12 @@
 // on one line, and pretty a view of "result" for a person (warnings and
 // errors go to stderr; a failure prints nothing on stdout). Progress, logs and
 // warnings never go to stdout.
+//
+// A command that follows a stream (tasks stream) prints more in ndjson: one
+// line per event as it arrives, each a success envelope with "event" and
+// "sequence" (1, 2, …) added, then its envelope as the last line, with
+// "event": "outcome" and the next sequence number. Other formats print only
+// that last envelope, without the two keys.
 package output
 
 import (
@@ -53,6 +59,9 @@ type Envelope struct {
 	Result        any        `json:"result"`
 	Error         *ErrorBody `json:"error"`
 	Warnings      []Warning  `json:"warnings"`
+	// Event and Sequence are set only on the lines of an ndjson stream.
+	Event    string `json:"event,omitempty"`
+	Sequence int    `json:"sequence,omitempty"`
 }
 
 // ErrorBody is the envelope's "error".
@@ -112,6 +121,18 @@ type Printer struct {
 	Format Format
 	Stdout io.Writer
 	Stderr io.Writer
+	// Outcome, when positive, makes the envelope the last line of an ndjson
+	// stream, with this sequence number.
+	Outcome int
+}
+
+// Event prints one event line of an ndjson stream: a success envelope of
+// result, marked with event and sequence.
+func (p Printer) Event(command, event string, sequence int, result any) error {
+	env := Success(command, result, nil)
+	env.Event, env.Sequence = event, sequence
+	p.Outcome = 0
+	return p.writeJSON(env)
 }
 
 // Success prints the envelope of a completed command.
@@ -149,6 +170,9 @@ func (p Printer) warnings(ws []Warning) {
 }
 
 func (p Printer) writeJSON(env Envelope) error {
+	if p.Outcome > 0 && p.Format == NDJSON {
+		env.Event, env.Sequence = "outcome", p.Outcome
+	}
 	b, err := Marshal(env, p.Format)
 	if err != nil {
 		return err
