@@ -154,10 +154,11 @@ func runMock(t *testing.T, ctx context.Context, h http.Handler, args ...string) 
 		"MESHY_API_KEY":     "msy_test",
 		"MESHY_BASE_URL_V2": "http://api.test/v2",
 		"MESHY_CONFIG_DIR":  t.TempDir(),
+		"MESHY_KEYRING":     "file", // never the real keychain
 	}
 	saved := newExecutor
 	newExecutor = func(inv *Invocation) *exec.Executor {
-		x := exec.New(inv.Getenv, inv.Globals.Profile, inv.Log)
+		x := saved(inv) // the run's own base URL and credential
 		x.Transport = handlerTransport{h}
 		return x
 	}

@@ -390,8 +390,8 @@ type taskResult struct {
 	Task json.RawMessage `json:"task"`
 }
 
-// deleteResult is the result of tasks delete.
-type deleteResult struct {
+// taskDeleted is the result of tasks delete.
+type taskDeleted struct {
 	TaskID  string `json:"task_id"`
 	Deleted bool   `json:"deleted"`
 }
@@ -407,14 +407,14 @@ func shapeResult(c *catalog.Command, args []string, result any, err error) (any,
 	case "tasks.delete":
 		id := args[0]
 		if err == nil {
-			return deleteResult{TaskID: id, Deleted: true}, nil
+			return taskDeleted{TaskID: id, Deleted: true}, nil
 		}
 		// A running task cannot be deleted (409): its credits are spent,
 		// so the way on is to wait for its result.
 		if e, ok := errors.AsType[*output.Error](err); ok && e.Code == output.CodeConflict {
 			e.Message += fmt.Sprintf(" (task %s was not deleted)", id)
 			e.Recovery = &output.Recovery{Action: "wait", Command: nextFor(id).Wait}
-			e.Result = deleteResult{TaskID: id}
+			e.Result = taskDeleted{TaskID: id}
 		}
 	}
 	return result, err

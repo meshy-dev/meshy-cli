@@ -828,3 +828,52 @@ func TestARefusalWhoseBodyBreaksOff(t *testing.T) {
 		}
 	})
 }
+
+// cancelAfterHeaders cancels the run once the response headers are in, so
+// the body is read after Ctrl-C.
+type cancelAfterHeaders struct {
+	base   http.RoundTripper
+	cancel context.CancelFunc
+}
+
+func (c cancelAfterHeaders) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := c.base.RoundTrip(r)
+	c.cancel()
+	return resp, err
+}
+
+// stalled429 sends a 429's headers and then holds the body back.
+func stalled429(done <-chan struct{}) func(w http.ResponseWriter, r *http.Request, n int) {
+	return func(w http.ResponseWriter, r *http.Request, n int) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusTooManyRequests)
+		w.(http.Flusher).Flush()
+		select {
+		case <-done:
+		case <-r.Context().Done():
+		}
+	}
+}
+
+// Ctrl-C while a refusal's body is arriving is an interruption (exit 130),
+// not the refusal.
+func TestCtrlCWhileARefusalArrives(t *testing.T) {
+	for name, path := range map[string][]string{"GET": {"balance", "get"}, "create": {"rigging", "create"}} {
+		t.Run(name, func(t *testing.T) {
+			done := make(chan struct{})
+			defer close(done)
+			f := newFake(t, stalled429(done))
+			x, _ := f.executor(t, nil)
+			ctx, cancel := context.WithCancel(t.Context())
+			x.Transport = cancelAfterHeaders{http.DefaultTransport, cancel}
+			req := catalog.Request{}
+			if name == "create" {
+				req = rigRequest("https://example.com/a.glb")
+			}
+			_, _, err := x.Run(ctx, command(t, path...), req, Options{})
+			if e := asError(t, err); e.Code != output.CodeInterrupted || e.ExitCode() != 130 {
+				t.Fatalf("error %+v", e)
+			}
+		})
+	}
+}

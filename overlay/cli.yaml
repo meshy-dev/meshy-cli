@@ -12,6 +12,7 @@ cli_flags:
   - name: help
   - name: version
   - name: profile
+  - name: api-key-file
   - name: format
   - name: workspace
   - name: debug
@@ -31,6 +32,9 @@ commands:
   - operations list
   - operations show
   - operations resolve
+  - auth login
+  - auth logout
+  - auth status
   - tasks wait
 
 # Per operation:

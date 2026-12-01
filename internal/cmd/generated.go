@@ -12,7 +12,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/meshy-dev/meshy-cli/internal/auth"
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
+	"github.com/meshy-dev/meshy-cli/internal/credential"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
 	"github.com/meshy-dev/meshy-cli/internal/operations"
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -25,9 +27,34 @@ const (
 	flagOperationID = "operation-id"
 )
 
-// newExecutor builds the executor of a run; tests replace it.
+// newExecutor builds the executor of a run; tests replace it. The API base
+// and the credential both come from the run's credential resolver (the
+// base picks the credentials file).
 var newExecutor = func(inv *Invocation) *exec.Executor {
-	return exec.New(inv.Getenv, inv.Globals.Profile, inv.Log)
+	x := exec.New(inv.Getenv, inv.Globals.Profile, inv.Log)
+	x.Base = inv.Auth().BaseURL
+	x.Credentials = storedCredentials{inv.Auth()}
+	return x
+}
+
+// storedCredentials is a credential.Resolver over the stored-credential
+// resolver: MESHY_API_KEY, --api-key-file, a host credential, then the
+// stored profile.
+type storedCredentials struct{ r *auth.Resolver }
+
+func (s storedCredentials) Resolve(ctx context.Context, q credential.Query) (credential.Credential, error) {
+	c, err := s.r.Resolve(ctx, q.BaseURL)
+	if err != nil {
+		return credential.Credential{}, err
+	}
+	return credential.Credential{
+		Secret:  c.Token,
+		Kind:    credential.Kind(c.Kind),
+		Source:  string(c.Source),
+		Profile: c.Profile,
+		Subject: c.Subject,
+		LoginID: c.LoginID,
+	}, nil
 }
 
 // apiCommands are the commands generated from the catalog, under their

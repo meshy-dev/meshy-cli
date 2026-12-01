@@ -431,3 +431,50 @@ func TestBeginLosesTheRaceToAnotherProcess(t *testing.T) {
 		t.Errorf("the other process's record was replaced: %+v", rec)
 	}
 }
+
+// A 0.x process may read a record without the lock while this one updates
+// or releases it. On Windows that takes a rename and remove that work on a
+// file open with delete sharing.
+func TestUpdateAndReleaseWhileAReaderHasTheRecordOpen(t *testing.T) {
+	s := newStore(t)
+	s.Begin("op-1", ident)
+	reader, err := openShared(s.path("op-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if _, err := s.Update("op-1", Patch{State: Unknown}); err != nil {
+		t.Fatalf("update with a reader open: %v", err)
+	}
+	if _, err := s.Resolve("op-1", "", false); err != nil {
+		t.Fatalf("release with a reader open: %v", err)
+	}
+}
+
+// On macOS and Linux a read needs no write access to the journal, and a
+// journal that cannot be looked at is an error, not an empty one.
+func TestReadingWithoutWriteAccess(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("POSIX permissions as a non-root user")
+	}
+	s := newStore(t)
+	s.Begin("op-1", ident)
+	os.Chmod(s.Root, 0o500)
+	defer os.Chmod(s.Root, 0o700)
+	if recs, _, err := s.List(); err != nil || len(recs) != 1 {
+		t.Fatalf("list of a read-only journal: %v %v", recs, err)
+	}
+	if _, err := s.Read("op-1"); err != nil {
+		t.Fatalf("show of a read-only journal: %v", err)
+	}
+
+	parent := filepath.Dir(s.Root)
+	os.Chmod(parent, 0o000)
+	defer os.Chmod(parent, 0o700)
+	if _, _, err := s.List(); outErr(t, err).Code != output.CodeLocalIO {
+		t.Errorf("list of an unreachable journal: %v", err)
+	}
+	if _, err := s.Read("op-1"); outErr(t, err).Code != output.CodeLocalIO {
+		t.Errorf("show of an unreachable journal: %v", err)
+	}
+}
