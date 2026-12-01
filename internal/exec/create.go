@@ -107,6 +107,9 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 			e.Warnings = append(e.Warnings, journalWarning(err))
 		}
 		e.Result = CreateResult{Submission: operations.Submission{State: state, OperationID: id}}
+		if operationID != "" {
+			pinnedID(e, id)
+		}
 		return e
 	}
 
@@ -187,6 +190,25 @@ func replay(rec *operations.Record) (any, []output.Warning, error) {
 			rec.OperationID, rec.State, rec.UpdatedAt, detail, rec.OperationID),
 		Result: CreateResult{Submission: sub},
 	}
+}
+
+// pinnedID adjusts the error of a create the caller named with
+// --operation-id and the server did not take. The id now records that
+// outcome, so running the same command again is refused until the id is
+// released, as in the 0.x releases: the error is not retryable as it
+// stands, and a recovery that would send it again (retry, wait) becomes
+// releasing the id.
+func pinnedID(e *output.Error, id string) {
+	release := "meshy operations resolve " + id + " --not-created"
+	e.Retryable = false
+	if e.Recovery != nil && (e.Recovery.Action == "retry" || e.Recovery.Action == "wait") {
+		e.Recovery = &output.Recovery{Action: "release_operation", Command: release}
+	}
+	note := fmt.Sprintf("Operation %s now records this outcome: to send the request again, release it with `%s` or use a new --operation-id.", id, release)
+	if e.Hint != "" {
+		note = e.Hint + " " + note
+	}
+	e.Hint = note
 }
 
 // resolveHint says how to close out an operation whose outcome is unknown.

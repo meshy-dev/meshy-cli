@@ -669,3 +669,99 @@ func TestDotPathArgumentsAreRefused(t *testing.T) {
 		t.Errorf("path %q %v", call.Path, err)
 	}
 }
+
+// A create the caller named with --operation-id and the server did not
+// take pins that id: the error must not invite running it again as is.
+func TestRefusedCreateUnderAnOperationID(t *testing.T) {
+	unreachable := func(t *testing.T) string {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ln.Close()
+		return "http://" + ln.Addr().String() + "/openapi/v2"
+	}
+	tooMany := func(w http.ResponseWriter, r *http.Request, n int) {
+		w.Header().Set("Retry-After", "3")
+		w.WriteHeader(http.StatusTooManyRequests)
+		io.WriteString(w, `{"type":"rate_limited","code":"pending_task_limit_reached","message":"too many","doc_url":null}`)
+	}
+	cases := map[string]struct {
+		handle      func(w http.ResponseWriter, r *http.Request, n int)
+		unreachable bool
+		id          string
+		retryable   bool
+		recovery    string
+		releaseHint bool
+	}{
+		"429 without an id":      {handle: tooMany, retryable: true, recovery: "wait"},
+		"429 under an id":        {handle: tooMany, id: "op-429", recovery: "release_operation", releaseHint: true},
+		"not sent without an id": {unreachable: true, retryable: true, recovery: "retry"},
+		"not sent under an id":   {unreachable: true, id: "op-ns", recovery: "release_operation", releaseHint: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t, func(w http.ResponseWriter, r *http.Request, n int) { tc.handle(w, r, n) })
+			env := map[string]string{}
+			if tc.unreachable {
+				env[BaseURLEnv] = unreachable(t)
+			}
+			x, _ := f.executor(t, env)
+			_, _, err := x.Run(t.Context(), command(t, "rigging", "create"), rigRequest("https://example.com/a.glb"), Options{OperationID: tc.id})
+			e := asError(t, err)
+			if e.Retryable != tc.retryable || e.Recovery == nil || e.Recovery.Action != tc.recovery {
+				t.Fatalf("retryable %v recovery %+v, want %v %s", e.Retryable, e.Recovery, tc.retryable, tc.recovery)
+			}
+			release := "meshy operations resolve " + tc.id + " --not-created"
+			if tc.releaseHint && (e.Recovery.Command != release || !strings.Contains(e.Hint, release)) {
+				t.Errorf("recovery %+v hint %q, want %q", e.Recovery, e.Hint, release)
+			}
+			if !tc.releaseHint && strings.Contains(e.Hint, "operations resolve") {
+				t.Errorf("hint %q names a release without an operation id", e.Hint)
+			}
+			if tc.id == "" {
+				return
+			}
+			// And running it again under the id is indeed refused.
+			_, _, err = x.Run(t.Context(), command(t, "rigging", "create"), rigRequest("https://example.com/a.glb"), Options{OperationID: tc.id})
+			if e := asError(t, err); e.Code != output.CodeOperationConflict {
+				t.Errorf("rerun under the same id: %+v", e)
+			}
+		})
+	}
+}
+
+// The server created the task but the journal cannot record it: the run
+// fails as local_io, never as an unknown submission, and keeps the task.
+func TestAcceptedButTheJournalCannotRecordIt(t *testing.T) {
+	var x *Executor
+	f := newFake(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		// Turn the record into a directory while the request is in
+		// flight, so the journal update after the response fails.
+		record := filepath.Join(dirOf(t, x), "operations", "op-j.json")
+		if err := os.Remove(record); err != nil {
+			t.Error(err)
+		}
+		if err := os.Mkdir(record, 0o700); err != nil {
+			t.Error(err)
+		}
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, rigTask)
+	})
+	x, _ = f.executor(t, nil)
+	_, _, err := x.Run(t.Context(), command(t, "rigging", "create"), rigRequest("https://example.com/a.glb"), Options{OperationID: "op-j"})
+	e := asError(t, err)
+	if e.Code != output.CodeLocalIO || e.ExitCode() != 11 {
+		t.Fatalf("error %+v", e)
+	}
+	cr := e.Result.(CreateResult)
+	if string(cr.Task) != rigTask || cr.Submission.State != operations.Accepted || *cr.Submission.TaskID != "0193a1b2-0000-7000-8000-000000000001" {
+		t.Errorf("result %+v", cr)
+	}
+	if !strings.Contains(e.Hint, "meshy operations resolve op-j --task-id 0193a1b2-0000-7000-8000-000000000001") {
+		t.Errorf("hint %q", e.Hint)
+	}
+	if n := len(f.requests()); n != 1 {
+		t.Errorf("%d requests, want 1", n)
+	}
+}

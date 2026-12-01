@@ -248,9 +248,13 @@ func scalarValue(schema map[string]any, raw string) any {
 		}
 	}
 	if slices.Contains(types, "integer") || slices.Contains(types, "number") {
-		var n json.Number
-		if err := decodeJSON(text, &n); err == nil {
-			return n
+		// Decode into any: decoding null into a json.Number gives an
+		// empty one, which encodes as 0.
+		var v any
+		if err := decodeJSON(text, &v); err == nil {
+			if n, ok := v.(json.Number); ok {
+				return n
+			}
 		}
 	}
 	return raw

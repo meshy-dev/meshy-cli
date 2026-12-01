@@ -48,10 +48,11 @@ type Credential struct {
 	// Profile names the stored profile the credential came from; empty for
 	// other sources.
 	Profile string
-	// Subject is the account an OAuth credential belongs to: the user id, or
-	// failing that the id minted at login. Empty for an API key, whose
-	// secret identifies it.
+	// Subject is the account an OAuth credential belongs to (its user id);
+	// LoginID is the id minted at login, which identifies it when there is
+	// no user id. Both are empty for an API key, whose secret identifies it.
 	Subject string
+	LoginID string
 }
 
 // Query says what a credential is wanted for.
@@ -101,17 +102,20 @@ const bindingDomain = "meshy-cli/credential-binding/v1"
 
 // Identity is what the operations journal binds a record to, for requests
 // to the API at origin: a one-way digest over the source, profile, kind,
-// origin and either the API key's digest or the OAuth subject. A refreshed
-// access token keeps its identity; another key or another account does not.
+// origin and either the API key's digest, the OAuth subject or the login id.
+// A refreshed access token keeps its identity; another key or another
+// account does not.
 //
 // verified is false when nothing stable identifies the account (an OAuth
-// credential without a subject). Such a credential may start an operation
-// but must not be matched against an existing one.
+// credential with neither a subject nor a login id). Such a credential may
+// start an operation but must not be matched against an existing one.
 func (c Credential) Identity(origin string) (fingerprint string, verified bool) {
 	var binding string
 	switch {
 	case c.Kind == OAuth && c.Subject != "":
 		binding, verified = "subject:"+c.Subject, true
+	case c.Kind == OAuth && c.LoginID != "":
+		binding, verified = "login:"+c.LoginID, true
 	case c.Kind == OAuth:
 		binding = "unverified"
 	case c.Secret != "":
