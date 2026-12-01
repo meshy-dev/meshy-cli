@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -300,7 +301,13 @@ func TestLock(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(s.Root, "op-held.json")); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("a record was written without the lock: %v", err)
 		}
-		// Readers wait for the lock too.
+		// On Windows readers wait for the lock too; elsewhere they need none.
+		if runtime.GOOS != "windows" {
+			if _, _, err := s.List(); err != nil {
+				t.Errorf("List needed the lock: %v", err)
+			}
+			return
+		}
 		if _, _, err := s.List(); outErr(t, err).Code != output.CodeLocalIO {
 			t.Errorf("List did not wait for the lock: %v", err)
 		}

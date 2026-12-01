@@ -128,6 +128,11 @@ func (x *Executor) Do(ctx context.Context, cred credential.Credential, c Call) (
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 	x.Log.Debug("http", "method", c.Method, "url", target, "status", resp.StatusCode, "ms", time.Since(start).Milliseconds())
+	if err != nil && ctx.Err() != nil {
+		// Ctrl-C while the body was arriving: an interruption, whatever
+		// the status line said.
+		return nil, &SendError{Sent: true, Err: ctx.Err()}
+	}
 	if (err != nil || len(b) > maxBodyBytes) && (resp.StatusCode < 200 || resp.StatusCode > 299) {
 		// The status line and headers arrived: a refusal (and its
 		// Retry-After) stands even when its body broke off or ran long.
@@ -135,9 +140,6 @@ func (x *Executor) Do(ctx context.Context, cred credential.Credential, c Call) (
 		return &Response{Status: resp.StatusCode, Header: resp.Header, Body: b[:min(len(b), maxBodyBytes)]}, nil
 	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, &SendError{Sent: true, Err: ctx.Err()}
-		}
 		return nil, &SendError{Sent: true, Err: fmt.Errorf("reading the %d response: %w", resp.StatusCode, describeSendError(err, read))}
 	}
 	if len(b) > maxBodyBytes {

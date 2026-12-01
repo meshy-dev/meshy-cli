@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -245,17 +246,15 @@ func (s *Store) Update(id string, p Patch) (*Record, error) {
 	return rec, err
 }
 
-// Readers hold the journal lock too. On Windows a file this process has
-// open cannot be renamed over or removed by another, so an unlocked read
-// could make another process's update or release fail.
-
 // Read returns record id, or a not_found error naming the directory.
 func (s *Store) Read(id string) (*Record, error) {
-	if !s.exists() {
+	if ok, err := s.present(); err != nil {
+		return nil, err
+	} else if !ok {
 		return nil, s.notFound(id)
 	}
 	var rec *Record
-	err := s.locked(func() error {
+	err := s.reading(func() error {
 		var err error
 		rec, err = s.read(id)
 		return err
@@ -271,12 +270,14 @@ func (s *Store) Read(id string) (*Record, error) {
 
 // List returns every record, oldest first, and the files it could not read.
 func (s *Store) List() ([]Record, []string, error) {
-	if !s.exists() {
+	if ok, err := s.present(); err != nil {
+		return nil, nil, err
+	} else if !ok {
 		return []Record{}, nil, nil
 	}
 	var records []Record
 	var unreadable []string
-	err := s.locked(func() error {
+	err := s.reading(func() error {
 		var err error
 		records, unreadable, err = s.list()
 		return err
@@ -284,11 +285,30 @@ func (s *Store) List() ([]Record, []string, error) {
 	return records, unreadable, err
 }
 
-// exists reports whether the journal directory is there; reading a journal
-// that was never written creates nothing.
-func (s *Store) exists() bool {
+// present reports whether the journal directory is there; reading a
+// journal that was never written creates nothing. A directory that cannot
+// be looked at is an error, not an empty journal.
+func (s *Store) present() (bool, error) {
 	_, err := os.Stat(s.Root)
-	return err == nil
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	}
+	return false, output.Errorf(output.CodeLocalIO, "cannot read the operations journal %s: %v", s.Root, err)
+}
+
+// reading runs a read of the journal. On Windows it holds the journal lock:
+// Go opens files there without delete sharing, so a record open in this
+// process would make another process's rename over it fail, and the 0.x
+// releases rename under the lock. Elsewhere a rename never waits for
+// readers, and a read needs no write access to the journal.
+func (s *Store) reading(fn func() error) error {
+	if runtime.GOOS == "windows" {
+		return s.locked(fn)
+	}
+	return fn()
 }
 
 func (s *Store) list() ([]Record, []string, error) {
@@ -384,7 +404,7 @@ func (s *Store) Resolve(id, taskID string, force bool) (*ResolveResult, error) {
 		} else if err != nil {
 			return err
 		}
-		if err := os.Remove(s.path(id)); err != nil {
+		if err := removeFile(s.path(id)); err != nil {
 			return output.Errorf(output.CodeLocalIO, "operation %s was archived to %s but its record could not be removed: %v", id, archived, err)
 		}
 		res = &ResolveResult{OperationID: id, PreviousState: previous, Resolution: "not_created", ArchivedTo: &archived}
@@ -493,7 +513,7 @@ func (s *Store) publish(path string, rec *Record, exclusive bool) error {
 	switch {
 	case werr != nil:
 	case !exclusive:
-		werr = os.Rename(tmp.Name(), path)
+		werr = replaceFile(tmp.Name(), path)
 	default:
 		werr = os.Link(tmp.Name(), path)
 		if werr != nil && !errors.Is(werr, fs.ErrExist) {
@@ -509,7 +529,8 @@ func (s *Store) publish(path string, rec *Record, exclusive bool) error {
 	return nil
 }
 
-// createInPlace creates path with O_EXCL and writes b to it.
+// createInPlace creates path with O_EXCL and writes b to it. A failed
+// write removes the file it created, so the id stays free.
 func createInPlace(path string, b []byte) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -519,7 +540,33 @@ func createInPlace(path string, b []byte) error {
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
 	}
+	if werr != nil {
+		os.Remove(path)
+	}
 	return werr
+}
+
+// replaceFile renames tmp over file, in one directory, and removeFile
+// removes file. Both go through os.Root because on Windows its rename and
+// remove use POSIX semantics, which work on a file another process holds
+// open with delete sharing, as the 0.x releases (Node) open it to read
+// without the lock; os.Rename there fails while such a reader has it open.
+func replaceFile(tmp, file string) error {
+	root, err := os.OpenRoot(filepath.Dir(file))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return root.Rename(filepath.Base(tmp), filepath.Base(file))
+}
+
+func removeFile(file string) error {
+	root, err := os.OpenRoot(filepath.Dir(file))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return root.Remove(filepath.Base(file))
 }
 
 func (s *Store) timestamp() string {
