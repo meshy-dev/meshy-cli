@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/meshy-dev/meshy-cli/internal/auth"
 	"github.com/meshy-dev/meshy-cli/internal/credential"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -671,8 +672,9 @@ func TestCreateWaitFlags(t *testing.T) {
 	})
 }
 
-// failAfter resolves the credential n times, then fails, as a credential
-// file that became unreadable between the create and the wait would.
+// failAfter resolves the credential n times, then fails as the resolver
+// does when the stored credential is gone (a logout in another process
+// between the create and the wait).
 type failAfter struct {
 	credential.Resolver
 	n int
@@ -680,12 +682,7 @@ type failAfter struct {
 
 func (f *failAfter) Resolve(ctx context.Context, q credential.Query) (credential.Credential, error) {
 	if f.n == 0 {
-		return credential.Credential{}, &output.Error{
-			Code:     output.CodeAuth,
-			Message:  "open key file: permission denied",
-			Hint:     "run meshy auth login",
-			Recovery: &output.Recovery{Action: "login"},
-		}
+		return credential.Credential{}, auth.AuthRequired()
 	}
 	f.n--
 	return f.Resolver.Resolve(ctx, q)
@@ -711,7 +708,7 @@ func TestCreateWaitCredentialFailsAfterTheCreate(t *testing.T) {
 		env := r.envelope(t)
 		// The credential error keeps its own code, exit code, hint and
 		// recovery.
-		if r.code != output.ExitAuth || field(env, "error.code") != "auth" || field(env, "error.hint") != "run meshy auth login" || field(env, "error.recovery.action") != "login" {
+		if r.code != output.ExitAuth || field(env, "error.code") != "auth" || field(env, "error.hint") != auth.LoginHint || field(env, "error.recovery.action") != "login" {
 			t.Fatalf("exit %d, error %v; want the credential error's auth, 3, hint and login recovery", r.code, field(env, "error"))
 		}
 		if field(env, "result.task_id") != taskID || field(env, "result.submission.task_id") != taskID || field(env, "result.submission.state") != "accepted" {
