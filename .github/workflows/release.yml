@@ -99,54 +99,71 @@ jobs:
       # to this commit from then on: a later run from another commit stops
       # here instead of finishing the release with a different build. With no
       # tag yet, a version already on npm did not come from this workflow, so
-      # nothing is tagged or published.
-      - name: Tag v${{ needs.plan.outputs.version }} at this commit
+      # nothing is tagged or published. Then the platform packages go first:
+      # meshy-cli names each of them at this exact version, so it must not
+      # reach the registry before they do. On a rerun for this commit, a
+      # version already there is skipped.
+      #
+      # Every "is it on npm" answer is yes or no; anything else (a 5xx, a
+      # timeout) stops the job before it writes, since reading it as "no"
+      # could tag over a version of unknown origin.
+      - name: Tag v${{ needs.plan.outputs.version }} at this commit and publish
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.plan.outputs.version }}
+          DIST_TAG: ${{ needs.plan.outputs.dist-tag }}
         run: |
           tag="v$VERSION"
+          tarballs=(packages/tarballs/platforms/*.tgz "packages/tarballs/meshy-cli-$VERSION.tgz" "packages/tarballs/meshy-ai-cli-$VERSION.tgz")
+
+          package_name() {
+            tar -xzOf "$1" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name'
+          }
+          # Prints yes or no for <name>@VERSION on npm; fails on any other answer.
+          on_npm() {
+            local out code
+            if out="$(npm view "$1@$VERSION" version --json 2> /dev/null)"; then
+              echo yes
+              return
+            fi
+            code="$(printf '%s' "$out" | node -e 'try { process.stdout.write(String(JSON.parse(require("fs").readFileSync(0, "utf8")).error.code)) } catch {}')"
+            if [ "$code" = E404 ]; then
+              echo no
+              return
+            fi
+            echo "::error::cannot tell whether $1@$VERSION is on npm (${code:-no error code})" >&2
+            return 1
+          }
+
           if tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2> /dev/null)"; then
             if [ "$tagged" != "$GITHUB_SHA" ]; then
               echo "::error::$tag already tags $tagged, not $GITHUB_SHA; bump the version in package.json"
               exit 1
             fi
             echo "$tag already tags $GITHUB_SHA; resuming"
-            exit 0
+          else
+            for tarball in "${tarballs[@]}"; do
+              name="$(package_name "$tarball")"
+              found="$(on_npm "$name")"
+              if [ "$found" = yes ]; then
+                echo "::error::$name@$VERSION is already on npm but $tag does not exist; bump the version in package.json"
+                exit 1
+              fi
+            done
+            # Fails if the tag appeared meanwhile, or if the lookup above failed for another reason.
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null
+            echo "Tagged $tag at $GITHUB_SHA"
           fi
-          for tarball in packages/tarballs/platforms/*.tgz packages/tarballs/meshy-cli-*.tgz packages/tarballs/meshy-ai-cli-*.tgz; do
-            name="$(tar -xzOf "$tarball" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name')"
-            if npm view "$name@$VERSION" version > /dev/null 2>&1; then
-              echo "::error::$name@$VERSION is already on npm but $tag does not exist; bump the version in package.json"
-              exit 1
-            fi
-          done
-          # Fails if the tag appeared meanwhile, or if the lookup above failed for another reason.
-          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null
-          echo "Tagged $tag at $GITHUB_SHA"
 
-      # Platform packages first: meshy-cli names each of them at this exact
-      # version, so it must not reach the registry before they do. A version
-      # already there was published by an earlier run for this commit (the
-      # tag says so), so it is skipped.
-      - name: Publish
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          DIST_TAG: ${{ needs.plan.outputs.dist-tag }}
-        run: |
-          publish() {
-            name="$(tar -xzOf "$1" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name')"
-            if npm view "$name@$VERSION" version > /dev/null 2>&1; then
+          for tarball in "${tarballs[@]}"; do
+            name="$(package_name "$tarball")"
+            found="$(on_npm "$name")"
+            if [ "$found" = yes ]; then
               echo "$name@$VERSION already published, skipping"
             else
-              npm publish "$1" --access public --tag "$DIST_TAG"
+              npm publish "$tarball" --access public --tag "$DIST_TAG"
             fi
-          }
-          for tarball in packages/tarballs/platforms/*.tgz; do
-            publish "$tarball"
           done
-          publish "packages/tarballs/meshy-cli-$VERSION.tgz"
-          publish "packages/tarballs/meshy-ai-cli-$VERSION.tgz"
 
   github:
     needs: [plan, npm]
@@ -167,9 +184,10 @@ jobs:
           subject-path: packages/release/*
 
       # A new release is created with every archive attached (gh uploads to a
-      # draft and publishes it once all are there). A rerun adds what is
-      # missing and stops if a file already there differs from this build;
-      # it never replaces one.
+      # draft and publishes it once all are there). A rerun completes it: it
+      # adds what is missing, redoes an upload that never finished, publishes
+      # a leftover draft, and stops if a finished file differs from this
+      # build; it never replaces one.
       - name: Create the release and attach the archives
         env:
           GH_TOKEN: ${{ github.token }}
@@ -185,18 +203,30 @@ jobs:
               --notes "Install with \`npm install -g meshy-cli@$DIST_TAG\`, or download the archive for your platform and check it against checksums.txt."
             exit 0
           fi
-          attached="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          # A rerun. Per file: an upload that never finished (state "starter")
+          # is replaced, a missing one is uploaded, and a finished one must match
+          # this build.
+          assets="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.state) \(.name)"')"
           for file in packages/release/*; do
             name="$(basename "$file")"
-            if printf '%s\n' "$attached" | grep -qxF "$name"; then
-              gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --output "$RUNNER_TEMP/$name"
-              cmp -s "$file" "$RUNNER_TEMP/$name" \
-                || { echo "::error::$name on release $tag differs from this build"; exit 1; }
-            else
-              gh release upload "$tag" "$file" --repo "$GITHUB_REPOSITORY"
-            fi
+            state="$(printf '%s\n' "$assets" | awk -v name="$name" '$2 == name { print $1 }')"
+            case "$state" in
+              uploaded)
+                gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --output "$RUNNER_TEMP/$name"
+                cmp -s "$file" "$RUNNER_TEMP/$name" \
+                  || { echo "::error::$name on release $tag differs from this build"; exit 1; }
+                ;;
+              "")
+                gh release upload "$tag" "$file" --repo "$GITHUB_REPOSITORY"
+                ;;
+              *)
+                gh release delete-asset "$tag" "$name" --repo "$GITHUB_REPOSITORY" --yes
+                gh release upload "$tag" "$file" --repo "$GITHUB_REPOSITORY"
+                ;;
+            esac
           done
           # A first run that failed mid-upload leaves the release as a draft.
-          if [ "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true ]; then
+          draft="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+          if [ "$draft" = true ]; then
             gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
           fi

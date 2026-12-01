@@ -148,7 +148,8 @@ jobs:
           for tarball in packages/tarballs/platforms/*.tgz packages/tarballs/meshy-cli-*.tgz packages/tarballs/meshy-ai-cli-*.tgz; do
             npm publish "$tarball" --tag next --access public
           done
-          echo "VERSION=$(npm view meshy-cli@next version)" >> "$GITHUB_ENV"
+          version="$(npm view meshy-cli@next version)"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
 
       # Before the global install, so a meshy already on PATH cannot answer
       # in place of the package npm exec fetched.
