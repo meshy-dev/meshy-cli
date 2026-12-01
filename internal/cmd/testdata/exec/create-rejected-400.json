@@ -16,6 +16,7 @@
     "http_status": 400,
     "retryable": false,
     "recovery": null,
+    "hint": "Operation op-create-rejected-400 now records this outcome: to send the request again, release it with `meshy operations resolve op-create-rejected-400 --not-created` or use a new --operation-id.",
     "details": {
       "code": "parameter_out_of_range",
       "doc_url": "https://docs.meshy.ai/api/v2/errors#parameter_out_of_range",

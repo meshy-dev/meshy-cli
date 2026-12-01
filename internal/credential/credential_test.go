@@ -57,6 +57,10 @@ func TestIdentityMatchesTheZeroXReleases(t *testing.T) {
 			Credential{Secret: "msy_at_rotates", Kind: OAuth, Source: "file", Profile: "default", Subject: "user-1"},
 			"cfbfd9be526a124f695874d78fd5ab8c61ae6c21ef0a585be1b35a3da021e2c0", true,
 		},
+		"OAuth login with only a login id": {
+			Credential{Secret: "msy_at_rotates", Kind: OAuth, Source: "file", Profile: "default", LoginID: "login-7"},
+			"455dfc2b3df5a830c37c85593977cf8e29b4cb4c157c7d46c572083e73416839", true,
+		},
 		"OAuth login without an identity": {
 			Credential{Secret: "msy_at_rotates", Kind: OAuth, Source: "file", Profile: "default"},
 			"a9cb1f118b9f96e76aebcf25de9a80681b805dc1330ca52cf31ec06cc4b59f5c", false,

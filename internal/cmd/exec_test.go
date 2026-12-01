@@ -351,6 +351,8 @@ func TestFlagValueErrors(t *testing.T) {
 		"two exclusive fields": {"rigging", "create", "--model-url", "u", "--input-task-id", "t"},
 		"missing argument":     {"tasks", "get"},
 		"blank operation id":   {"remesh", "create", "--model-url", "u", "--operation-id", " "},
+		"null for a number":    {"print", "analyze", "create", "--model-url", "u", "--intended-print-height-mm", "null"},
+		"null for an integer":  {"animations", "create", "--rig-task-id", "r", "--action-id", "null"},
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -400,6 +402,22 @@ func TestAPIPassthrough(t *testing.T) {
 	r = runEnv(t, env, "api", "GET", "/v2/text?page_size=2&x=a%20b", "--format", "json")
 	if r.code != 0 || r.envelope(t)["result"].(map[string]any)["body"] != "plain text" {
 		t.Errorf("exit %d %s", r.code, r.stdout)
+	}
+
+	// A POST written without a response may have created a task.
+	lost := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		conn, _, _ := w.(http.Hijacker).Hijack()
+		conn.Close()
+	})
+	lostEnv := lost.env(t)
+	r = runEnv(t, lostEnv, "api", "POST", "/v2/remesh", "--data", `{"model_url":"https://x/a.glb"}`, "--format", "json")
+	if r.code != 10 || len(lost.requests()) != 1 || r.envelope(t)["error"].(map[string]any)["code"] != "submission_unknown" {
+		t.Errorf("POST without a response: exit %d after %d requests, want 10 after 1\n%s", r.code, len(lost.requests()), r.stdout)
+	}
+	// A GET without a response is a network failure.
+	r = runEnv(t, lostEnv, "api", "GET", "/v2/balance", "--format", "json")
+	if r.code != 7 {
+		t.Errorf("GET without a response: exit %d, want 7", r.code)
 	}
 
 	want := []string{
