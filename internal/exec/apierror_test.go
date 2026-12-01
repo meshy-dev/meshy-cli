@@ -33,22 +33,22 @@ func TestScopeNotGranted(t *testing.T) {
 	}{
 		{"v2, key from MESHY_API_KEY", v2Body, credentialFromEnv(), v2Message, v2Details,
 			"The credential is limited to some permissions, and this request needs task:task:read, asset:file:download. " +
-				"Set MESHY_API_KEY to a key that has them, or unset it and sign in: meshy auth login."},
+				"Set MESHY_API_KEY to a key that has them; it takes precedence over a stored login."},
 		{"v2, stored login", v2Body, stored, v2Message, v2Details,
 			"The credential is limited to some permissions, and this request needs task:task:read, asset:file:download. " +
-				"Sign in again with meshy auth login, or switch to a key that has them: meshy auth login --with-key msy_... (or export MESHY_API_KEY)."},
+				"Sign in again with a key that has them: meshy auth login --with-key msy_... (or export MESHY_API_KEY)."},
 		{"v2 naming no permission", v2NoneBody, stored,
 			"POST /v2/remesh returned 403: Credentials limited to some permissions are not accepted at the moment", noneDetails,
 			"The credential is limited to some permissions, and the API does not accept it for this request. " +
-				"Sign in again with meshy auth login, or switch to a key with full access: meshy auth login --with-key msy_... (or export MESHY_API_KEY)."},
+				"Sign in again with a key with full access: meshy auth login --with-key msy_... (or export MESHY_API_KEY)."},
 		{"v1, stored login", v1Body, stored,
 			"POST /v2/remesh returned 403: This credential is limited to some permissions, which only API v2 (/openapi/v2) honors", v1Details,
 			"The credential is limited to some permissions, and the API does not accept it for this request. " +
-				"Sign in again with meshy auth login, or switch to a key with full access: meshy auth login --with-key msy_... (or export MESHY_API_KEY)."},
+				"Sign in again with a key with full access: meshy auth login --with-key msy_... (or export MESHY_API_KEY)."},
 		{"v1, key from MESHY_API_KEY", v1Body, credentialFromEnv(),
 			"POST /v2/remesh returned 403: This credential is limited to some permissions, which only API v2 (/openapi/v2) honors", v1Details,
 			"The credential is limited to some permissions, and the API does not accept it for this request. " +
-				"Set MESHY_API_KEY to a key with full access, or unset it and sign in: meshy auth login."},
+				"Set MESHY_API_KEY to a key with full access; it takes precedence over a stored login."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -125,16 +125,16 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 
 // scopeHint says which permissions a scope_not_granted refusal names and how
 // to get a credential that has them. MESHY_API_KEY takes precedence over a
-// login, so for a key from it signing in again changes nothing.
+// stored login, so for a key from it signing in again changes nothing.
 func scopeHint(required []string, cred credential.Credential) string {
 	what, key := "The credential is limited to some permissions, and the API does not accept it for this request.", "a key with full access"
 	if len(required) > 0 {
 		what, key = "The credential is limited to some permissions, and this request needs "+strings.Join(required, ", ")+".", "a key that has them"
 	}
 	if cred.Source == credential.SourceEnv {
-		return what + " Set " + credential.APIKeyEnv + " to " + key + ", or unset it and sign in: meshy auth login."
+		return what + " Set " + credential.APIKeyEnv + " to " + key + "; it takes precedence over a stored login."
 	}
-	return what + " Sign in again with meshy auth login, or switch to " + key + ": meshy auth login --with-key msy_... (or export " + credential.APIKeyEnv + ")."
+	return what + " Sign in again with " + key + ": meshy auth login --with-key msy_... (or export " + credential.APIKeyEnv + ")."
 }
 
 // SendFailure is the envelope error for a read that got no response: a
