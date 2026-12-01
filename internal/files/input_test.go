@@ -1,0 +1,137 @@
+package files
+
+import (
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/meshy-dev/meshy-cli/internal/catalog"
+	"github.com/meshy-dev/meshy-cli/internal/output"
+)
+
+func pngBytes(t *testing.T) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// write puts a file in a directory whose name has a space and CJK
+// characters, as Windows user folders often do.
+func write(t *testing.T, name string, b []byte) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "照片 文件")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+var mediaCommand = &catalog.Command{
+	Path: []string{"widgets", "create"},
+	Params: []catalog.Param{
+		{Name: "image-url", Field: "image_url", In: catalog.InBody},
+		{Name: "image-urls", Field: "image_urls", In: catalog.InBody},
+		{Name: "model-url", Field: "model_url", In: catalog.InBody},
+	},
+	Media: []catalog.Media{{Field: "image_url", Kind: catalog.MediaImage}, {Field: "image_urls", Kind: catalog.MediaImage}, {Field: "model_url", Kind: catalog.MediaModel}},
+}
+
+func TestInlineMedia(t *testing.T) {
+	photo := pngBytes(t)
+	photoPath := write(t, "photo 1.png", photo)
+	glb := append([]byte("glTF"), 2, 0, 0, 0)
+	glbPath := write(t, "car.glb", glb)
+	objPath := write(t, "car.obj", []byte("v 0 0 0\n"))
+
+	cases := map[string]struct {
+		body map[string]any
+		want map[string]any
+	}{
+		"a local image": {map[string]any{"image_url": photoPath},
+			map[string]any{"image_url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(photo)}},
+		"each local item of a list": {map[string]any{"image_urls": []any{"https://h.test/a.png", photoPath}},
+			map[string]any{"image_urls": []any{"https://h.test/a.png", "data:image/png;base64," + base64.StdEncoding.EncodeToString(photo)}}},
+		"a GLB known by its content": {map[string]any{"model_url": glbPath},
+			map[string]any{"model_url": "data:model/gltf-binary;base64," + base64.StdEncoding.EncodeToString(glb)}},
+		"another model by its extension; the API decides": {map[string]any{"model_url": objPath},
+			map[string]any{"model_url": "data:model/obj;base64," + base64.StdEncoding.EncodeToString([]byte("v 0 0 0\n"))}},
+		"URLs and data URIs as typed": {map[string]any{"image_url": "HTTPS://h.test/a.png?x=1", "model_url": "data:model/gltf-binary;base64,Z2xURg=="},
+			map[string]any{"image_url": "HTTPS://h.test/a.png?x=1", "model_url": "data:model/gltf-binary;base64,Z2xURg=="}},
+		"a value that is not a string": {map[string]any{"image_url": 7.0},
+			map[string]any{"image_url": 7.0}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := InlineMedia(mediaCommand, c.body, false); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(c.body, c.want) {
+				t.Errorf("body = %.200v\nwant %.200v", c.body, c.want)
+			}
+		})
+	}
+}
+
+func TestInlineMediaDryRunNamesTheFile(t *testing.T) {
+	p := write(t, "photo.png", pngBytes(t))
+	body := map[string]any{"image_url": p}
+	if err := InlineMedia(mediaCommand, body, true); err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Stat(p)
+	want := "data:image/png;base64,<" + strconv.FormatInt(fi.Size(), 10) + " bytes of " + p + ">"
+	if body["image_url"] != want {
+		t.Errorf("dry run = %q, want %q", body["image_url"], want)
+	}
+}
+
+func TestInlineMediaRefuses(t *testing.T) {
+	dir := t.TempDir()
+	text := write(t, "notes.png", []byte("not an image at all"))
+	big := filepath.Join(dir, "big.glb")
+	f, err := os.Create(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(MaxInlineBytes + 1); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	cases := map[string]struct {
+		body map[string]any
+		want string
+	}{
+		"a path with no file":                    {map[string]any{"image_url": filepath.Join(dir, "missing.png")}, "--image-url: no file"},
+		"a Windows path that does not exist":     {map[string]any{"image_url": `C:\Users\me\照片 1.png`}, `--image-url: no file C:\Users\me\照片 1.png`},
+		"a URL scheme the API does not fetch":    {map[string]any{"image_url": "ftp://h.test/a.png"}, "a ftp: URL cannot be sent"},
+		"a directory":                            {map[string]any{"model_url": dir}, "is not a regular file"},
+		"an image field given something else":    {map[string]any{"image_url": text}, "is not an image the CLI recognizes"},
+		"a file larger than any inline request":  {map[string]any{"model_url": big}, "more than the CLI sends inline"},
+		"the item of a list, named by its place": {map[string]any{"image_urls": []any{"https://h.test/a.png", text}}, "--image-urls (item 2):"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			err := InlineMedia(mediaCommand, c.body, false)
+			e, ok := errors.AsType[*output.Error](err)
+			if !ok || e.Code != output.CodeUsage || !strings.Contains(e.Message, c.want) {
+				t.Fatalf("error = %v, want a usage error containing %q", err, c.want)
+			}
+		})
+	}
+}

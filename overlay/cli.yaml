@@ -24,6 +24,9 @@ cli_flags:
   - name: wait
   - name: timeout
   - name: idle-timeout
+  # On creates (with --wait), tasks get, tasks wait and tasks stream: save
+  # the task's files.
+  - name: output
 
 # Hand-written commands. No generated command may take one of these paths.
 commands:
@@ -36,8 +39,17 @@ commands:
   - auth logout
   - auth status
   - tasks wait
+  - download
 
 # Per operation:
+#   billing: may-charge or none. Every create needs one, so a new create
+#     cannot ship without a person deciding whether it spends credits.
+#   hint: advice for an agent on when and how to use the command, shown in
+#     --help and meshy schema. It names no type, value list or limit; the
+#     flag descriptions from the spec carry those.
+#   media: body fields that refer to a media file, with what the file holds
+#     (image or model). Besides a URL or a data URI, such a flag takes a
+#     local file path, which the CLI sends inline as a data URI.
 #   exclusive: groups of fields of which a request may send at most one. Only
 #     groups the API reference says it refuses whatever else the request
 #     holds. Not listed: a pair it accepts, using one and ignoring the other,
@@ -46,35 +58,141 @@ commands:
 #     should_texture is true; Text to 3D only with some modes).
 operations:
   createAnimationTask:
+    billing: may-charge
+    hint: >-
+      Animates a character that rigging create rigged: pass that task's id as
+      --rig-task-id. Pick library animations with meshy animations library list,
+      or play a text-to-motion clip with --motion-task-id. Each animation in a
+      task is charged.
     exclusive:
       - [action_id, action_ids, motion_task_id]
   createConvertTask:
+    billing: may-charge
+    hint: >-
+      Changes only the file format. To lower the face count use remesh create;
+      to set a real-world size use resize create.
+    media: {model_url: model}
     exclusive:
       - [input_task_id, model_url]
+  createImageTo3DTask:
+    billing: may-charge
+    hint: >-
+      For one image of an object; for several views of the same object use
+      multi-image-to-3d create. To build on a text-to-image or image-to-image
+      result, pass its task id as --input-task-id instead of downloading the
+      image.
+    media: {image_url: image, texture_image_url: image}
+  createImageToImageTask:
+    billing: may-charge
+    hint: >-
+      Edits or combines reference images. To turn the result into a model, pass
+      this task's id as --input-task-id to image-to-3d create.
+    media: {reference_image_urls: image}
+  createMultiImageTo3DTask:
+    billing: may-charge
+    hint: >-
+      For several views of the same object; for a single image use image-to-3d
+      create.
+    media: {image_urls: image, texture_image_url: image, texture_image_urls: image}
   createPrintAnalyzeTask:
+    billing: none
+    hint: >-
+      Free and read-only: run it before print repair create, and read the
+      verdict in output.printability of the task.
+    media: {model_url: model}
     exclusive:
       - [input_task_id, model_url]
       - [intended_print_height_mm, intended_print_longest_side_mm]
   createPrintMultiColorTask:
+    billing: may-charge
+    hint: >-
+      Needs a model with color, such as a textured generation: pass its task id
+      as --input-task-id.
+    media: {model_url: model}
     exclusive:
       - [input_task_id, model_url]
   createPrintRepairTask:
+    billing: may-charge
+    hint: >-
+      Run print analyze create first to see what needs fixing. The repaired
+      model keeps its size.
+    media: {model_url: model}
     exclusive:
       - [input_task_id, model_url]
       - [intended_print_height_mm, intended_print_longest_side_mm]
+  createPrintSplitTask:
+    billing: may-charge
+    hint: >-
+      Works on a model Meshy generated: pass the generation's task id as
+      --input-task-id.
+  createReliefTask:
+    billing: may-charge
+    hint: >-
+      Turns one photo into a relief model and its depth map; --wait -o <dir>
+      saves both.
+    media: {image_url: image}
   createRemeshTask:
+    billing: may-charge
+    hint: >-
+      Lowers the face count or changes the topology, for example before rigging
+      create or uv-unwrap create; pass the result on with --input-task-id. For a
+      real-world size, run resize create on the result.
+    media: {model_url: model}
     exclusive:
       - [input_task_id, model_url]
   createResizeTask:
+    billing: may-charge
+    hint: >-
+      Scales a model to a real-world size and sets its origin, for example after
+      remesh create.
+    media: {model_url: model}
     exclusive:
       - [input_task_id, model_url]
   createRetextureTask:
+    billing: may-charge
+    hint: >-
+      Gives an existing model new textures: pass a Meshy task's id as
+      --input-task-id, or the model itself as --model-url.
+    media: {model_url: model, texture_image_url: image, multiview_image_urls: image}
     exclusive:
       - [input_task_id, model_url]
       - [texture_prompt, texture_image_url, multiview_image_urls]
+  createRiggingCheckTask:
+    billing: may-charge
+    hint: >-
+      Optional: says whether the model of a task can be rigged and animated, and
+      as which kind of character, before you run rigging create.
   createRiggingTask:
+    billing: may-charge
+    hint: >-
+      Rigs one character. When the model is denser than --model-url allows, run
+      remesh create first and pass its task id as --input-task-id. Animate the
+      result with animations create --rig-task-id.
+    media: {model_url: model}
     exclusive:
       - [input_task_id, model_url]
+  createTextTo3DTask:
+    billing: may-charge
+    hint: >-
+      Leave out --mode for one call that returns a finished model; --mode makes
+      a preview and a refine in two steps. Add --wait -o <dir> to get the files
+      in the same run.
+    media: {texture_image_url: image}
+  createTextToImageTask:
+    billing: may-charge
+    hint: >-
+      To turn the image into a model, pass this task's id as --input-task-id to
+      image-to-3d create.
+  createTextToMotionTask:
+    billing: may-charge
+    hint: >-
+      Makes a clip for a rigged character: pass this task's id as
+      --motion-task-id to animations create.
   createUVUnwrapTask:
+    billing: may-charge
+    hint: >-
+      Run remesh create first when the mesh is too dense, and convert create
+      when the model's format is one --model-url does not take.
+    media: {model_url: model}
     exclusive:
       - [input_task_id, model_url]

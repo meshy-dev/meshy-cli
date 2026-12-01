@@ -17,6 +17,7 @@ import (
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/credential"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
+	"github.com/meshy-dev/meshy-cli/internal/files"
 	"github.com/meshy-dev/meshy-cli/internal/operations"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 	"github.com/meshy-dev/meshy-cli/internal/tasks"
@@ -58,6 +59,7 @@ func newTasksWaitCommand() *cobra.Command {
 		Args:    cobra.ExactArgs(1),
 	}
 	cmd.Flags().Float64Var(&timeout, flagTimeout, defaultTimeout, timeoutUsage)
+	out := addOutputFlag(cmd)
 	cmd.RunE = RunE(func(ctx context.Context, inv *Invocation, args []string) (any, []output.Warning, error) {
 		budget, err := seconds(flagTimeout, timeout, true)
 		if err != nil {
@@ -67,12 +69,16 @@ func newTasksWaitCommand() *cobra.Command {
 		if id == "" {
 			return nil, nil, output.Errorf(output.CodeUsage, "the task id is empty")
 		}
+		save, err := outputFlag(cmd, out)
+		if err != nil {
+			return nil, nil, err
+		}
 		x := newExecutor(inv)
 		cred, err := x.Credential(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
-		return waitForTask(ctx, inv, x, cred, id, budget, nil)
+		return waitForTask(ctx, inv, x, cred, id, budget, nil, save)
 	})
 	return cmd
 }
@@ -104,6 +110,8 @@ type waitResult struct {
 	Wait       waitInfo               `json:"wait"`
 	// Next is set while the task may still be running.
 	Next *nextCommands `json:"next,omitempty"`
+	// Downloads is set with -o.
+	Downloads *files.Downloads `json:"downloads,omitempty"`
 }
 
 type waitInfo struct {
@@ -126,7 +134,10 @@ type pollError struct {
 // the deadline is timed_out; Ctrl-C is interrupted; a read that ended the
 // wait keeps its own error. Every outcome carries the task id and the last
 // task read.
-func waitForTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred credential.Credential, id string, budget time.Duration, sub *operations.Submission) (any, []output.Warning, error) {
+//
+// With save, the files of a task that SUCCEEDED are saved; a failure to
+// save them keeps its own code, with the task in the result.
+func waitForTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred credential.Credential, id string, budget time.Duration, sub *operations.Submission, save *saveFiles) (any, []output.Warning, error) {
 	start := time.Now()
 	progress := newProgress(inv, id)
 	res, err := tasks.Wait(ctx, fetchTask(x, cred, id), tasks.WaitOptions{
@@ -184,6 +195,14 @@ func waitForTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred cr
 	case res.Task.Status != "SUCCEEDED":
 		return fail(taskFailed(res.Task, id))
 	}
+	if save != nil {
+		d, more, err := save.run(ctx, inv, res.Task.Raw, id)
+		view.Downloads = d
+		warnings = append(warnings, more...)
+		if err != nil {
+			return fail(saveFailed(err, id, view))
+		}
+	}
 	return view, warnings, nil
 }
 
@@ -232,7 +251,12 @@ func newTasksStreamCommand(c *catalog.Command) *cobra.Command {
 	cmd.Flags().Float64Var(&timeout, flagTimeout, defaultTimeout, "seconds to follow the stream in total; the task keeps running after it")
 	cmd.Flags().Float64Var(&idle, flagIdleTimeout, defaultIdleTimeout, "seconds without any bytes after which the stream is given up")
 	dryRun := cmd.Flags().Bool(flagDryRun, false, "print the request that would be sent, and send nothing")
+	out := addOutputFlag(cmd)
 	cmd.RunE = RunE(func(ctx context.Context, inv *Invocation, args []string) (any, []output.Warning, error) {
+		save, err := outputFlag(cmd, out)
+		if err != nil {
+			return nil, nil, err
+		}
 		total, err := seconds(flagTimeout, timeout, false)
 		if err != nil {
 			return nil, nil, err
@@ -262,7 +286,7 @@ func newTasksStreamCommand(c *catalog.Command) *cobra.Command {
 			return nil, warnings, err
 		}
 		inv.startStream()
-		r, more, err := followTask(ctx, inv, x, cred, call, args[0], total, silence)
+		r, more, err := followTask(ctx, inv, x, cred, call, args[0], total, silence, save)
 		return r, append(warnings, more...), err
 	})
 	return cmd
@@ -277,6 +301,8 @@ type streamResult struct {
 	Stream streamInfo  `json:"stream"`
 	// Next is set while the task may still be running.
 	Next *nextCommands `json:"next,omitempty"`
+	// Downloads is set with -o.
+	Downloads *files.Downloads `json:"downloads,omitempty"`
 }
 
 type streamInfo struct {
@@ -293,7 +319,7 @@ type taskEvent struct {
 	Task *tasks.Task `json:"task"`
 }
 
-func followTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred credential.Credential, call exec.Call, id string, total, silence time.Duration) (any, []output.Warning, error) {
+func followTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred credential.Credential, call exec.Call, id string, total, silence time.Duration, save *saveFiles) (any, []output.Warning, error) {
 	start := time.Now()
 	progress := newProgress(inv, id)
 	var warnings []output.Warning
@@ -339,6 +365,14 @@ func followTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred cre
 	case tasks.EndTerminal:
 		if res.Task.Status != "SUCCEEDED" {
 			return fail(taskFailed(res.Task, id))
+		}
+		if save != nil {
+			d, more, err := save.run(ctx, inv, res.Task.Raw, id)
+			view.Downloads = d
+			warnings = append(warnings, more...)
+			if err != nil {
+				return fail(saveFailed(err, id, view))
+			}
 		}
 		return view, warnings, nil
 	case tasks.EndTimeout:
@@ -388,6 +422,42 @@ func (p *progress) show(t *tasks.Task) {
 // taskResult is the result of tasks get: the task object under task.
 type taskResult struct {
 	Task json.RawMessage `json:"task"`
+	// Downloads is set with -o.
+	Downloads *files.Downloads `json:"downloads,omitempty"`
+}
+
+// saveGot is tasks get -o: the task's files when it SUCCEEDED, and only a
+// warning otherwise, since a get of a task in any status is a successful
+// query.
+func saveGot(ctx context.Context, inv *Invocation, r taskResult, id string, save saveFiles, warnings []output.Warning) (any, []output.Warning, error) {
+	t, err := tasks.ParseTask(r.Task)
+	if err != nil {
+		return nil, warnings, &output.Error{Code: output.CodeProtocol, Message: fmt.Sprintf("GET /v2/tasks/%s returned %v", id, err), Result: r}
+	}
+	if t.Status != "SUCCEEDED" {
+		r.Downloads = files.NotReady()
+		return r, append(warnings, notReady(id, t.Status)), nil
+	}
+	d, more, err := save.run(ctx, inv, t.Raw, id)
+	r.Downloads = d
+	warnings = append(warnings, more...)
+	if err != nil {
+		e := saveFailed(err, id, r)
+		e.Warnings = append(warnings, e.Warnings...)
+		return nil, nil, e
+	}
+	return r, warnings, nil
+}
+
+// outputFlag is the saveFiles of -o, or nil when it was not given.
+func outputFlag(cmd *cobra.Command, out *string) (*saveFiles, error) {
+	if !cmd.Flags().Changed(flagOutput) {
+		return nil, nil
+	}
+	if *out == "" {
+		return nil, output.Errorf(output.CodeUsage, "-o is empty")
+	}
+	return &saveFiles{output: *out}, nil
 }
 
 // taskDeleted is the result of tasks delete.
@@ -448,7 +518,7 @@ func optionalStatus(status int) *int {
 
 // createAndWait waits for the task a create just submitted (or replayed),
 // with the create's submission in the result.
-func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, result any, warnings []output.Warning, budget time.Duration) (any, []output.Warning, error) {
+func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, result any, warnings []output.Warning, budget time.Duration, save *saveFiles) (any, []output.Warning, error) {
 	created, ok := result.(exec.CreateResult)
 	if !ok || created.Submission.TaskID == nil {
 		return nil, warnings, fmt.Errorf("the create returned no task id to wait for: %v", result)
@@ -458,7 +528,7 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, resul
 		return nil, warnings, err
 	}
 	sub := created.Submission
-	r, more, err := waitForTask(ctx, inv, x, cred, *sub.TaskID, budget, &sub)
+	r, more, err := waitForTask(ctx, inv, x, cred, *sub.TaskID, budget, &sub, save)
 	warnings = append(warnings, more...)
 	if e, ok := errors.AsType[*output.Error](err); ok {
 		e.Warnings = append(warnings, e.Warnings...)

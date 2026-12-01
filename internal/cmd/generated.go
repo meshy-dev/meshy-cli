@@ -17,6 +17,7 @@ import (
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/credential"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
+	"github.com/meshy-dev/meshy-cli/internal/files"
 	"github.com/meshy-dev/meshy-cli/internal/operations"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
@@ -122,6 +123,9 @@ func apiCommand(c *catalog.Command) *cobra.Command {
 		v := newParamValue(p.Schema)
 		values[i] = v
 		usage := firstSentence(p.Description)
+		if c.MediaKind(p.Field) != "" {
+			usage += " A local file path works too."
+		}
 		if p.Required {
 			usage += " (required)"
 		}
@@ -134,11 +138,16 @@ func apiCommand(c *catalog.Command) *cobra.Command {
 	var operationID *string
 	var wait *bool
 	var timeout *float64
+	var save *string
 	if c.Method == "POST" {
 		operationID = cmd.Flags().String(flagOperationID, "",
 			"local journal id of this create (letters, digits, '.', '_', '-'): running it again with the same id and request returns the recorded outcome instead of creating again")
 		wait = cmd.Flags().Bool(flagWait, false, "after the create, wait for the task to reach a final status (as tasks wait does)")
 		timeout = cmd.Flags().Float64(flagTimeout, defaultTimeout, "with --wait: "+timeoutUsage)
+		save = cmd.Flags().StringP(flagOutput, "o", "", "with --wait: "+outputUsage)
+	}
+	if c.Name() == "tasks.get" {
+		save = addOutputFlag(cmd)
 	}
 
 	cmd.RunE = RunE(func(ctx context.Context, inv *Invocation, args []string) (any, []output.Warning, error) {
@@ -184,16 +193,41 @@ func apiCommand(c *catalog.Command) *cobra.Command {
 		} else if waiting {
 			budget = defaultTimeout * time.Second
 		}
+		var saving *saveFiles
+		if save != nil {
+			var err error
+			if saving, err = outputFlag(cmd, save); err != nil {
+				return nil, nil, err
+			}
+		}
+		if saving != nil && c.Method == "POST" {
+			if !waiting {
+				return nil, nil, output.Errorf(output.CodeUsage, "-o needs --wait: the files exist only once the task SUCCEEDED")
+			}
+			// A path that would be refused after the task is paid for is
+			// refused before the create instead.
+			if !o.DryRun {
+				if err := files.Preflight(*save, inv.Globals.Workspace); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+		if err := files.InlineMedia(c, req.Body, o.DryRun); err != nil {
+			return nil, nil, err
+		}
 		x := newExecutor(inv)
 		result, warnings, err := x.Run(ctx, c, req, o)
 		if o.DryRun {
 			return result, warnings, err
 		}
 		result, err = shapeResult(c, args, result, err)
+		if err == nil && saving != nil && c.Name() == "tasks.get" {
+			return saveGot(ctx, inv, result.(taskResult), args[0], *saving, warnings)
+		}
 		if err != nil || !waiting {
 			return result, warnings, err
 		}
-		return createAndWait(ctx, inv, x, result, warnings, budget)
+		return createAndWait(ctx, inv, x, result, warnings, budget, saving)
 	})
 	return cmd
 }
@@ -205,8 +239,27 @@ func apiHelp(c *catalog.Command) (use, long string) {
 		words = append(words, "<"+a.Name+">")
 	}
 	long = c.Summary
+	if c.Hint != "" {
+		long += "\n\n" + c.Hint
+	}
 	if c.Description != "" {
 		long += "\n\n" + c.Description
+	}
+	switch c.Billing {
+	case catalog.BillingMayCharge:
+		long += "\n\nBilling: may spend credits. The create is sent once and never retried."
+	case catalog.BillingNone:
+		long += "\n\nBilling: spends no credits."
+	}
+	if len(c.Media) > 0 {
+		var flags []string
+		for _, m := range c.Media {
+			if p := c.Param(m.Field); p != nil {
+				flags = append(flags, "--"+p.Name)
+			}
+		}
+		long += "\n\nLocal files: " + strings.Join(flags, ", ") + " also take a local file path, which is sent inline as a data URI\n" +
+			"(--dry-run shows a placeholder naming the file). The API's formats and sizes are in each flag's description."
 	}
 	long += "\n\nFull parameter descriptions and schemas: meshy schema " + strings.Join(c.Path, " ")
 	return strings.Join(words, " "), long

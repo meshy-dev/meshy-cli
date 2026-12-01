@@ -321,14 +321,14 @@ func TestFlagValues(t *testing.T) {
 		field string
 		want  string
 	}{
-		"enum list, comma-separated": {[]string{"convert", "create", "--model-url", "u", "--target-formats", "glb,fbx"}, "target_formats", `["glb","fbx"]`},
-		"enum list, repeated":        {[]string{"convert", "create", "--model-url", "u", "--target-formats", "glb", "--target-formats", "obj"}, "target_formats", `["glb","obj"]`},
-		"list as a JSON array":       {[]string{"convert", "create", "--model-url", "u", "--target-formats", `["stl"]`}, "target_formats", `["stl"]`},
+		"enum list, comma-separated": {[]string{"convert", "create", "--model-url", "https://assets.test/m.glb", "--target-formats", "glb,fbx"}, "target_formats", `["glb","fbx"]`},
+		"enum list, repeated":        {[]string{"convert", "create", "--model-url", "https://assets.test/m.glb", "--target-formats", "glb", "--target-formats", "obj"}, "target_formats", `["glb","obj"]`},
+		"list as a JSON array":       {[]string{"convert", "create", "--model-url", "https://assets.test/m.glb", "--target-formats", `["stl"]`}, "target_formats", `["stl"]`},
 		"URL list keeps commas":      {[]string{"multi-image-to-3d", "create", "--image-urls", "data:image/png;base64,AAA", "--image-urls", "https://x/b.png"}, "image_urls", `["data:image/png;base64,AAA","https://x/b.png"]`},
 		"integer list":               {[]string{"animations", "create", "--rig-task-id", "r", "--action-ids", "1,2"}, "action_ids", `[1,2]`},
-		"boolean flag":               {[]string{"multi-image-to-3d", "create", "--image-urls", "u", "--auto-size"}, "auto_size", `true`},
-		"boolean false":              {[]string{"multi-image-to-3d", "create", "--image-urls", "u", "--auto-size=false"}, "auto_size", `false`},
-		"number":                     {[]string{"rigging", "create", "--model-url", "u", "--height-meters", "1.75"}, "height_meters", `1.75`},
+		"boolean flag":               {[]string{"multi-image-to-3d", "create", "--image-urls", "https://assets.test/a.png", "--auto-size"}, "auto_size", `true`},
+		"boolean false":              {[]string{"multi-image-to-3d", "create", "--image-urls", "https://assets.test/a.png", "--auto-size=false"}, "auto_size", `false`},
+		"number":                     {[]string{"rigging", "create", "--model-url", "https://assets.test/m.glb", "--height-meters", "1.75"}, "height_meters", `1.75`},
 		"object":                     {[]string{"animations", "create", "--rig-task-id", "r", "--action-id", "3", "--post-process", `{"operation_type":"change_fps","fps":24}`}, "post_process", `{"fps":24,"operation_type":"change_fps"}`},
 		"string stays a string":      {[]string{"text-to-image", "create", "--ai-model", "nano-banana", "--prompt", "007"}, "prompt", `"007"`},
 	}
@@ -345,17 +345,17 @@ func TestFlagValues(t *testing.T) {
 func TestFlagValueErrors(t *testing.T) {
 	env := map[string]string{"MESHY_CONFIG_DIR": t.TempDir()}
 	cases := map[string][]string{
-		"a word for a number":       {"rigging", "create", "--model-url", "u", "--height-meters", "tall"},
+		"a word for a number":       {"rigging", "create", "--model-url", "https://assets.test/m.glb", "--height-meters", "tall"},
 		"bad JSON object":           {"animations", "create", "--rig-task-id", "r", "--post-process", "{"},
-		"bad JSON array":            {"convert", "create", "--model-url", "u", "--target-formats", "[glb"},
+		"bad JSON array":            {"convert", "create", "--model-url", "https://assets.test/m.glb", "--target-formats", "[glb"},
 		"text after a JSON object":  {"animations", "create", "--rig-task-id", "r", "--action-id", "3", "--post-process", `{"operation_type":"change_fps","fps":24}}`},
-		"text after a JSON array":   {"convert", "create", "--model-url", "u", "--target-formats", `["glb"]]`},
-		"two exclusive fields":      {"rigging", "create", "--model-url", "u", "--input-task-id", "t"},
+		"text after a JSON array":   {"convert", "create", "--model-url", "https://assets.test/m.glb", "--target-formats", `["glb"]]`},
+		"two exclusive fields":      {"rigging", "create", "--model-url", "https://assets.test/m.glb", "--input-task-id", "t"},
 		"missing argument":          {"tasks", "get"},
-		"blank operation id":        {"remesh", "create", "--model-url", "u", "--operation-id", " "},
-		"operation id with a space": {"remesh", "create", "--model-url", "u", "--operation-id", "draft batch"},
-		"operation id like a flag":  {"remesh", "create", "--model-url", "u", "--operation-id=-batch"},
-		"null for a number":         {"print", "analyze", "create", "--model-url", "u", "--intended-print-height-mm", "null"},
+		"blank operation id":        {"remesh", "create", "--model-url", "https://assets.test/m.glb", "--operation-id", " "},
+		"operation id with a space": {"remesh", "create", "--model-url", "https://assets.test/m.glb", "--operation-id", "draft batch"},
+		"operation id like a flag":  {"remesh", "create", "--model-url", "https://assets.test/m.glb", "--operation-id=-batch"},
+		"null for a number":         {"print", "analyze", "create", "--model-url", "https://assets.test/m.glb", "--intended-print-height-mm", "null"},
 		"null for an integer":       {"animations", "create", "--rig-task-id", "r", "--action-id", "null"},
 	}
 	for name, args := range cases {

@@ -1,0 +1,156 @@
+// Package files moves files between the local disk and the API: local
+// files sent inline as data URIs (input.go), and a task's files saved to
+// disk (download.go).
+package files
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+
+	"github.com/meshy-dev/meshy-cli/internal/output"
+)
+
+// realPath is the real path of p: the deepest part that exists, with every
+// symbolic link in it resolved, and the rest appended as written. On Windows
+// the existing part also takes the case it has on disk.
+func realPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	var missing []string
+	cur := abs
+	for {
+		real, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			return filepath.Join(append([]string{real}, missing...)...), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) && !isNotDir(err) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs, nil
+		}
+		missing = append([]string{filepath.Base(cur)}, missing...)
+		cur = parent
+	}
+}
+
+// isNotDir reports an error from a path whose parent is a file.
+func isNotDir(err error) bool { return errors.Is(err, syscall.ENOTDIR) }
+
+// inside reports whether path is root or below it. Both are absolute and
+// clean; paths on different volumes are never inside one another.
+func inside(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
+}
+
+// within checks that target, a file or directory the CLI is about to write,
+// is inside root once every symbolic link is resolved, and is not itself a
+// symbolic link (writing through one could land the bytes anywhere). It
+// returns the target's real path. label names the target in the error.
+func within(target, root, label string) (string, error) {
+	if fi, err := os.Lstat(target); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		return "", output.Errorf(output.CodeLocalIO, "%s %s is a symbolic link; refusing to write through it", label, target)
+	}
+	realRoot, err := realPath(root)
+	if err != nil {
+		return "", output.Errorf(output.CodeLocalIO, "cannot resolve %s: %v", root, err)
+	}
+	real, err := realPath(target)
+	if err != nil {
+		return "", output.Errorf(output.CodeLocalIO, "cannot resolve %s: %v", target, err)
+	}
+	if !inside(realRoot, real) {
+		return "", output.Errorf(output.CodeLocalIO, "%s %s is outside %s", label, target, realRoot)
+	}
+	return real, nil
+}
+
+var fileExt = regexp.MustCompile(`\.[A-Za-z0-9]{2,6}$`)
+
+// LooksLikeFile reports whether an output path names a file rather than a
+// directory: it ends in an extension of 2 to 6 letters or digits, and not
+// in a path separator.
+func LooksLikeFile(p string) bool {
+	if strings.HasSuffix(p, "/") || strings.HasSuffix(p, string(filepath.Separator)) {
+		return false
+	}
+	return fileExt.MatchString(p)
+}
+
+var (
+	unsafeChars     = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+	windowsReserved = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$`)
+)
+
+// safeName turns s into one file name every platform accepts: ASCII
+// letters, digits, '.', '_' and '-', no leading or trailing dots, no
+// Windows device name. It returns fallback when nothing is left.
+func safeName(s, fallback string) string {
+	s = unsafeChars.ReplaceAllString(s, "_")
+	s = strings.Trim(s, ".")
+	if s == "" {
+		s = fallback
+	}
+	if windowsReserved.MatchString(s) {
+		s = "_" + s
+	}
+	if len(s) > 120 {
+		s = s[:120]
+	}
+	return s
+}
+
+// extOf is the lowercase extension of a file name without the dot, or ""
+// when it has none of 1 to 8 letters or digits.
+func extOf(name string) string {
+	e := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
+	for _, r := range e {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+			return ""
+		}
+	}
+	if len(e) > 8 {
+		return ""
+	}
+	return e
+}
+
+func stripExt(p string) string { return strings.TrimSuffix(p, filepath.Ext(p)) }
+
+var (
+	plainWord        = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
+	plainWindowsWord = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,\\-]+$`)
+)
+
+// ShellWord quotes s for a command line the user can paste: as is when it
+// holds only characters no shell treats specially, otherwise in double
+// quotes on Windows and single quotes elsewhere.
+func ShellWord(s string) string {
+	if filepath.Separator == '\\' {
+		if s != "" && plainWindowsWord.MatchString(s) {
+			return s
+		}
+		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+	}
+	if s != "" && plainWord.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func pathError(action, path string, err error) *output.Error {
+	return &output.Error{Code: output.CodeLocalIO, Message: fmt.Sprintf("cannot %s %s: %v", action, path, err), Err: err}
+}

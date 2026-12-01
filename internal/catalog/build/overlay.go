@@ -35,6 +35,16 @@ type operationOverlay struct {
 	// Exclusive lists groups of wire names of which a request may send at
 	// most one.
 	Exclusive [][]string `yaml:"exclusive"`
+	// Billing is catalog.BillingMayCharge or catalog.BillingNone. Every
+	// create (POST) must have one, so a new create cannot ship without a
+	// person deciding whether it spends credits.
+	Billing string `yaml:"billing"`
+	// Hint is advice for an agent on when and how to use the command. Like
+	// the rest of the overlay, it names no type, value list or limit.
+	Hint string `yaml:"hint"`
+	// Media maps body fields that refer to a media file to what the file
+	// holds: catalog.MediaImage or catalog.MediaModel.
+	Media map[string]string `yaml:"media"`
 }
 
 func parseOverlay(b []byte) (*overlay, error) {
@@ -120,8 +130,66 @@ func applyOverlay(o *overlay, cmds []catalog.Command) []string {
 				c.Exclusive = append(c.Exclusive, slices.Clone(group))
 			}
 		}
+		op := o.Operations[id]
+		problems = append(problems, applyBilling(c, op.Billing)...)
+		if op.Hint != "" {
+			c.Hint = strings.TrimSpace(op.Hint)
+		}
+		problems = append(problems, applyMedia(c, op.Media)...)
+	}
+	for i := range cmds {
+		c := &cmds[i]
+		if c.Method == "POST" && c.Billing == "" {
+			problems = append(problems, fmt.Sprintf("overlay operations: %s (%s) creates, so it needs billing: %s or %s",
+				c.OperationID, c.Name(), catalog.BillingMayCharge, catalog.BillingNone))
+		}
 	}
 	return problems
+}
+
+func applyBilling(c *catalog.Command, billing string) []string {
+	switch {
+	case billing == "":
+		return nil
+	case c.Method != "POST":
+		return []string{fmt.Sprintf("overlay %s: billing is for creates (POST), not %s", c.OperationID, c.Method)}
+	case billing != catalog.BillingMayCharge && billing != catalog.BillingNone:
+		return []string{fmt.Sprintf("overlay %s: billing %q is not %s or %s", c.OperationID, billing, catalog.BillingMayCharge, catalog.BillingNone)}
+	}
+	c.Billing = billing
+	return nil
+}
+
+// applyMedia checks each media field: a body field whose value is a string,
+// or a list of strings, and a kind the CLI knows how to read.
+func applyMedia(c *catalog.Command, media map[string]string) []string {
+	var problems []string
+	for _, field := range sortedKeys(media) {
+		kind := media[field]
+		p := c.Param(field)
+		switch {
+		case p == nil || p.In != catalog.InBody:
+			problems = append(problems, fmt.Sprintf("overlay %s: media field %s is not a body field of %s", c.OperationID, field, c.Name()))
+		case !stringOrStrings(p.Schema):
+			problems = append(problems, fmt.Sprintf("overlay %s: media field %s is neither a string nor a list of strings", c.OperationID, field))
+		case kind != catalog.MediaImage && kind != catalog.MediaModel:
+			problems = append(problems, fmt.Sprintf("overlay %s: media field %s has kind %q, not %s or %s", c.OperationID, field, kind, catalog.MediaImage, catalog.MediaModel))
+		default:
+			c.Media = append(c.Media, catalog.Media{Field: field, Kind: kind})
+		}
+	}
+	return problems
+}
+
+func stringOrStrings(schema map[string]any) bool {
+	switch schema["type"] {
+	case "string":
+		return true
+	case "array":
+		items, _ := schema["items"].(map[string]any)
+		return items != nil && items["type"] == "string"
+	}
+	return false
 }
 
 // Reserved returns what an overlay reserves for the CLI's own use: its flag
