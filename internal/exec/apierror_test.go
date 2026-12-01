@@ -17,11 +17,14 @@ func TestScopeNotGranted(t *testing.T) {
 	const (
 		v2Body      = `{"type":"permission_denied","code":"scope_not_granted","message":"This credential lacks the permissions the request needs: task:task:read, asset:file:download","doc_url":null,"required_scopes":["task:task:read","asset:file:download"]}`
 		v2NoneBody  = `{"type":"permission_denied","code":"scope_not_granted","message":"Credentials limited to some permissions are not accepted at the moment","doc_url":null,"required_scopes":[]}`
+		v2OffBody   = `{"type":"permission_denied","code":"scope_not_granted","message":"Credentials limited to some permissions are not accepted at the moment","doc_url":null,"required_scopes":["task:task:read","asset:file:download"]}`
 		v1Body      = `{"message":"This credential is limited to some permissions, which only API v2 (/openapi/v2) honors","code":"scope_not_granted"}`
 		v2Message   = "POST /v2/remesh returned 403: This credential lacks the permissions the request needs: task:task:read, asset:file:download"
 		v2Details   = `{"code":"scope_not_granted","doc_url":null,"required_scopes":["task:task:read","asset:file:download"],"type":"permission_denied"}`
 		noneDetails = `{"code":"scope_not_granted","doc_url":null,"required_scopes":[],"type":"permission_denied"}`
 		v1Details   = `{"code":"scope_not_granted","required_scopes":null}`
+		// The last sentence of every hint.
+		paused = " If the API's message says credentials limited to some permissions are not accepted at the moment, retry later or use a key with full access."
 	)
 	stored := credential.Credential{Secret: "eyJ.a.b", Kind: credential.OAuth, Source: "file", Profile: "default"}
 	cases := []struct {
@@ -37,6 +40,10 @@ func TestScopeNotGranted(t *testing.T) {
 		{"v2, stored login", v2Body, stored, v2Message, v2Details,
 			"The credential is limited to some permissions, and this request needs task:task:read, asset:file:download. " +
 				"Sign in again with a key that has them: meshy auth login --with-key msy_... (or export MESHY_API_KEY)."},
+		{"v2 while limited credentials are not accepted", v2OffBody, credentialFromEnv(),
+			"POST /v2/remesh returned 403: Credentials limited to some permissions are not accepted at the moment", v2Details,
+			"The credential is limited to some permissions, and this request needs task:task:read, asset:file:download. " +
+				"Set MESHY_API_KEY to a key that has them; it takes precedence over a stored login."},
 		{"v2 naming no permission", v2NoneBody, stored,
 			"POST /v2/remesh returned 403: Credentials limited to some permissions are not accepted at the moment", noneDetails,
 			"The credential is limited to some permissions, and the API does not accept it for this request. " +
@@ -65,8 +72,8 @@ func TestScopeNotGranted(t *testing.T) {
 			if e.Recovery == nil || e.Recovery.Action != "login" || e.Recovery.Command != "" {
 				t.Errorf("recovery %+v, want login without a command", e.Recovery)
 			}
-			if e.Hint != tc.hint {
-				t.Errorf("hint %q\nwant %q", e.Hint, tc.hint)
+			if e.Hint != tc.hint+paused {
+				t.Errorf("hint %q\nwant %q", e.Hint, tc.hint+paused)
 			}
 		})
 	}

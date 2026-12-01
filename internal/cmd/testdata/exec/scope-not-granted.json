@@ -12,7 +12,7 @@
       "action": "login",
       "automatic": false
     },
-    "hint": "The credential is limited to some permissions, and this request needs task:task:read. Set MESHY_API_KEY to a key that has them; it takes precedence over a stored login.",
+    "hint": "The credential is limited to some permissions, and this request needs task:task:read. Set MESHY_API_KEY to a key that has them; it takes precedence over a stored login. If the API's message says credentials limited to some permissions are not accepted at the moment, retry later or use a key with full access.",
     "details": {
       "code": "scope_not_granted",
       "doc_url": null,

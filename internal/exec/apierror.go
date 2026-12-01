@@ -133,20 +133,29 @@ func scopeHint(required []string, cred credential.Credential) string {
 	if len(required) > 0 {
 		what, key = "The credential is limited to some permissions, and this request needs "+strings.Join(required, ", ")+".", "a key that has them"
 	}
+	var fix string
 	switch cred.Source {
 	case credential.SourceEnv:
-		return what + " Set " + credential.APIKeyEnv + " to " + key + "; it takes precedence over a stored login."
+		fix = "Set " + credential.APIKeyEnv + " to " + key + "; it takes precedence over a stored login."
 	case credential.SourceEnvFile:
-		return what + " Set " + credential.APIKeyEnv + " in the --api-key-file to " + key + "."
+		fix = "Set " + credential.APIKeyEnv + " in the --api-key-file to " + key + "."
 	case credential.SourceHost:
-		return what + " The key comes from " + credential.HostCredentialEnv + ", which the app running meshy sets: give that app " + key + "."
+		fix = "The key comes from " + credential.HostCredentialEnv + ", which the app running meshy sets: give that app " + key + "."
+	default:
+		login := "meshy auth login --with-key msy_..."
+		if cred.Profile != "" && cred.Profile != "default" {
+			login += " --profile " + cred.Profile
+		}
+		fix = "Sign in again with " + key + ": " + login + " (or export " + credential.APIKeyEnv + ")."
 	}
-	login := "meshy auth login --with-key msy_..."
-	if cred.Profile != "" && cred.Profile != "default" {
-		login += " --profile " + cred.Profile
-	}
-	return what + " Sign in again with " + key + ": " + login + " (or export " + credential.APIKeyEnv + ")."
+	return what + " " + fix + " " + scopesPaused
 }
+
+// scopesPaused is the last sentence of every scope hint. While the API does
+// not accept credentials limited to some permissions at all, its refusal
+// still lists the permissions the request needs, and only its message tells
+// that a key holding them is refused too.
+const scopesPaused = "If the API's message says credentials limited to some permissions are not accepted at the moment, retry later or use a key with full access."
 
 // SendFailure is the envelope error for a read that got no response: a
 // network failure, which the caller may retry.

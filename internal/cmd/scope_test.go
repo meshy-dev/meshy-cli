@@ -144,8 +144,9 @@ func TestScopeHintReplacesTheCredentialInUse(t *testing.T) {
 				t.Fatalf("exit %d, want 15\n%s%s", r.code, r.stdout, r.stderr)
 			}
 			hint := hintOf(t, r)
-			if hint != tc.hint {
-				t.Errorf("hint %q\nwant %q", hint, tc.hint)
+			const paused = " If the API's message says credentials limited to some permissions are not accepted at the moment, retry later or use a key with full access."
+			if hint != tc.hint+paused {
+				t.Errorf("hint %q\nwant %q", hint, tc.hint+paused)
 			}
 			tc.recover(t, env, hint)
 			if r := runEnv(t, env, args...); r.code != 0 {
