@@ -40,8 +40,6 @@ jobs:
 
       - name: Version and dist-tag
         id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           version="$(node -p "require('./package.json').version")"
           case "$version" in
@@ -52,8 +50,10 @@ jobs:
             echo "::error::$version is a release version, which publishes as latest and only from main"
             exit 1
           fi
-          if tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/v$version" --jq .sha 2> /dev/null)" \
-            && [ "$tagged" != "$GITHUB_SHA" ]; then
+          # An annotated tag lists its commit on a second, peeled (^{}) line.
+          refs="$(git ls-remote --tags origin "refs/tags/v$version" "refs/tags/v$version^{}")"
+          tagged="$(printf '%s\n' "$refs" | tail -n 1 | cut -f 1)"
+          if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
             echo "::error::v$version already tags $tagged, not $GITHUB_SHA; bump the version in package.json"
             exit 1
           fi

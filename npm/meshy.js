@@ -65,7 +65,8 @@ if (process.platform !== 'win32' && typeof process.execve === 'function') {
 // Otherwise the binary runs as a child process.
 //
 // Ctrl-C (and Ctrl-Break on Windows, and a hang-up) reach every process in
-// the terminal's foreground group, the binary included, so this process only
+// the terminal's foreground group (on Windows, every process attached to the
+// console), the binary included, so this process only
 // waits for the binary to finish. Passing them on as well would deliver each
 // one twice, and the binary takes a second interrupt as "stop at once". A
 // terminate signal is usually sent to this process alone, so it is passed on.
