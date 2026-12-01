@@ -89,6 +89,14 @@ type Profile struct {
 	// Region is "cn" when the login is on the China site.
 	Region    string `json:"region,omitempty"`
 	CreatedAt int64  `json:"created_at,omitempty"`
+	// NeedsLoginAt, in Unix epoch milliseconds, marks an OAuth login the
+	// server stopped accepting (NeedsLoginReason says how, such as
+	// invalid_grant on a refresh): its tokens are dropped, and it is not
+	// used again until a new login replaces the profile. The 0.x releases
+	// keep these fields as they are; with the tokens gone they find no
+	// credential in the profile either.
+	NeedsLoginAt     int64  `json:"needs_login_at,omitempty"`
+	NeedsLoginReason string `json:"needs_login_reason,omitempty"`
 
 	// extra keeps the fields this version does not know, so rewriting the
 	// file never drops what a newer 0.x release stored.
@@ -101,6 +109,7 @@ type profileFields Profile
 var knownProfileFields = map[string]bool{
 	"kind": true, "api_key": true, "access_token": true, "refresh_token": true, "secret": true, "hint": true,
 	"account": true, "expires_at": true, "issued_at": true, "user_id": true, "login_id": true, "region": true, "created_at": true,
+	"needs_login_at": true, "needs_login_reason": true,
 }
 
 // UnmarshalJSON reads a profile and keeps its unknown fields.
@@ -433,6 +442,13 @@ var errNoChange = errors.New("no change")
 // to a default v2 file starts from the pre-0.8 file and then deletes it, so
 // its profiles move rather than copy.
 func (s *Store) Update(ctx context.Context, mutate func(*File) error) (*File, error) {
+	return s.update(ctx, false, mutate)
+}
+
+// update is Update. With commit, a change mutate made is written even when
+// ctx ends meanwhile: mutate holds something that exists nowhere else, such
+// as tokens a refresh just rotated.
+func (s *Store) update(ctx context.Context, commit bool, mutate func(*File) error) (*File, error) {
 	return withLock(ctx, s.Path, func() (*File, error) {
 		f, err := readStateFile(s.Path)
 		if err != nil {
@@ -455,7 +471,13 @@ func (s *Store) Update(ctx context.Context, mutate func(*File) error) (*File, er
 		} else if err != nil {
 			return nil, err
 		}
-		if err := s.write(ctx, f); err != nil {
+		wctx := ctx
+		if commit {
+			c, cancel := committed(ctx)
+			defer cancel()
+			wctx = c
+		}
+		if err := s.write(wctx, f); err != nil {
 			return nil, err
 		}
 		if seeded {

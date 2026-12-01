@@ -29,28 +29,62 @@ const (
 )
 
 // newExecutor builds the executor of a run; tests replace it. The API base
-// and the credential both come from the run's credential resolver (the
-// base picks the credentials file).
+// and the stored credential come from one read of the credentials file,
+// made once per run: a login made meanwhile in another process must not
+// move this run's requests, retries or journal record to another site, or
+// pair one profile's site with another profile's credential.
 var newExecutor = func(inv *Invocation) *exec.Executor {
 	x := exec.New(inv.Getenv, inv.Globals.Profile, inv.Log)
-	// The base is chosen once per run: a login made meanwhile in another
-	// process must not move this run's requests, retries or journal record
-	// to another site.
-	x.Base = sync.OnceValues(inv.Auth().BaseURL)
-	x.Credentials = storedCredentials{inv.Auth()}
+	site := sync.OnceValues(inv.Auth().Site)
+	x.Base = func() (string, error) {
+		s, err := site()
+		if err != nil {
+			return "", err
+		}
+		return s.BaseURL, nil
+	}
+	x.Credentials = storedCredentials{inv.Auth(), site}
 	return x
 }
 
 // storedCredentials is a credential.Resolver over the stored-credential
 // resolver: MESHY_API_KEY, --api-key-file, a host credential, then the
-// stored profile.
-type storedCredentials struct{ r *auth.Resolver }
+// stored profile, refreshed when due. It is also a credential.Renewer: after
+// a 401 it offers the stored login's token when another process has
+// refreshed it since.
+type storedCredentials struct {
+	r    *auth.Resolver
+	site func() (*auth.Site, error)
+}
 
-func (s storedCredentials) Resolve(ctx context.Context, q credential.Query) (credential.Credential, error) {
-	c, err := s.r.Resolve(ctx, q.BaseURL)
+func (s storedCredentials) Resolve(ctx context.Context, _ credential.Query) (credential.Credential, error) {
+	site, err := s.site()
 	if err != nil {
 		return credential.Credential{}, err
 	}
+	c, err := s.r.ResolveAt(ctx, site)
+	if err != nil {
+		return credential.Credential{}, err
+	}
+	return asCredential(c), nil
+}
+
+func (s storedCredentials) Renew(ctx context.Context, rejected credential.Credential) (credential.Credential, bool) {
+	site, err := s.site()
+	if err != nil {
+		return credential.Credential{}, false
+	}
+	c, ok := s.r.Renewed(ctx, site, &auth.Credential{
+		Token: rejected.Secret, Kind: auth.Kind(rejected.Kind), Source: auth.Source(rejected.Source),
+		Profile: rejected.Profile, Subject: rejected.Subject, LoginID: rejected.LoginID,
+	})
+	if !ok {
+		return credential.Credential{}, false
+	}
+	return asCredential(c), true
+}
+
+func asCredential(c *auth.Credential) credential.Credential {
 	return credential.Credential{
 		Secret:  c.Token,
 		Kind:    credential.Kind(c.Kind),
@@ -58,7 +92,7 @@ func (s storedCredentials) Resolve(ctx context.Context, q credential.Query) (cre
 		Profile: c.Profile,
 		Subject: c.Subject,
 		LoginID: c.LoginID,
-	}, nil
+	}
 }
 
 // apiCommands are the commands generated from the catalog, under their

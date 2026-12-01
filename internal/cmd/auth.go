@@ -5,11 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
+	osexec "os/exec"
+	"runtime"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/meshy-dev/meshy-cli/internal/auth"
+	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
@@ -19,9 +25,13 @@ func (inv *Invocation) Auth() *auth.Resolver {
 	if inv.auth == nil {
 		inv.auth = auth.NewResolver(inv.Getenv, inv.Globals.Profile, inv.Globals.APIKeyFile)
 		inv.auth.Keyring.Log = inv.Log
+		configureResolver(inv.auth)
 	}
 	return inv.auth
 }
+
+// configureResolver adjusts the resolver of a run; tests replace it.
+var configureResolver = func(*auth.Resolver) {}
 
 func newAuthCommand() *cobra.Command {
 	c := &cobra.Command{
@@ -47,32 +57,44 @@ func authStore(inv *Invocation) (*auth.Store, string, error) {
 }
 
 type loginResult struct {
-	Status          string `json:"status"`
-	Profile         string `json:"profile"`
-	ActiveProfile   string `json:"active_profile"`
-	Credential      string `json:"credential"`
-	CredentialsFile string `json:"credentials_file"`
+	Status          string    `json:"status"`
+	Profile         string    `json:"profile"`
+	ActiveProfile   string    `json:"active_profile"`
+	Kind            auth.Kind `json:"kind"`
+	Credential      string    `json:"credential"`
+	CredentialsFile string    `json:"credentials_file"`
+	// Account and ExpiresAt are set for an OAuth login: whose it is, when
+	// the server says, and when its access token expires (it is refreshed
+	// as commands need it).
+	Account   json.RawMessage `json:"account,omitempty"`
+	ExpiresAt int64           `json:"expires_at,omitempty"`
 }
+
+// NoBrowserEnv set to any value keeps auth login from opening a browser.
+const NoBrowserEnv = "MESHY_CLI_NO_BROWSER"
 
 func newAuthLoginCommand() *cobra.Command {
 	var withKey, region string
 	c := &cobra.Command{
-		Use:   "login --with-key <key>",
-		Short: "Store an API key as a profile (--profile, default \"default\") and make it active",
-		Long: "Store an API key, sealed under the OS key store, as the profile --profile names\n" +
-			"(default \"default\") and make it the active profile. --region cn stores the login\n" +
-			"for the China site, and later commands default to it.",
+		Use:   "login",
+		Short: "Sign in through the browser with a device code, or store an API key (--with-key)",
+		Long: "Sign in to Meshy and store the login as the profile --profile names (default \"default\"),\n" +
+			"making it the active profile.\n\n" +
+			"Without --with-key the CLI signs in with a device code: it prints a link and a code on\n" +
+			"stderr and waits until the code is approved in a browser, for as long as the code is valid\n" +
+			"(about 10 minutes). In a terminal it also opens the link (" + NoBrowserEnv + "=1 to never);\n" +
+			"without one (an agent, CI, SSH) it only prints them: approve them in any browser. The\n" +
+			"login is refreshed as commands need it.\n\n" +
+			"--with-key stores an API key instead, sealed under the OS key store. --region cn signs in\n" +
+			"on the China site, and later commands default to it.",
 		Args: cobra.NoArgs,
 	}
-	c.Flags().StringVar(&withKey, "with-key", "", "the API key to store (msy_...)")
+	c.Flags().StringVar(&withKey, "with-key", "", "store this API key (msy_...) instead of signing in through the browser")
 	c.Flags().StringVar(&region, "region", "", "global or cn (China site); remembered for later commands (default: MESHY_REGION, else the stored one)")
 	c.RunE = RunE(func(ctx context.Context, inv *Invocation, _ []string) (any, []output.Warning, error) {
-		if !c.Flags().Changed("with-key") {
-			return nil, nil, output.Errorf(output.CodeUsage, "signing in through the browser is not available in this build yet; pass --with-key msy_... or export %s", auth.APIKeyEnv)
-		}
 		key := strings.TrimSpace(withKey)
-		if key == "" {
-			return nil, nil, output.Errorf(output.CodeUsage, "--with-key requires a non-empty API key (msy_...)")
+		if c.Flags().Changed("with-key") && key == "" {
+			return nil, nil, output.Errorf(output.CodeUsage, "--with-key requires a non-empty API key (msy_...); omit it to sign in through the browser")
 		}
 		r := inv.Auth()
 		var baseURL string
@@ -99,14 +121,100 @@ func newAuthLoginCommand() *cobra.Command {
 			return nil, nil, err
 		}
 		name := cmp.Or(inv.Globals.Profile, auth.DefaultProfile)
-		f, err := store.SaveProfile(ctx, name, auth.Profile{Kind: auth.KindAPIKey, APIKey: key, Region: string(auth.RegionOf(baseURL))})
+		if key != "" {
+			f, err := store.SaveProfile(ctx, name, auth.Profile{Kind: auth.KindAPIKey, APIKey: key, Region: string(auth.RegionOf(baseURL))})
+			if err != nil {
+				return nil, nil, err
+			}
+			return loginResult{Status: "logged_in", Profile: name, ActiveProfile: f.ActiveProfile, Kind: auth.KindAPIKey,
+				Credential: auth.MaskSecret(key), CredentialsFile: store.Path}, nil, nil
+		}
+
+		if err := store.CheckWritable(); err != nil {
+			return nil, nil, err
+		}
+		cat, err := catalog.Load()
 		if err != nil {
 			return nil, nil, err
 		}
-		return loginResult{Status: "logged_in", Profile: name, ActiveProfile: f.ActiveProfile,
-			Credential: auth.MaskSecret(key), CredentialsFile: store.Path}, nil, nil
+		p, err := r.DeviceLogin(ctx, baseURL, loginScope(cat), func(prompt auth.DevicePrompt) { showDevicePrompt(inv, prompt) })
+		if err != nil {
+			return nil, nil, err
+		}
+		// A new login replaces the whole profile, a mark that it needed one
+		// included.
+		f, err := store.SaveProfile(ctx, name, *p)
+		if err != nil {
+			return nil, nil, err
+		}
+		return loginResult{Status: "logged_in", Profile: name, ActiveProfile: f.ActiveProfile, Kind: auth.KindOAuth,
+			Credential: auth.MaskSecret(p.AccessToken), CredentialsFile: store.Path, Account: p.Account, ExpiresAt: p.ExpiresAt}, nil, nil
 	})
 	return c
+}
+
+// loginScope is what a login asks for: the identity scopes, so the account
+// can be shown, and every scope an operation of the catalog needs.
+func loginScope(cat *catalog.Catalog) string {
+	return strings.Join(append(strings.Fields(auth.IdentityScopes), cat.Scopes...), " ")
+}
+
+// showDevicePrompt tells the user how to approve a login, on stderr, and
+// opens the link in a browser when someone is likely at this terminal.
+func showDevicePrompt(inv *Invocation, p auth.DevicePrompt) {
+	fmt.Fprintf(inv.Stderr, "To sign in, open %s and enter the code %s\n", p.VerificationURI, p.UserCode)
+	if p.VerificationURIComplete != p.VerificationURI {
+		fmt.Fprintf(inv.Stderr, "  (or open %s)\n", p.VerificationURIComplete)
+	}
+	if inv.mayOpenBrowser() && webURL(p.VerificationURIComplete) {
+		if err := openBrowser(p.VerificationURIComplete); err != nil {
+			inv.Log.Debug("opening the browser failed", "error", err)
+		} else {
+			fmt.Fprintln(inv.Stderr, "Opened it in your browser.")
+		}
+	}
+	fmt.Fprintf(inv.Stderr, "Waiting for the approval (the code expires in %s)...\n", p.ExpiresIn.Round(time.Minute))
+}
+
+// mayOpenBrowser reports whether a browser can be opened for the person
+// running the command: stderr is a terminal and nothing says the session
+// is headless.
+func (inv *Invocation) mayOpenBrowser() bool {
+	if !inv.stderrIsTerminal {
+		return false
+	}
+	for _, k := range []string{NoBrowserEnv, "CI", "SSH_CONNECTION", "SSH_TTY"} {
+		if inv.Getenv(k) != "" {
+			return false
+		}
+	}
+	return runtime.GOOS != "linux" || inv.Getenv("DISPLAY") != "" || inv.Getenv("WAYLAND_DISPLAY") != ""
+}
+
+// webURL reports whether u is a web page, the only kind handed to the
+// system's opener.
+func webURL(u string) bool {
+	parsed, err := url.Parse(u)
+	return err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != ""
+}
+
+// openBrowser opens a URL with the system's default handler, without a
+// shell, so nothing in the URL is interpreted; tests replace it.
+var openBrowser = func(target string) error {
+	var c *osexec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		c = osexec.Command("open", target)
+	case "windows":
+		c = osexec.Command("rundll32", "url.dll,FileProtocolHandler", target)
+	default:
+		c = osexec.Command("xdg-open", target)
+	}
+	if err := c.Start(); err != nil {
+		return err
+	}
+	go func() { _ = c.Wait() }()
+	return nil
 }
 
 type statusResult struct {
@@ -134,6 +242,9 @@ type unauthenticatedResult struct {
 	CredentialsFile string   `json:"credentials_file"`
 	Profiles        []string `json:"profiles"`
 	ActiveProfile   *string  `json:"active_profile"`
+	// NeedsLogin is set when the profile in use is a login the server
+	// stopped accepting.
+	NeedsLogin *auth.NeedsLogin `json:"needs_login,omitempty"`
 }
 
 func newAuthStatusCommand() *cobra.Command {
@@ -144,7 +255,8 @@ func newAuthStatusCommand() *cobra.Command {
 		Long: "Show which credential a command would send, where it came from (env, env-file,\n" +
 			"host or file), the stored profile and account, and the profiles in the credentials\n" +
 			"file. Without a usable credential it fails with code auth (exit 3) and still\n" +
-			"reports the file and its profiles.",
+			"reports the file and its profiles; needs_login then says when the server stopped\n" +
+			"accepting the stored login. It reads only: an OAuth login is not refreshed here.",
 		Args: cobra.NoArgs,
 	}
 	c.Flags().BoolVar(&showToken, "show-token", false, "also print the credential itself, for a host app that hands it to sandboxed tools")
@@ -164,7 +276,12 @@ func newAuthStatusCommand() *cobra.Command {
 		if err != nil {
 			if e, ok := errors.AsType[*output.Error](err); ok && e.Code == output.CodeAuth {
 				failed := *e
-				failed.Result = unauthenticatedResult{CredentialsFile: store.Path, Profiles: f.ProfileNames(), ActiveProfile: active}
+				res := unauthenticatedResult{CredentialsFile: store.Path, Profiles: f.ProfileNames(), ActiveProfile: active}
+				if f != nil {
+					name := cmp.Or(inv.Globals.Profile, f.ActiveProfile)
+					res.NeedsLogin = auth.NeedsLoginOf(name, f.Profiles[name])
+				}
+				failed.Result = res
 				return nil, nil, &failed
 			}
 			return nil, nil, err
@@ -198,39 +315,55 @@ type logoutResult struct {
 	CredentialsFile string   `json:"credentials_file"`
 	Profiles        []string `json:"profiles"`
 	ActiveProfile   string   `json:"active_profile"`
+	// Revoked are the profiles whose OAuth login was revoked on the server.
+	Revoked []string `json:"revoked"`
 }
 
 type deleteResult struct {
-	Status          string `json:"status"`
-	CredentialsFile string `json:"credentials_file"`
+	Status          string   `json:"status"`
+	CredentialsFile string   `json:"credentials_file"`
+	Revoked         []string `json:"revoked"`
 }
 
 func newAuthLogoutCommand() *cobra.Command {
 	var all bool
 	c := &cobra.Command{
 		Use:   "logout",
-		Short: "Remove a stored profile (--profile, default the active one) from this machine",
+		Short: "Sign out: revoke a stored login on the server and remove it from this machine",
 		Long: "Remove the profile --profile names, or the active one, from the credentials file of\n" +
-			"the current environment. --all deletes the whole file. The credential itself stays\n" +
-			"valid: revoke an API key in the Meshy dashboard.",
+			"the current environment; --all deletes the whole file. An OAuth login is revoked on\n" +
+			"the server first. When that fails (no network, the site does not offer it) the login\n" +
+			"is still removed here, with a revoke_failed warning: it then stays valid on the server\n" +
+			"until it expires. An API key stays valid: revoke it in your Meshy account.",
 		Args: cobra.NoArgs,
 	}
 	c.Flags().BoolVar(&all, "all", false, "delete the whole credentials file for this environment")
 	c.RunE = RunE(func(ctx context.Context, inv *Invocation, _ []string) (any, []output.Warning, error) {
-		store, _, err := authStore(inv)
+		store, baseURL, err := authStore(inv)
 		if err != nil {
 			return nil, nil, err
 		}
 		if all {
-			deleted, err := store.Delete(ctx)
+			// A file that cannot be read is still deleted; there is then
+			// nothing to revoke.
+			f, _ := store.Read()
+			var names []string
+			if f != nil {
+				names = f.ProfileNames()
+			}
+			revoked, warnings, err := revokeProfiles(ctx, inv, store, baseURL, f, names)
 			if err != nil {
 				return nil, nil, err
+			}
+			deleted, err := store.Delete(ctx)
+			if err != nil {
+				return nil, warnings, err
 			}
 			status := "nothing_to_delete"
 			if deleted {
 				status = "deleted"
 			}
-			return deleteResult{Status: status, CredentialsFile: store.Path}, nil, nil
+			return deleteResult{Status: status, CredentialsFile: store.Path, Revoked: revoked}, warnings, nil
 		}
 		f, err := store.Read()
 		if err != nil {
@@ -241,16 +374,50 @@ func newAuthLogoutCommand() *cobra.Command {
 			target = f.ActiveProfile
 		}
 		target = cmp.Or(target, auth.DefaultProfile)
-		removed, after, err := store.RemoveProfile(ctx, target)
+		revoked, warnings, err := revokeProfiles(ctx, inv, store, baseURL, f, []string{target})
 		if err != nil {
 			return nil, nil, err
+		}
+		removed, after, err := store.RemoveProfile(ctx, target)
+		if err != nil {
+			return nil, warnings, err
 		}
 		status := "nothing_to_remove"
 		if removed {
 			status = "removed"
 		}
 		return logoutResult{Status: status, Profile: target,
-			CredentialsFile: store.Path, Profiles: after.ProfileNames(), ActiveProfile: after.ActiveProfile}, nil, nil
+			CredentialsFile: store.Path, Profiles: after.ProfileNames(), ActiveProfile: after.ActiveProfile, Revoked: revoked}, warnings, nil
 	})
 	return c
+}
+
+// revokeProfiles revokes, on the server, the OAuth logins of the named
+// profiles of f before they are removed. A failure is a warning, since the
+// logout goes on; only an interruption stops it, before anything is
+// removed.
+func revokeProfiles(ctx context.Context, inv *Invocation, store *auth.Store, baseURL string, f *auth.File, names []string) ([]string, []output.Warning, error) {
+	revoked := []string{}
+	var warnings []output.Warning
+	if f == nil {
+		return revoked, nil, nil
+	}
+	for _, name := range names {
+		p := f.Profiles[name]
+		if p == nil {
+			continue
+		}
+		ok, err := inv.Auth().Revoke(ctx, baseURL, store, p)
+		switch {
+		case ctx.Err() != nil:
+			return nil, nil, ctx.Err()
+		case err != nil:
+			warnings = append(warnings, output.Warning{Code: "revoke_failed", Message: fmt.Sprintf(
+				"revoking the login of profile '%s' on the server failed (%s); it is removed from this machine but stays valid on the server until it expires, or until you revoke it in your Meshy account",
+				name, output.Classify(err).Message)})
+		case ok:
+			revoked = append(revoked, name)
+		}
+	}
+	return revoked, warnings, nil
 }

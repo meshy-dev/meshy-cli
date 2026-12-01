@@ -4,9 +4,12 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
@@ -26,7 +29,7 @@ const (
 )
 
 // LoginHint is how to get a stored credential.
-const LoginHint = "Run: meshy auth login --with-key msy_...  (or export MESHY_API_KEY)"
+const LoginHint = "Run: meshy auth login  (or export MESHY_API_KEY)"
 
 // placeholderKeys count as unset: CI relies on MESHY_API_KEY="" meaning
 // "use the stored login".
@@ -98,7 +101,36 @@ type Resolver struct {
 	// APIKeyFile is --api-key-file.
 	APIKeyFile string
 	Keyring    *Keyring
+	// HTTPClient sends the OAuth requests (login, refresh, revocation);
+	// nil is a client that follows no redirect.
+	HTTPClient *http.Client
+	// Now and Sleep replace the clock when set (tests).
+	Now   func() time.Time
+	Sleep func(context.Context, time.Duration) error
 }
+
+func (r *Resolver) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
+func (r *Resolver) sleep(ctx context.Context, d time.Duration) error {
+	if r.Sleep != nil {
+		return r.Sleep(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func (r *Resolver) log() *slog.Logger { return r.Keyring.logger() }
 
 // NewResolver returns a resolver with its own keyring.
 func NewResolver(getenv func(string) string, profile, apiKeyFile string) *Resolver {
@@ -113,42 +145,71 @@ func (r *Resolver) hostCredential() string {
 	return c
 }
 
-// Region is MESHY_REGION, else the region of a host credential, else the
-// region of the profile in use in the production file (the one --profile
-// names, or the active one), else global. A production file that cannot be
-// read is left for Resolve to report.
-func (r *Resolver) Region() (Region, error) {
-	if raw := strings.TrimSpace(r.Getenv(RegionEnv)); raw != "" {
-		return ParseRegion(raw, RegionEnv)
-	}
-	if raw := strings.TrimSpace(r.Getenv(HostRegionEnv)); raw != "" && r.hostCredential() != "" {
-		return ParseRegion(raw, HostRegionEnv)
-	}
-	file, err := CredentialsPath(r.Getenv, "")
-	if err != nil {
-		return RegionGlobal, nil
-	}
-	f, err := (&Store{Path: file, Keyring: r.Keyring}).Read()
-	if err != nil || f == nil {
-		return RegionGlobal, nil
-	}
-	if p := f.Profiles[cmp.Or(r.Profile, f.ActiveProfile)]; p != nil && p.Region == string(RegionCN) {
-		return RegionCN, nil
-	}
-	return RegionGlobal, nil
+// Site is the API base of one run, and the read of the credentials file
+// that chose it. The run's stored credential comes from that same read
+// (ResolveAt), so a login another process makes meanwhile cannot pair one
+// profile's site with another profile's credential.
+type Site struct {
+	// BaseURL is the v2 API base.
+	BaseURL string
+	// read is set when choosing the base read the production credentials
+	// file: file is what it held (nil when nothing) and readErr why it
+	// could not be read, which resolving the credential reports.
+	read    bool
+	store   *Store
+	file    *File
+	readErr error
 }
 
-// BaseURL is the v2 API base: MESHY_BASE_URL_V2 when set, else the base of
-// Region.
-func (r *Resolver) BaseURL() (string, error) {
-	if explicit, err := r.explicitBaseURL(); explicit != "" || err != nil {
-		return explicit, err
+// Site chooses the v2 API base of a run: MESHY_BASE_URL_V2 when set, else
+// the site of MESHY_REGION, else of a host credential's region, else of the
+// profile in use in the production file (the one --profile names, or the
+// active one), else global.
+func (r *Resolver) Site() (*Site, error) {
+	if explicit, err := r.explicitBaseURL(); err != nil {
+		return nil, err
+	} else if explicit != "" {
+		return &Site{BaseURL: explicit}, nil
 	}
-	region, err := r.Region()
+	if raw := strings.TrimSpace(r.Getenv(RegionEnv)); raw != "" {
+		region, err := ParseRegion(raw, RegionEnv)
+		if err != nil {
+			return nil, err
+		}
+		return &Site{BaseURL: RegionBaseURL(region)}, nil
+	}
+	if raw := strings.TrimSpace(r.Getenv(HostRegionEnv)); raw != "" && r.hostCredential() != "" {
+		region, err := ParseRegion(raw, HostRegionEnv)
+		if err != nil {
+			return nil, err
+		}
+		return &Site{BaseURL: RegionBaseURL(region)}, nil
+	}
+	site := &Site{BaseURL: RegionBaseURL(RegionGlobal)}
+	file, err := CredentialsPath(r.Getenv, "")
+	if err != nil {
+		// Without a home directory only a credential from the environment
+		// can work; its base is the default.
+		return site, nil
+	}
+	// The production file is also the file of either production base.
+	site.read, site.store = true, &Store{Path: file, Keyring: r.Keyring}
+	site.file, site.readErr = site.store.Read()
+	if f := site.file; f != nil {
+		if p := f.Profiles[cmp.Or(r.Profile, f.ActiveProfile)]; p != nil && p.Region == string(RegionCN) {
+			site.BaseURL = RegionBaseURL(RegionCN)
+		}
+	}
+	return site, nil
+}
+
+// BaseURL is the v2 API base of Site.
+func (r *Resolver) BaseURL() (string, error) {
+	s, err := r.Site()
 	if err != nil {
 		return "", err
 	}
-	return RegionBaseURL(region), nil
+	return s.BaseURL, nil
 }
 
 // BaseURLIn is the v2 API base for a region named outright (auth login
@@ -210,7 +271,21 @@ func (r *Resolver) Store(baseURL string) (*Store, error) {
 // A --profile is an instruction to use that stored profile, so when one of
 // the sources above it supplies the credential instead, Resolve refuses
 // (usage) rather than send the request as another account.
+//
+// Resolve only reads: a stored OAuth login is returned as it is, never
+// refreshed. ResolveAt is what a run that sends requests uses.
 func (r *Resolver) Resolve(ctx context.Context, baseURL string) (*Credential, error) {
+	return r.resolve(ctx, &Site{BaseURL: baseURL}, false)
+}
+
+// ResolveAt is the credential a run sends to site, as Resolve finds it,
+// from the read of the credentials file that chose site. A stored OAuth
+// login whose access token is due is refreshed first (refresh.go).
+func (r *Resolver) ResolveAt(ctx context.Context, site *Site) (*Credential, error) {
+	return r.resolve(ctx, site, true)
+}
+
+func (r *Resolver) resolve(ctx context.Context, site *Site, refresh bool) (*Credential, error) {
 	var envFileKey string
 	if r.APIKeyFile != "" {
 		var err error
@@ -244,11 +319,25 @@ func (r *Resolver) Resolve(ctx context.Context, baseURL string) (*Credential, er
 		}
 		return c, nil
 	}
-	store, err := r.Store(baseURL)
+	store, f, err := r.siteFile(site)
 	if err != nil {
 		return nil, err
 	}
-	return r.stored(ctx, store)
+	return r.stored(ctx, site.BaseURL, store, f, refresh)
+}
+
+// siteFile is the credentials file of site and what it holds: the read that
+// chose the site when there was one, a new read otherwise.
+func (r *Resolver) siteFile(site *Site) (*Store, *File, error) {
+	if site.read {
+		return site.store, site.file, site.readErr
+	}
+	store, err := r.Store(site.BaseURL)
+	if err != nil {
+		return nil, nil, err
+	}
+	f, err := store.Read()
+	return store, f, err
 }
 
 func profileOverridden(profile string, source Source) *output.Error {
@@ -262,41 +351,89 @@ func profileOverridden(profile string, source Source) *output.Error {
 		profile, by)
 }
 
-func (r *Resolver) stored(ctx context.Context, store *Store) (*Credential, error) {
-	f, err := store.Read()
-	if err != nil {
-		return nil, err
-	}
+// selected is the stored profile a run uses: the one --profile names, or
+// the active one.
+func (r *Resolver) selected(f *File) (string, *Profile) {
 	name := r.Profile
 	if name == "" && f != nil {
 		name = f.ActiveProfile
 	}
-	var p *Profile
-	if f != nil {
-		p = f.Profiles[name]
+	if f == nil {
+		return name, nil
 	}
+	return name, f.Profiles[name]
+}
+
+func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *File, refresh bool) (*Credential, error) {
+	name, p := r.selected(f)
 	if p == nil && r.Profile != "" {
 		return nil, &output.Error{Code: output.CodeAuth,
 			Message: fmt.Sprintf("No stored profile named '%s' in %s. Known: %s", r.Profile, store.Path, knownProfiles(f)),
-			Hint:    fmt.Sprintf("Run: meshy auth login --with-key msy_... --profile %s", r.Profile),
+			Hint:    fmt.Sprintf("Run: meshy auth login --profile %s", r.Profile),
 		}
 	}
 	if p == nil {
 		return nil, AuthRequired()
 	}
+	if p.NeedsLoginAt != 0 {
+		return nil, needsLoginError(name, p)
+	}
 	secrets, err := store.Secrets(ctx, p)
 	if err != nil {
 		return nil, err
 	}
+	if refresh && p.Kind == KindOAuth && refreshDue(p, r.now()) {
+		return r.refresh(ctx, baseURL, store, name, p, secrets)
+	}
+	c := credentialOf(name, p, secrets)
+	if placeholderKeys[c.Token] {
+		return nil, AuthRequired()
+	}
+	return c, nil
+}
+
+// credentialOf is the credential a stored profile holds.
+func credentialOf(name string, p *Profile, secrets Secrets) *Credential {
 	c := &Credential{Kind: KindAPIKey, Source: SourceFile, Profile: name, Token: secrets.APIKey}
 	if p.Kind != KindAPIKey {
 		c.Kind, c.Token = KindOAuth, secrets.AccessToken
 		c.ExpiresAt, c.Subject, c.LoginID = p.ExpiresAt, p.UserID, p.LoginID
 	}
-	if placeholderKeys[c.Token] {
-		return nil, AuthRequired()
+	return c
+}
+
+// NeedsLogin is a stored login the server stopped accepting.
+type NeedsLogin struct {
+	Profile string `json:"profile"`
+	// Reason is how the server refused it, such as invalid_grant.
+	Reason string `json:"reason"`
+	// At is when, in Unix epoch milliseconds.
+	At int64 `json:"at"`
+}
+
+// NeedsLoginOf is the mark on profile name, or nil when it has none.
+func NeedsLoginOf(name string, p *Profile) *NeedsLogin {
+	if p == nil || p.NeedsLoginAt == 0 {
+		return nil
 	}
-	return c, nil
+	return &NeedsLogin{Profile: name, Reason: cmp.Or(p.NeedsLoginReason, "unknown"), At: p.NeedsLoginAt}
+}
+
+// needsLoginError is the error for a profile marked as needing a new login.
+func needsLoginError(name string, p *Profile) *output.Error {
+	mark := NeedsLoginOf(name, p)
+	login := "meshy auth login"
+	if name != DefaultProfile {
+		login += " --profile " + name
+	}
+	return &output.Error{
+		Code: output.CodeAuth,
+		Message: fmt.Sprintf("The login stored as profile '%s' is no longer accepted (the server answered %s on %s); sign in again.",
+			name, mark.Reason, time.UnixMilli(mark.At).UTC().Format(time.RFC3339)),
+		Hint:     "Run: " + login + "  (or export MESHY_API_KEY)",
+		Recovery: &output.Recovery{Action: "login", Command: login},
+		Details:  map[string]any{"needs_login": mark},
+	}
 }
 
 func knownProfiles(f *File) string {

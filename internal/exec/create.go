@@ -38,7 +38,9 @@ type createdTask struct {
 
 // create sends a POST exactly once: it journals the request, sends it, and
 // records what came back. The POST is never sent again, by this run or by
-// a later run with the same --operation-id. When the outcome cannot be
+// a later run with the same --operation-id, except as Do sends any call
+// again once after a 401 with a login another process refreshed meanwhile:
+// the API refuses a 401 before it creates anything. When the outcome cannot be
 // known (no response once the request was written, a 5xx, a 3xx, or a 2xx
 // without a task id) the error is submission_unknown, exit 10.
 func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cred credential.Credential, operationID string) (any, []output.Warning, error) {

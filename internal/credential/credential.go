@@ -1,9 +1,9 @@
 // Package credential resolves the credential an API request is sent with.
 //
 // A Resolver answers one question: which bearer credential goes to this API
-// base for this run. This release reads MESHY_API_KEY only; stored logins
+// base for this run. Env reads MESHY_API_KEY only; the stored logins
 // (credentials.v2.json, shared with the 0.x releases) are a Resolver of their
-// own, added later behind the same interface.
+// own, behind the same interface.
 package credential
 
 import (
@@ -68,6 +68,13 @@ type Query struct {
 // *output.Error with code auth.
 type Resolver interface {
 	Resolve(ctx context.Context, q Query) (Credential, error)
+}
+
+// Renewer is a Resolver that can offer another credential after the API
+// rejected one with a 401: the same login's token, refreshed meanwhile by
+// another process. ok is false when there is none.
+type Renewer interface {
+	Renew(ctx context.Context, rejected Credential) (next Credential, ok bool)
 }
 
 // Env resolves MESHY_API_KEY. An empty value, or the placeholder from the

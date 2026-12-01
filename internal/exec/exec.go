@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
@@ -42,6 +43,10 @@ type Executor struct {
 	Base func() (string, error)
 
 	client *http.Client
+	// renewed maps the secret of a credential the API rejected with a 401
+	// to the credential that replaced it (Do).
+	mu      sync.Mutex
+	renewed map[string]credential.Credential
 }
 
 // New is the executor of a run: credentials from the environment.

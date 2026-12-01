@@ -1,0 +1,105 @@
+package auth
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/meshy-dev/meshy-cli/internal/output"
+)
+
+// DeviceLogin signs in at the API base by the device authorization grant,
+// asking for scope: it shows the user code through prompt, waits for the
+// user to approve it, and returns the profile to store, with a new login
+// id. Nothing is stored here.
+func (r *Resolver) DeviceLogin(ctx context.Context, baseURL, scope string, prompt func(DevicePrompt)) (*Profile, error) {
+	o, err := newOAuth(r.HTTPClient, baseURL)
+	if err != nil {
+		return nil, err
+	}
+	ep, err := o.discover(ctx)
+	if err != nil {
+		return nil, err
+	}
+	g, err := o.startDevice(ctx, ep, scope)
+	if err != nil {
+		return nil, err
+	}
+	prompt(g.DevicePrompt)
+	tok, err := o.pollDevice(ctx, ep, g, r.now, r.sleep)
+	if err != nil {
+		return nil, err
+	}
+	issued := r.now()
+	return &Profile{
+		Kind:         KindOAuth,
+		AccessToken:  tok.AccessToken,
+		RefreshToken: tok.RefreshToken,
+		IssuedAt:     issued.UnixMilli(),
+		ExpiresAt:    issued.Add(tok.ExpiresIn).UnixMilli(),
+		UserID:       tok.UserID,
+		LoginID:      newLoginID(),
+		Region:       string(RegionOf(baseURL)),
+		Account:      o.account(ctx, ep, tok.AccessToken),
+	}, nil
+}
+
+// Revoke revokes the stored OAuth login p, read from the credentials file
+// of siteBase, at the authorization server that issued it (RFC 7009):
+// revoking its refresh token ends the whole login. A profile that holds no
+// OAuth token (an API key, a login marked as needing a new one) needs
+// nothing: revoked is false and err nil.
+func (r *Resolver) Revoke(ctx context.Context, siteBase string, store *Store, p *Profile) (revoked bool, err error) {
+	if p.Kind != KindOAuth {
+		return false, nil
+	}
+	secrets, err := store.Secrets(ctx, p)
+	if err != nil {
+		return false, err
+	}
+	token, hint := secrets.RefreshToken, "refresh_token"
+	if token == "" {
+		token, hint = secrets.AccessToken, "access_token"
+	}
+	if token == "" {
+		return false, nil
+	}
+	o, err := newOAuth(r.HTTPClient, oauthBase(siteBase, p))
+	if err != nil {
+		return false, err
+	}
+	ep, err := o.discover(ctx)
+	if err != nil {
+		return false, err
+	}
+	if err := o.revoke(ctx, ep, token, hint); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// CheckWritable fails when the credentials file cannot be written here,
+// such as in a sandbox, so a login does not ask the user to approve
+// something it then cannot store.
+func (s *Store) CheckWritable() error {
+	if err := os.MkdirAll(s.dir(), 0o700); err != nil {
+		return notWritable(s, err)
+	}
+	f, err := os.CreateTemp(s.dir(), ".write-check-*")
+	if err != nil {
+		return notWritable(s, err)
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return nil
+}
+
+func notWritable(s *Store, err error) *output.Error {
+	return &output.Error{
+		Code:    output.CodeLocalIO,
+		Message: fmt.Sprintf("cannot write the credentials file in %s here: %v", s.dir(), err),
+		Hint:    "Sign in where that directory is writable (outside a sandbox), or export MESHY_API_KEY.",
+		Err:     err,
+	}
+}

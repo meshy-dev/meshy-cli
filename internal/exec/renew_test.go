@@ -1,0 +1,152 @@
+package exec
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/meshy-dev/meshy-cli/internal/catalog"
+	"github.com/meshy-dev/meshy-cli/internal/credential"
+	"github.com/meshy-dev/meshy-cli/internal/operations"
+	"github.com/meshy-dev/meshy-cli/internal/output"
+)
+
+// storedLogin is a stored OAuth login other processes may have refreshed:
+// each Renew offers the next token of next, while there is one.
+type storedLogin struct {
+	kind credential.Kind
+	next []string
+
+	mu     sync.Mutex
+	renews int
+}
+
+func (s *storedLogin) Resolve(context.Context, credential.Query) (credential.Credential, error) {
+	return credential.Credential{Secret: "at_1", Kind: s.kind, Source: "file", Profile: "default", LoginID: "login-1"}, nil
+}
+
+func (s *storedLogin) Renew(_ context.Context, rejected credential.Credential) (credential.Credential, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.renews++
+	if s.renews > len(s.next) {
+		return credential.Credential{}, false
+	}
+	next := rejected
+	next.Secret = s.next[s.renews-1]
+	return next, true
+}
+
+// acceptOnly answers 401 to any token but the one it accepts.
+func acceptOnly(token string, ok func(w http.ResponseWriter)) func(w http.ResponseWriter, r *http.Request, n int) {
+	return func(w http.ResponseWriter, r *http.Request, n int) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			io.WriteString(w, `{"type":"authentication_error","code":"invalid_token","message":"invalid token"}`)
+			return
+		}
+		ok(w)
+	}
+}
+
+func bearers(f *fake) []string {
+	var out []string
+	for _, r := range f.requests() {
+		out = append(out, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	}
+	return out
+}
+
+func TestA401IsSentAgainOnceWithARefreshedLogin(t *testing.T) {
+	cases := map[string]struct {
+		kind     credential.Kind
+		next     []string
+		accepted string
+		want     []string
+		wantCode output.Code
+	}{
+		"another process refreshed the login": {credential.OAuth, []string{"at_2"}, "at_2", []string{"at_1", "at_2"}, ""},
+		"no other token is stored":            {credential.OAuth, nil, "at_2", []string{"at_1"}, output.CodeAuth},
+		// Sent again once, however many newer tokens there would be.
+		"the stored token is rejected as well": {credential.OAuth, []string{"at_2", "at_3"}, "at_9", []string{"at_1", "at_2"}, output.CodeAuth},
+		"an API key is never swapped":          {credential.APIKey, []string{"at_2"}, "at_2", []string{"at_1"}, output.CodeAuth},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t, acceptOnly(c.accepted, func(w http.ResponseWriter) { io.WriteString(w, `{"balance":1}`) }))
+			x, _ := f.executor(t, nil)
+			x.Credentials = &storedLogin{kind: c.kind, next: c.next}
+			_, _, err := x.Run(t.Context(), command(t, "balance", "get"), catalog.Request{}, Options{})
+			if got := bearers(f); strings.Join(got, ",") != strings.Join(c.want, ",") {
+				t.Errorf("sent with %v, want %v", got, c.want)
+			}
+			if c.wantCode == "" && err != nil {
+				t.Errorf("err %v", err)
+			}
+			if c.wantCode != "" && asError(t, err).Code != c.wantCode {
+				t.Errorf("err %v, want %s", err, c.wantCode)
+			}
+		})
+	}
+}
+
+// Once a 401 swapped the login's token, the run's later requests carry the
+// new one from the start.
+func TestLaterRequestsUseTheRenewedToken(t *testing.T) {
+	f := newFake(t, acceptOnly("at_2", func(w http.ResponseWriter) { io.WriteString(w, `{"balance":1}`) }))
+	x, _ := f.executor(t, nil)
+	login := &storedLogin{kind: credential.OAuth, next: []string{"at_2"}}
+	x.Credentials = login
+	for range 2 {
+		if _, _, err := x.Run(t.Context(), command(t, "balance", "get"), catalog.Request{}, Options{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := strings.Join(bearers(f), ","); got != "at_1,at_2,at_2" || login.renews != 1 {
+		t.Errorf("sent with %s after %d renewals; want at_1,at_2,at_2 after 1", got, login.renews)
+	}
+}
+
+// A 401 is answered before anything is created, so a create is sent again
+// once with the refreshed login and its journal record says accepted.
+func TestCreateAfterA401IsSentAgainOnce(t *testing.T) {
+	f := newFake(t, acceptOnly("at_2", func(w http.ResponseWriter) {
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, rigTask)
+	}))
+	x, _ := f.executor(t, nil)
+	x.Credentials = &storedLogin{kind: credential.OAuth, next: []string{"at_2"}}
+	res, _, err := x.Run(t.Context(), command(t, "rigging", "create"), rigRequest("https://example.com/a.glb"), Options{OperationID: "op-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(bearers(f), ","); got != "at_1,at_2" {
+		t.Errorf("sent with %s, want at_1,at_2", got)
+	}
+	recs := journal(t, x)
+	if res.(CreateResult).Submission.State != operations.Accepted || len(recs) != 1 || recs[0].State != operations.Accepted {
+		t.Errorf("result %+v, journal %+v", res, recs)
+	}
+}
+
+func TestStreamOpenAfterA401(t *testing.T) {
+	f := newFake(t, acceptOnly("at_2", func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "event: message\ndata: {}\n\n")
+	}))
+	x, _ := f.executor(t, nil)
+	login := &storedLogin{kind: credential.OAuth, next: []string{"at_2"}}
+	x.Credentials = login
+	cred, _ := login.Resolve(t.Context(), credential.Query{})
+	resp, err := x.Open(t.Context(), cred, Call{Method: http.MethodGet, Path: "/v2/tasks/t-1/stream"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if got := strings.Join(bearers(f), ","); got != "at_1,at_2" || resp.StatusCode != http.StatusOK {
+		t.Errorf("sent with %s, status %d; want at_1,at_2 and 200", got, resp.StatusCode)
+	}
+}
