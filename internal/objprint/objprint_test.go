@@ -434,7 +434,7 @@ func TestPrepareConfinesWritesToRoot(t *testing.T) {
 	ws := filepath.Join(dir, "ws")
 
 	_, err := Prepare(input, Options{HeightMM: 75, Output: filepath.Join(dir, "out.obj"), Root: ws})
-	if code := errCode(t, err); code != output.CodeLocalIO || !strings.Contains(err.Error(), "resolves outside") {
+	if code := errCode(t, err); code != output.CodeLocalIO || !strings.Contains(err.Error(), "output "+filepath.Join(dir, "out.obj")+" resolves outside") {
 		t.Errorf("output outside the root: %v", err)
 	}
 
