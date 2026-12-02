@@ -272,7 +272,7 @@ func TestDoctorReportsWhatIsBroken(t *testing.T) {
 		if r.code != 0 {
 			t.Fatalf("exit %d\n%s", r.code, r.stdout)
 		}
-		expect(t, checks(t, env), "workspace", "fail", "does not exist")
+		expect(t, checks(t, env), "workspace", "warn", "does not exist yet")
 	})
 	t.Run("an API base that is not a URL", func(t *testing.T) {
 		e := newAuthEnv(t)
