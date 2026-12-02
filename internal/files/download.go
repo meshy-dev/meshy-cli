@@ -111,8 +111,9 @@ type plan struct {
 // not a symbolic link, and not an existing file unless the sidecar there
 // says an earlier download of this task saved it, in which case it is
 // replaced. Each file is written to a temporary file beside it and then
-// moved into place, so a file is either whole or absent. A failure stops
-// the download; the files saved so far stay, are listed in the sidecar,
+// moved into place, so a file is either whole or absent; on a volume
+// without hard links it is copied into place instead, with a warning. A
+// failure stops the download; the files saved so far stay, are listed in the sidecar,
 // and Request.Rerun fetches the rest.
 //
 // The Downloads it returns is nil when it stopped before fetching anything
@@ -174,7 +175,9 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 		}
 		if written {
 			d.State = StatePartial
-			if err := p.writeSidecar(r.Task, d.Files); err != nil {
+			more, err := p.writeSidecar(r.Task, d.Files)
+			warnings = append(warnings, more...)
+			if err != nil {
 				unlisted(&e, err)
 			} else {
 				d.MetadataPath = &p.sidecar
@@ -182,7 +185,9 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 		}
 		return d, warnings, &e
 	}
-	if err := p.writeSidecar(r.Task, d.Files); err != nil {
+	more, err := p.writeSidecar(r.Task, d.Files)
+	warnings = append(warnings, more...)
+	if err != nil {
 		d.State, d.FailedStep = StatePartial, "sidecar"
 		e := *output.Classify(err)
 		e.Message = fmt.Sprintf("every file was saved, but the sidecar %s was not: %s", p.sidecar, e.Message)
@@ -228,7 +233,17 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 	}
 	p := &plan{single: LooksLikeFile(r.Output)}
 	var warnings []output.Warning
-	if p.single {
+	if len(assets) == 0 {
+		// A verdict, such as print analyze's, has no files: the task in
+		// the sidecar is what there is to save.
+		warnings = append(warnings, output.Warning{Code: "no_files", Message: fmt.Sprintf(
+			"task %s has no files; its result is the task object, saved in the sidecar", taskID)})
+	}
+	switch {
+	case p.single && len(assets) == 0:
+		selected = nil
+		p.dir = filepath.Dir(out)
+	case p.single:
 		one, err := r.pickOne(taskID, out, assets, selected, skipped)
 		if err != nil {
 			return nil, nil, err
@@ -240,7 +255,7 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 		}
 		selected = []Asset{one}
 		p.dir = filepath.Dir(out)
-	} else {
+	default:
 		// Saved in a directory, an OBJ comes with its MTL and textures.
 		for i := 0; i < len(selected); i++ {
 			for _, need := range selected[i].Needs {
@@ -438,7 +453,7 @@ func (p *plan) listed(path string) bool {
 
 // writeSidecar writes the sidecar: the task, the files this download saved
 // and those an earlier download of the task saved that are still there.
-func (p *plan) writeSidecar(task json.RawMessage, files []File) error {
+func (p *plan) writeSidecar(task json.RawMessage, files []File) ([]output.Warning, error) {
 	saved := []string{}
 	var savedPaths []string
 	for _, f := range files {
@@ -461,9 +476,20 @@ func (p *plan) writeSidecar(task json.RawMessage, files []File) error {
 		DownloadedAt: time.Now().UTC().Format(time.RFC3339),
 	}, "", "  ")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return writeSidecarFile(p.sidecar, append(b, '\n'), p.earlier != nil)
+	inPlace, err := writeSidecarFile(p.sidecar, append(b, '\n'), p.earlier != nil)
+	if inPlace {
+		return []output.Warning{writtenInPlace(p.sidecar)}, err
+	}
+	return nil, err
+}
+
+// writtenInPlace is the warning of a file copied into place on a volume
+// without hard links.
+func writtenInPlace(path string) output.Warning {
+	return output.Warning{Code: "written_in_place", Message: fmt.Sprintf(
+		"%s is on a volume without hard links, so it was copied into place and could be read before it was complete", path)}
 }
 
 // writeSidecarFile publishes the sidecar; tests make it fail.
@@ -538,7 +564,11 @@ func (p *plan) save(ctx context.Context, client *http.Client, j job) (*File, []o
 			failed.Path = target
 		}
 	}
-	if err := publish(tmp, target, p.listed(target)); err != nil {
+	inPlace, err := publish(tmp, target, p.listed(target))
+	if inPlace {
+		warnings = append(warnings, writtenInPlace(target))
+	}
+	if err != nil {
 		return failed, warnings, err
 	}
 	return &File{Key: j.asset.Key, Path: target, Status: "written", Bytes: got.bytes, SHA256: got.sha256}, warnings, nil

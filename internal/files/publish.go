@@ -30,40 +30,44 @@ func createTemp(target string) (*os.File, error) {
 // errExists is the error of a publish that found the target taken.
 var errExists = errors.New("the file exists")
 
+// link makes a hard link; tests make it fail as a volume without hard links
+// does.
+var link = os.Link
+
 // publish moves the finished temporary file tmp to target and removes tmp,
 // whether or not it succeeds.
 //
 // Without replace, target must not exist when the file lands: tmp is hard
 // linked to it, which fails if anything got there first (checking and then
-// renaming would replace a file that appeared in between). Where the file
-// system has no hard links, target is created exclusively and tmp copied
-// into it. With replace, tmp is renamed over target, which must be a
-// regular file if it exists.
-func publish(tmp, target string, replace bool) error {
+// renaming would replace a file that appeared in between). A volume without
+// hard links (FAT and exFAT drives) gets the target created exclusively and
+// tmp copied into it: it still replaces nothing, but the file is visible
+// while it is copied, and inPlace says so. With replace, tmp is renamed
+// over target, which must be a regular file if it exists.
+func publish(tmp, target string, replace bool) (inPlace bool, err error) {
 	defer os.Remove(tmp)
 	if replace {
 		if fi, err := os.Lstat(target); err == nil && !fi.Mode().IsRegular() {
-			return output.Errorf(output.CodeLocalIO, "refusing to replace %s: it is not a regular file", target)
+			return false, output.Errorf(output.CodeLocalIO, "refusing to replace %s: it is not a regular file", target)
 		}
 		if err := os.Rename(tmp, target); err != nil {
-			return pathError("write", target, err)
+			return false, pathError("write", target, err)
 		}
-		return nil
+		return false, nil
 	}
-	err := os.Link(tmp, target)
+	err = link(tmp, target)
 	switch {
 	case err == nil:
-		return nil
+		return false, nil
 	case errors.Is(err, fs.ErrExist):
-		return refuseExisting(target)
+		return false, refuseExisting(target)
 	}
-	// No hard links here: create the target exclusively and copy.
 	dst, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, fs.ErrExist) {
-		return refuseExisting(target)
+		return false, refuseExisting(target)
 	}
 	if err != nil {
-		return pathError("write", target, err)
+		return false, pathError("write", target, err)
 	}
 	src, err := os.Open(tmp)
 	if err == nil {
@@ -75,9 +79,9 @@ func publish(tmp, target string, replace bool) error {
 	}
 	if err != nil {
 		os.Remove(target)
-		return pathError("write", target, err)
+		return false, pathError("write", target, err)
 	}
-	return nil
+	return true, nil
 }
 
 func refuseExisting(target string) *output.Error {
@@ -90,10 +94,10 @@ func refuseExisting(target string) *output.Error {
 }
 
 // writeFile publishes b at target, as publish does.
-func writeFile(target string, b []byte, replace bool) error {
+func writeFile(target string, b []byte, replace bool) (inPlace bool, err error) {
 	f, err := createTemp(target)
 	if err != nil {
-		return err
+		return false, err
 	}
 	_, err = f.Write(b)
 	if cerr := f.Close(); err == nil {
@@ -101,7 +105,7 @@ func writeFile(target string, b []byte, replace bool) error {
 	}
 	if err != nil {
 		os.Remove(f.Name())
-		return pathError("write", target, err)
+		return false, pathError("write", target, err)
 	}
 	return publish(f.Name(), target, replace)
 }

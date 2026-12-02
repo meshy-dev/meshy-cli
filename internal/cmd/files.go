@@ -134,7 +134,8 @@ func newDownloadCommand() *cobra.Command {
 			"-o names a directory, or, ending in an extension, one file. Next to the files goes a sidecar\n" +
 			"(meta.json, or <name>_meta.json beside one file) with the task and the files saved. An existing\n" +
 			"file is never overwritten, except one the sidecar there says an earlier download of the same task\n" +
-			"saved: running the same download again replaces those and fetches the rest. With --workspace,\n" +
+			"saved: running the same download again replaces those and fetches the rest. A task without files\n" +
+			"(a check's verdict) saves only the sidecar. With --workspace,\n" +
 			"every file must be inside it. Files are fetched from the links in the task, without any Meshy\n" +
 			"credential.\n\n" +
 			"Exit codes: 0 when every file was saved; 1 when the task FAILED or was CANCELED; 8 when it has\n" +

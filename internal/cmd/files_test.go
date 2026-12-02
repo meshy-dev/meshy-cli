@@ -445,3 +445,28 @@ func TestDownloadListChecksTheStatus(t *testing.T) {
 		}
 	}
 }
+
+// A check's verdict has no files: -o with a file path saves its sidecar,
+// and the paid task is not reported as a failure.
+func TestCreateWaitSavesAVerdict(t *testing.T) {
+	done := `{"id":"` + fileTaskID + `","type":"rig-check","status":"SUCCEEDED","progress":100,"output":{"riggable":true,"animatable":true,"animation_type":"biped","reasons":[]}}`
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/openapi/v2/rigging/check":
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, strings.Replace(done, `"SUCCEEDED"`, `"PENDING"`, 1))
+		case r.Method == http.MethodGet:
+			io.WriteString(w, done)
+		}
+	})
+	dir := outDir(t)
+	r := runEnv(t, a.env(t), "rigging", "check", "create", "--input-task-id", "t0", "--wait", "-o", filepath.Join(dir, "check.json"), "--format", "json")
+	env := r.envelope(t)
+	if r.code != 0 || field(env, "result.downloads.state") != "completed" {
+		t.Fatalf("exit %d\n%s", r.code, r.stdout)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "check_meta.json"))
+	if err != nil || !strings.Contains(string(b), `"riggable": true`) {
+		t.Errorf("sidecar: %v\n%s", err, b)
+	}
+}
