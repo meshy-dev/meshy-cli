@@ -1804,7 +1804,7 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   has just received an access token, and `auth status` asks only when the
   credential in use is one.
 
-## D-098 Commands that call the API end with the API v1 shutdown notice
+## D-098 Every dispatched command outside LOCAL_COMMANDS ends with the API v1 shutdown notice
 
 - Meshy API v1 shuts down on 2027-01-16. Most 0.8 commands call it (of the
   task resources only `text-to-3d` is on v2, and Creative Lab has its own

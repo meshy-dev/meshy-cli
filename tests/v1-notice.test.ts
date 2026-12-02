@@ -1,14 +1,15 @@
 /**
  * API v1 shutdown notice (D-098): two `notice:` lines at the end of stderr for
- * every command that calls the Meshy API, success or failure, whoever runs
- * it. stdout keeps exactly the envelope it had before; local commands, help
- * and --version print no notice; MESHY_CLI_NO_V1_NOTICE turns it off.
+ * every top-level command Commander dispatches to outside LOCAL_COMMANDS,
+ * success or failure, whoever runs it. stdout keeps exactly the envelope it
+ * had before; LOCAL_COMMANDS, help and --version print no notice;
+ * MESHY_CLI_NO_V1_NOTICE turns it off.
  */
 
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { printV1Notice, shouldShowV1Notice, v1NoticeLines } from "../src/internal/v1-notice.js";
 import { LOCAL_COMMANDS } from "../src/root.js";
@@ -24,7 +25,7 @@ test("the notice: the shutdown date, then the upgrade command for the package th
   assert.deepEqual(v1NoticeLines("@meshy-ai/cli"), [LINE_1, lineTwo("@meshy-ai/cli")]);
 });
 
-test("shouldShowV1Notice: commands that call the API; not local commands, help, no command, or the opt-out", () => {
+test("shouldShowV1Notice: a dispatched command outside LOCAL_COMMANDS; not LOCAL_COMMANDS, help, no command, or the opt-out", () => {
   for (const c of ["balance", "text-to-3d", "image-to-3d", "make", "auth", "api", "creative-lab"]) {
     assert.equal(shouldShowV1Notice(c, LOCAL_COMMANDS, {}), true, c);
   }
@@ -115,17 +116,19 @@ test("a stderr nobody reads any more does not change the exit code of a command 
   }
 });
 
-test("installed as @meshy-ai/cli, the notice's upgrade command names @meshy-ai/cli", () => {
+test("installed as @meshy-ai/cli, the notice's upgrade command names @meshy-ai/cli", (t) => {
   // The release publishes the same tree under the scoped name (`npm pkg set name`); copy the build the same way.
   const repo = dirname(dirname(DIST_ENTRY));
   const root = tmpDir("meshy-scoped-");
+  // rmSync removes the node_modules link itself, not the repo's node_modules behind it.
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const pkg = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as { name: string };
   writeFileSync(join(root, "package.json"), JSON.stringify({ ...pkg, name: "@meshy-ai/cli" }));
   cpSync(join(repo, "dist"), join(root, "dist"), { recursive: true });
   symlinkSync(join(repo, "node_modules"), join(root, "node_modules"), "junction");
   const r = spawnSync(process.execPath, [join(root, "dist", "index.js"), "balance", "--format", "json"], {
     env: isolatedEnv() as NodeJS.ProcessEnv,
-    cwd: tmpDir("meshy-cwd-"),
+    cwd: root,
     encoding: "utf8",
   });
   assert.notEqual(r.status, 0);

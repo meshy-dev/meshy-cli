@@ -605,14 +605,14 @@ URI is accepted when its bytes are a GLB.
 
 ## API v1 shutdown notice
 
-Meshy API v1 shuts down on 2027-01-16, and most meshy-cli 0.8 commands call it. Every command except the local ones (`resources`, `operations`, `inspect`, `mesh`, `slicer`, `doctor`, `download`, `view`), `--help` and `--version` ends with two lines on stderr, after the result and after a failed command's error:
+Meshy API v1 shuts down on 2027-01-16, and most meshy-cli 0.8 commands call it. Every command meshy-cli runs, except the local ones (`resources`, `operations`, `inspect`, `mesh`, `slicer`, `doctor`, `download`, `view`), `--help` and `--version`, ends with two lines on stderr, after the result and after a failed command's error. A command line rejected before it reaches a command (an unknown option before the command name, or a bad `--format` value anywhere) prints nothing, like a bare `meshy`:
 
 ```text
 notice: Meshy API v1 shuts down on 2027-01-16, and most meshy-cli 0.8 commands depend on it.
 notice: Upgrade to meshy-cli 1.0 when it ships in early January 2027 (npm i -g meshy-cli@latest; commands and flags change in 1.0). If your agent runs meshy-cli through the Meshy 3D Agent skills, update the skills instead.
 ```
 
-- **It shows on every run, in every format** (`pretty`, `json`, `ndjson`), at a terminal, in a script, in CI or under an agent. `--no-update-check` and the CI variables do not hide it: those are the runs that break first when v1 stops answering.
+- **It shows on every run of those commands, in every format** (`pretty`, `json`, `ndjson`), at a terminal, in a script, in CI or under an agent. `--no-update-check` and the CI variables do not hide it: those are the runs that break first when v1 stops answering.
 - **stdout and the envelope do not change** — a script that reads stdout gets exactly the bytes it got before.
 - **`MESHY_CLI_NO_V1_NOTICE=1`** turns it off, for a script that cannot tolerate extra lines on stderr.
 

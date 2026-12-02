@@ -30,8 +30,8 @@ export function v1NoticeLines(packageName: string = PACKAGE_NAME): [string, stri
 
 /**
  * Whether this run ends with the notice. `command` is the top-level command
- * on the command line (undefined when there is none, as for a bare `meshy`):
- * a local command or help does not call the API, so it gets no notice.
+ * Commander dispatched to (undefined when it reached none: a bare `meshy`, or
+ * a command line the root rejected). LOCAL_COMMANDS and help get no notice.
  */
 export function shouldShowV1Notice(
   command: string | undefined,
