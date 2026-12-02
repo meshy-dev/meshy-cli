@@ -705,3 +705,134 @@ func TestPublishWithoutHardLinksReplacesNothing(t *testing.T) {
 		t.Error("the temporary file was left")
 	}
 }
+
+// A redirect whose Location does not parse is reported without quoting it.
+func TestDownloadHidesABadRedirect(t *testing.T) {
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "https://cdn.test/%zz/model.glb?X-Amz-Signature=secret")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(bad.Close)
+	task := json.RawMessage(`{"id":"t","output":{"model_urls":{"glb":"` + bad.URL + `/o/model.glb?X-Amz-Signature=secret"}}}`)
+	d, _, err := Download(t.Context(), Request{Task: task, Output: outDir(t)})
+	if err == nil || strings.Contains(err.Error(), "secret") || strings.Contains(d.Files[0].Error, "secret") {
+		t.Errorf("error = %v; files = %+v", err, d.Files)
+	}
+}
+
+// When the sidecar cannot be written, the same download still works where
+// nothing it saved is left unrecorded.
+func TestRecoveryWhenTheSidecarIsNotWritten(t *testing.T) {
+	old := writeSidecarFile
+	t.Cleanup(func() { writeSidecarFile = old })
+	fail := false
+	writeSidecarFile = func(path string, b []byte, replace bool) (bool, error) {
+		if fail {
+			return false, errors.New("disk full")
+		}
+		return old(path, b, replace)
+	}
+	h := newFileHost(t)
+	h.set("/o/model.glb", served{body: glbBody})
+	task := h.task(`{"id":"t","output":{"model_urls":{"glb":"https://f.test/o/model.glb"}}}`)
+
+	// A task without files writes nothing but the sidecar.
+	fail = true
+	_, _, err := Download(t.Context(), Request{Task: json.RawMessage(analyze), Output: outDir(t), Rerun: "again"})
+	if e, ok := errors.AsType[*output.Error](err); !ok || e.Recovery == nil || e.Recovery.Command != "again" {
+		t.Errorf("no files saved: %#v, want the rerun", err)
+	}
+
+	// A file an earlier sidecar of the task lists is saved again.
+	fail = false
+	dir := outDir(t)
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: dir}); err != nil {
+		t.Fatal(err)
+	}
+	fail = true
+	_, _, err = Download(t.Context(), Request{Task: task, Output: dir, Rerun: "again"})
+	if e, ok := errors.AsType[*output.Error](err); !ok || e.Recovery == nil || e.Recovery.Command != "again" {
+		t.Errorf("the earlier sidecar lists the file: %#v, want the rerun", err)
+	}
+	fail = false
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: dir}); err != nil {
+		t.Errorf("the rerun: %v", err)
+	}
+}
+
+// Another name for a file the sidecar lists (a hard link, or a symbolic
+// link at the listed name) is not the listed entry, and is not replaced.
+func TestDownloadReplacesOnlyTheListedEntry(t *testing.T) {
+	h := newFileHost(t)
+	h.set("/o/model.glb", served{body: glbBody})
+	task := h.task(`{"id":"t","output":{"model_urls":{"glb":"https://f.test/o/model.glb"}}}`)
+	sidecar := func(dir string, listed string) {
+		os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"task":{"id":"t"},"saved_files":["`+listed+`"]}`), 0o644)
+	}
+
+	dir := outDir(t)
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "mine.glb"), []byte("mine"), 0o644)
+	if err := os.Link(filepath.Join(dir, "mine.glb"), filepath.Join(dir, "model.glb")); err != nil {
+		t.Skipf("no hard links here: %v", err)
+	}
+	sidecar(dir, "mine.glb")
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: dir}); codeOf(err) != output.CodeLocalIO {
+		t.Errorf("a hard link to a listed file: %v", err)
+	}
+
+	if runtime.GOOS == "windows" {
+		return // making symbolic links needs a privilege there
+	}
+	dir = outDir(t)
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "model.glb"), []byte("mine"), 0o644)
+	os.Symlink("model.glb", filepath.Join(dir, "link.glb"))
+	sidecar(dir, "link.glb")
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: dir}); codeOf(err) != output.CodeLocalIO {
+		t.Errorf("the target of a listed symbolic link: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "model.glb")); string(b) != "mine" {
+		t.Error("model.glb was replaced")
+	}
+}
+
+// A 0.8 sidecar lists absolute paths; one that spells the directory with
+// other case still lists the file, on a volume that ignores case.
+func TestDownloadReadsAnOlderSidecarWithOtherCase(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "Work")
+	os.MkdirAll(dir, 0o755)
+	if _, err := os.Stat(filepath.Join(root, "work")); err != nil {
+		t.Skip("this volume tells case apart")
+	}
+	h := newFileHost(t)
+	h.set("/o/model.glb", served{body: glbBody})
+	os.WriteFile(filepath.Join(dir, "model.glb"), []byte("old"), 0o644)
+	real, _ := filepath.EvalSymlinks(dir)
+	listed, _ := json.Marshal(filepath.Join(real, "model.glb"))
+	os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"task":{"id":"t"},"saved_files":[`+string(listed)+`]}`), 0o644)
+	lower := filepath.Join(filepath.Dir(real), "work")
+	task := h.task(`{"id":"t","output":{"model_urls":{"glb":"https://f.test/o/model.glb"}}}`)
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: lower}); err != nil {
+		t.Errorf("rerun into the directory spelled another way: %v", err)
+	}
+}
+
+// A corrected name that is a symbolic link stops the download with
+// choose_path: the same download would stop there again.
+func TestDownloadStopsAtACorrectedNameThatIsALink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("making symbolic links needs a privilege there")
+	}
+	h := newFileHost(t)
+	h.set("/u/image_0", served{contentType: "image/png", body: pngBytes(t)})
+	dir := outDir(t)
+	os.MkdirAll(dir, 0o755)
+	os.Symlink(filepath.Join(t.TempDir(), "elsewhere.png"), filepath.Join(dir, "picture.png"))
+	d, _, err := Download(t.Context(), Request{Task: h.task(`{"id":"t","output":{"image_urls":["https://f.test/u/image_0"]}}`), Output: filepath.Join(dir, "picture.webp"), Rerun: "again"})
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok || e.Recovery == nil || e.Recovery.Action != "choose_path" || filepath.Base(d.Files[0].Path) != "picture.png" {
+		t.Fatalf("error %#v, files %+v", err, d.Files)
+	}
+}

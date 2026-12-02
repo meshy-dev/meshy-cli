@@ -113,8 +113,11 @@ type plan struct {
 // replaced. Each file is written to a temporary file beside it and then
 // moved into place, so a file is either whole or absent; on a volume
 // without hard links it is copied into place instead, with a warning. A
-// failure stops the download; the files saved so far stay, are listed in the sidecar,
-// and Request.Rerun fetches the rest.
+// failure stops the download, and the files saved so far stay. The error's
+// recovery is Request.Rerun when running it again would work: it replaces
+// the files the sidecar lists and fetches the rest. When a path is in the
+// way, or the sidecar could not be written and lists none of this run's
+// files, it is choose_path instead.
 //
 // The Downloads it returns is nil when it stopped before fetching anything
 // (a usage error, a refused path).
@@ -157,14 +160,24 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 	}
 
 	written := slices.ContainsFunc(d.Files, func(f File) bool { return f.Status == "written" })
-	// Running the same download again replaces what the sidecar lists and
-	// fetches the rest. Without a sidecar it would refuse the files this
-	// run saved, so the way on is another path.
+	// The same download again replaces what a sidecar of this task lists
+	// and fetches the rest. When the sidecar could not be written and this
+	// run saved files no earlier sidecar lists, it would refuse them, so
+	// the way on is another path.
 	rerun := &output.Recovery{Action: "download", Command: r.Rerun}
-	unlisted := func(e *output.Error, err error) {
-		e.Recovery = &output.Recovery{Action: "choose_path"}
-		e.Warnings = append(e.Warnings, output.Warning{Code: "sidecar_not_written", Message: fmt.Sprintf(
-			"the sidecar %s was not written (%v), so a later download refuses the files this one saved; delete them or choose another output path", p.sidecar, err)})
+	unrecorded := func(e *output.Error, err error) {
+		msg := fmt.Sprintf("the sidecar %s was not written (%v)", p.sidecar, err)
+		var unlisted []string
+		for _, f := range d.Files {
+			if f.Status == "written" && !p.listed(f.Path) {
+				unlisted = append(unlisted, filepath.Base(f.Path))
+			}
+		}
+		if len(unlisted) > 0 {
+			e.Recovery = &output.Recovery{Action: "choose_path"}
+			msg += fmt.Sprintf(", so a later download refuses %s, which this one saved; delete them or choose another output path", strings.Join(unlisted, ", "))
+		}
+		e.Warnings = append(e.Warnings, output.Warning{Code: "sidecar_not_written", Message: msg})
 	}
 	if failure != nil {
 		d.State = StateFailed
@@ -178,7 +191,7 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 			more, err := p.writeSidecar(r.Task, d.Files)
 			warnings = append(warnings, more...)
 			if err != nil {
-				unlisted(&e, err)
+				unrecorded(&e, err)
 			} else {
 				d.MetadataPath = &p.sidecar
 			}
@@ -191,7 +204,8 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 		d.State, d.FailedStep = StatePartial, "sidecar"
 		e := *output.Classify(err)
 		e.Message = fmt.Sprintf("every file was saved, but the sidecar %s was not: %s", p.sidecar, e.Message)
-		unlisted(&e, err)
+		e.Recovery = rerun
+		unrecorded(&e, err)
 		return d, warnings, &e
 	}
 	d.MetadataPath = &p.sidecar
@@ -237,7 +251,7 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 		// A verdict, such as print analyze's, has no files: the task in
 		// the sidecar is what there is to save.
 		warnings = append(warnings, output.Warning{Code: "no_files", Message: fmt.Sprintf(
-			"task %s has no files; its result is the task object, saved in the sidecar", taskID)})
+			"task %s has no files; its result is the task object itself", taskID)})
 	}
 	switch {
 	case p.single && len(assets) == 0:
@@ -408,7 +422,8 @@ func sidecarPath(dir, out string, single bool) string {
 
 // readSidecar is the set of files a sidecar of the same task lists, by
 // real path; nil when there is no sidecar, it does not parse, or it is
-// another task's. Only files in the sidecar's own directory count.
+// another task's. Only files in the sidecar's own directory count; an
+// absolute path (as 0.8 writes) may spell that directory with other case.
 func readSidecar(path, taskID string) map[string]bool {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -430,21 +445,21 @@ func readSidecar(path, taskID string) map[string]bool {
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(dir, p)
 		}
-		if filepath.Dir(p) == dir {
-			files[p] = true
+		if sameDir(filepath.Dir(p), dir) {
+			files[filepath.Join(dir, filepath.Base(p))] = true
 		}
 	}
 	return files
 }
 
 // listed reports whether the sidecar of an earlier download of this task
-// lists the file at path, however the path is spelled.
+// lists the directory entry at path, however its case is spelled.
 func (p *plan) listed(path string) bool {
 	if p.earlier[path] {
 		return true
 	}
 	for f := range p.earlier {
-		if sameFile(f, path) {
+		if sameEntry(f, path) {
 			return true
 		}
 	}
@@ -464,7 +479,7 @@ func (p *plan) writeSidecar(task json.RawMessage, files []File) ([]output.Warnin
 	}
 	var kept []string
 	for f := range p.earlier {
-		if _, err := os.Lstat(f); err == nil && !slices.ContainsFunc(savedPaths, func(s string) bool { return sameFile(s, f) }) {
+		if _, err := os.Lstat(f); err == nil && !slices.ContainsFunc(savedPaths, func(s string) bool { return sameEntry(s, f) }) {
 			kept = append(kept, filepath.Base(f))
 		}
 	}
@@ -559,6 +574,10 @@ func (p *plan) save(ctx context.Context, client *http.Client, j job) (*File, []o
 		if target != j.target {
 			failed.Path = target
 			if target, err = within(target, p.root, "the file"); err != nil {
+				// The same download would stop at the same path again.
+				if e, ok := errors.AsType[*output.Error](err); ok && e.Recovery == nil {
+					e.Recovery = &output.Recovery{Action: "choose_path"}
+				}
 				return failed, warnings, err
 			}
 			failed.Path = target

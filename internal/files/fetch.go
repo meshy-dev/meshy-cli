@@ -118,12 +118,7 @@ func fetch(ctx context.Context, client *http.Client, rawURL, target string) (*fe
 		if e, ok := errors.AsType[*output.Error](err); ok {
 			return e
 		}
-		// A *url.Error prints the whole link; keep only its cause.
-		cause := err
-		if ue, ok := errors.AsType[*url.Error](err); ok {
-			cause = ue.Err
-		}
-		return &output.Error{Code: output.CodeNetwork, Message: fmt.Sprintf("fetching %s: %v", where, cause), Err: err}
+		return &output.Error{Code: output.CodeNetwork, Message: fmt.Sprintf("fetching %s: %s", where, safeCause(err)), Err: err}
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
@@ -171,6 +166,25 @@ func fetch(ctx context.Context, client *http.Client, rawURL, target string) (*fe
 	}
 	keep = true
 	return &fetched{tmp: f.Name(), bytes: n, sha256: hex.EncodeToString(h.Sum(nil)), contentType: resp.Header.Get("Content-Type")}, nil
+}
+
+// safeCause says why a request failed without quoting any link: the errors
+// net/http returns can hold the URL or a redirect's Location, signature and
+// all, so only causes known to carry neither are described.
+func safeCause(err error) string {
+	var dns *net.DNSError
+	var op *net.OpError
+	switch {
+	case errors.As(err, &dns):
+		return "the host name did not resolve"
+	case errors.As(err, &op) && op.Err != nil:
+		return op.Op + ": " + op.Err.Error()
+	case errors.Is(err, context.DeadlineExceeded):
+		return "it timed out"
+	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+		return "the connection closed early"
+	}
+	return "the request failed"
 }
 
 // statusError classifies a file host's error status. A link that is

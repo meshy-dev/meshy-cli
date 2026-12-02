@@ -140,8 +140,9 @@ func newDownloadCommand() *cobra.Command {
 			"credential.\n\n" +
 			"Exit codes: 0 when every file was saved; 1 when the task FAILED or was CANCELED; 8 when it has\n" +
 			"not finished yet; 11 when a path is refused; and the file host's class when a transfer fails\n" +
-			"(7 network, 5 not found, 4 a link that expired). The files saved before a failure stay, and the\n" +
-			"error's recovery command runs the download again.",
+			"(7 network, 5 not found, 4 a link that expired). The files saved before a failure stay. The\n" +
+			"error's recovery is the same download again when that would work; when a file is in the way, or\n" +
+			"the sidecar could not be written, it is choose_path: delete those files or pick another -o.",
 		Example: "  meshy download 0193… -o ./out\n" +
 			"  meshy download 0193… -o car.glb\n" +
 			"  meshy download 0193… --list\n" +
