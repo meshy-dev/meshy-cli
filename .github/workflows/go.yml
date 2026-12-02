@@ -203,6 +203,43 @@ jobs:
             if (e.error.code !== "auth") { console.error("::error::error.code " + e.error.code); process.exit(1); }
           '
 
+      # Outside CI and at a terminal, a command starts a detached child that
+      # asks the registry (the job's own) which version its latest dist-tag
+      # names, and caches the answer. The runner gives Windows no terminal,
+      # so there the child's own command runs instead.
+      - name: A command at a terminal refreshes the update cache
+        env:
+          MESHY_API_KEY: ""
+          MESHY_CLI_UPDATE_REGISTRY_URL: http://127.0.0.1:4873
+        run: |
+          export MESHY_CONFIG_DIR="$RUNNER_TEMP/meshy-update"
+          npm dist-tag add "meshy-cli@$VERSION" latest
+          if [ "$RUNNER_OS" = Windows ]; then
+            env -u CI -u GITHUB_ACTIONS meshy __refresh-update-cache meshy-cli
+          else
+            env -u CI -u GITHUB_ACTIONS python3 -c '
+          import os, subprocess, sys
+          m, s = os.openpty()
+          p = subprocess.Popen(sys.argv[1:], stdin=s, stdout=s, stderr=s)
+          os.close(s)
+          while True:
+              try:
+                  if not os.read(m, 65536):
+                      break
+              except OSError:
+                  break
+          sys.exit(p.wait() != 3)
+          ' meshy tasks list
+          fi
+          state="$MESHY_CONFIG_DIR/update-state.json"
+          for _ in $(seq 1 100); do [ -f "$state" ] && break; sleep 0.1; done
+          node -e '
+            const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            if (s.latest_version !== process.argv[2] || !(s.checked_at > 0)) {
+              console.error("::error::update-state.json " + JSON.stringify(s)); process.exit(1);
+            }
+          ' "$state" "$VERSION"
+
       # The binary takes a second interrupt as "stop at once", so a terminal's
       # Ctrl-C, which reaches the whole process group, must not be passed on
       # again by the launcher; a terminate signal sent to the launcher alone

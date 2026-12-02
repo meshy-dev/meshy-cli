@@ -5,7 +5,8 @@
 // platform has a package holding the meshy binary built for it, listed in
 // optionalDependencies with os and cpu set, so npm installs only the one that
 // matches this machine. This file finds that binary and runs it with the
-// arguments, streams and environment it was given.
+// arguments, streams and environment it was given, plus the name of this
+// package.
 
 const childProcess = require('child_process');
 const fs = require('fs');
@@ -48,6 +49,10 @@ function binaryPath() {
 
 const binary = binaryPath();
 const args = process.argv.slice(2);
+// The binary names this package in its notice of a newer release:
+// meshy-cli and @meshy-ai/cli install the same bins, and npm will not
+// replace a bin the other one installed.
+const env = Object.assign({}, process.env, { MESHY_CLI_NPM_PACKAGE: manifest.name });
 
 // Where Node can replace this process with the binary (POSIX, Node 22.15 and
 // later), it does: signals, the exit status and the process id are then the
@@ -59,7 +64,7 @@ if (process.platform !== 'win32' && typeof process.execve === 'function') {
   } catch (err) {
     fail('cannot run ' + binary + ': ' + err.message);
   }
-  process.execve(binary, [binary].concat(args), process.env);
+  process.execve(binary, [binary].concat(args), env);
 }
 
 // Otherwise the binary runs as a child process.
@@ -80,7 +85,7 @@ for (const signal of ['SIGINT', 'SIGHUP', 'SIGBREAK']) {
 }
 process.on('SIGTERM', () => child.kill('SIGTERM'));
 
-child = childProcess.spawn(binary, args, { stdio: 'inherit' });
+child = childProcess.spawn(binary, args, { stdio: 'inherit', env });
 child.on('error', (err) => fail('cannot run ' + binary + ': ' + err.message));
 child.on('exit', (code, signal) => {
   if (signal) {
