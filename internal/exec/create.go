@@ -94,6 +94,15 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 			return replay(old)
 		}
 	}
+	// A new operation: the local check (such as an output path that would be
+	// refused once the task is paid for) runs before the credential is
+	// refreshed or the operation recorded, so a refusal sends nothing, not
+	// even a token refresh, and leaves no record.
+	if beforeSubmit != nil {
+		if err := beforeSubmit(); err != nil {
+			return nil, nil, err
+		}
+	}
 	// Only an OAuth login can have changed for sending (a refresh); a static
 	// key keeps the value read first, which the journal was matched with.
 	if _, peeked := x.Credentials.(credential.Peeker); peeked && cred.Kind == credential.OAuth {
@@ -107,18 +116,6 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 	}
 	if existing {
 		return replay(rec)
-	}
-	if beforeSubmit != nil {
-		if err := beforeSubmit(); err != nil {
-			// Nothing was sent: release the id this run just took, so the
-			// same --operation-id can submit once the cause is fixed.
-			if _, rerr := store.Resolve(id, "", true); rerr != nil {
-				if e, ok := errors.AsType[*output.Error](err); ok {
-					e.Warnings = append(e.Warnings, journalWarning(rerr))
-				}
-			}
-			return nil, nil, err
-		}
 	}
 
 	unknownState := func(reason string, resp *Response, cause error) error {

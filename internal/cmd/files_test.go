@@ -574,6 +574,9 @@ func TestCreatePreflightFollowsTheSubmission(t *testing.T) {
 	if r := create(taken); r.code != 11 || posts() != 0 {
 		t.Fatalf("a taken path: exit %d after %d creates\n%s", r.code, posts(), r.stdout)
 	}
+	if r := runEnv(t, env, "operations", "show", "op-1", "--format", "json"); r.code != 5 {
+		t.Fatalf("the refused create left a journal record: exit %d\n%s", r.code, r.stdout)
+	}
 	if r := create(filepath.Join(t.TempDir(), "free.glb")); r.code != 4 || posts() != 1 {
 		t.Fatalf("the id is free again: exit %d after %d creates\n%s", r.code, posts(), r.stdout)
 	}
@@ -582,5 +585,19 @@ func TestCreatePreflightFollowsTheSubmission(t *testing.T) {
 	}
 	if r := create(taken); r.code != 11 || posts() != 1 {
 		t.Errorf("after the record was released: exit %d after %d creates", r.code, posts())
+	}
+}
+
+// A login due for a refresh is not refreshed for a create whose output path
+// is refused: the refusal comes first and sends nothing at all.
+func TestCreateRefusedBeforeARefresh(t *testing.T) {
+	e, srv := oauthEnv(t)
+	dueLogin(t, e, srv)
+	taken := filepath.Join(t.TempDir(), "taken.glb")
+	os.WriteFile(taken, nil, 0o644)
+	r, _ := e.run(t, "rigging", "create", "--model-url", "https://h.test/m.glb", "--wait", "-o", taken)
+	refreshes, _, _, _, calls := srv.Counts()
+	if r.code != 11 || refreshes != 0 || calls != 0 {
+		t.Errorf("exit %d after %d refreshes and %d API calls; want 11 after none\n%s", r.code, refreshes, calls, r.stdout)
 	}
 }

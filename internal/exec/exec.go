@@ -92,9 +92,9 @@ type Options struct {
 	// OperationID is --operation-id on a create.
 	OperationID string
 	// BeforeSubmit, when set, runs once a create is known to be a new
-	// submission (not a replay of its --operation-id), before anything is
-	// sent. Its error stops the create: nothing is sent and the operation id
-	// is left free.
+	// submission (its --operation-id is not in the journal), before the
+	// credential is refreshed or the operation recorded. Its error stops the
+	// create: nothing is sent or recorded.
 	BeforeSubmit func() error
 }
 
