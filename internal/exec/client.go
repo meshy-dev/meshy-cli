@@ -75,7 +75,64 @@ func (x *Executor) URL(c Call) (string, error) {
 // Do sends a call once. A response of any status comes back as a
 // *Response; a request that got none fails with a *SendError, which wraps
 // ctx's error when ctx ended.
+//
+// The one exception, as in the 0.x releases: an OAuth login answered with
+// a 401 is looked up again, and when another process has refreshed it
+// since this run read it, the call is sent again once with the new token,
+// which the rest of the run then uses. The v2 API authenticates a request
+// before it acts on it, so a 401 means nothing was done and sending it
+// again does not repeat a side effect.
 func (x *Executor) Do(ctx context.Context, cred credential.Credential, c Call) (*Response, error) {
+	cred = x.current(cred)
+	resp, err := x.send(ctx, cred, c)
+	if err != nil || resp.Status != http.StatusUnauthorized {
+		return resp, err
+	}
+	next, ok := x.renew(ctx, cred)
+	if !ok {
+		return resp, nil
+	}
+	x.Log.Debug("http 401: the stored login was refreshed by another process; sending again with its token", "method", c.Method, "path", c.Path)
+	return x.send(ctx, next, c)
+}
+
+// renew is the credential that replaces cred after a 401, when the
+// credential source has one (credential.Renewer); later calls of the run
+// then use it.
+func (x *Executor) renew(ctx context.Context, cred credential.Credential) (credential.Credential, bool) {
+	r, ok := x.Credentials.(credential.Renewer)
+	if !ok || cred.Kind != credential.OAuth {
+		return cred, false
+	}
+	next, ok := r.Renew(ctx, cred)
+	if !ok || next.Secret == "" || next.Secret == cred.Secret {
+		return cred, false
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.renewed == nil {
+		x.renewed = map[string]credential.Credential{}
+	}
+	x.renewed[cred.Secret] = next
+	return next, true
+}
+
+// current is the credential that replaced cred after a 401, or cred.
+func (x *Executor) current(cred credential.Credential) credential.Credential {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for range len(x.renewed) {
+		next, ok := x.renewed[cred.Secret]
+		if !ok {
+			break
+		}
+		cred = next
+	}
+	return cred
+}
+
+// send sends a call once.
+func (x *Executor) send(ctx context.Context, cred credential.Credential, c Call) (*Response, error) {
 	target, err := x.URL(c)
 	if err != nil {
 		return nil, err

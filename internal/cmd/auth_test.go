@@ -179,7 +179,6 @@ func TestAuthStatusRefusesAnOverriddenProfile(t *testing.T) {
 
 func TestAuthLoginUsageErrors(t *testing.T) {
 	cases := map[string][]string{
-		"no --with-key":     {"auth", "login"},
 		"an empty key":      {"auth", "login", "--with-key", "  "},
 		"an unknown region": {"auth", "login", "--with-key", "msy_x", "--region", "eu"},
 	}

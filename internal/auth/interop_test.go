@@ -453,3 +453,40 @@ func TestInterop088EnvFileParser(t *testing.T) {
 		}
 	}
 }
+
+// A login this CLI marked as needing a new one (its refresh refused with
+// invalid_grant) has no token left for 0.8.8 either: 0.8.8 reports it as
+// not signed in and sends nothing, the token endpoint included, instead of
+// retrying the refused refresh token on every command.
+func TestInterop088StopsOnAMarkedLogin(t *testing.T) {
+	pkg := tsPackage(t)
+	fx := newOAuthFixture(t)
+	fx.save(t, DefaultProfile, fx.srv.Mint("at_unknown"), "rt_unknown")
+	fx.clock.Advance(10 * time.Minute)
+	if _, err := fx.resolve(t.Context()); err == nil {
+		t.Fatal("the refused refresh did not fail")
+	}
+	before, _, _, _, _ := fx.srv.Counts()
+
+	env := []string{
+		"MESHY_CONFIG_DIR=" + filepath.Dir(fx.store.Path),
+		"MESHY_BASE_URL_V1=" + fx.srv.URL + "/openapi/v1",
+		"MESHY_BASE_URL_V2=" + fx.srv.BaseURL(),
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"auth", "status", "--offline"}, `"authenticated": false`},
+		{[]string{"balance"}, "No credentials found"},
+	} {
+		// runNode reports a failed run with its output.
+		_, err := runNode(fx.getenv, env, append([]string{filepath.Join(pkg, "dist", "index.js")}, append(c.args, "--format", "json", "--no-update-check")...)...)
+		if err == nil || !strings.Contains(err.Error(), "exit status 3") || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("0.8.8 %v: %v; want exit 3 and %s", c.args, err, c.want)
+		}
+	}
+	if after, _, _, _, calls := fx.srv.Counts(); after != before || calls != 0 {
+		t.Errorf("0.8.8 sent %d refresh requests and %d API calls; want none", after-before, calls)
+	}
+}

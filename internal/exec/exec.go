@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
@@ -42,6 +43,10 @@ type Executor struct {
 	Base func() (string, error)
 
 	client *http.Client
+	// renewed maps the secret of a credential the API rejected with a 401
+	// to the credential that replaced it (Do).
+	mu      sync.Mutex
+	renewed map[string]credential.Credential
 }
 
 // New is the executor of a run: credentials from the environment.
@@ -64,6 +69,20 @@ func (x *Executor) Credential(ctx context.Context) (credential.Credential, error
 		return credential.Credential{}, err
 	}
 	return x.Credentials.Resolve(ctx, credential.Query{Profile: x.Profile, BaseURL: base})
+}
+
+// peek is the credential a request would be sent with, without refreshing
+// it when the source can tell (credential.Peeker).
+func (x *Executor) peek(ctx context.Context) (credential.Credential, error) {
+	p, ok := x.Credentials.(credential.Peeker)
+	if !ok {
+		return x.Credential(ctx)
+	}
+	base, err := x.BaseURL()
+	if err != nil {
+		return credential.Credential{}, err
+	}
+	return p.Peek(ctx, credential.Query{Profile: x.Profile, BaseURL: base})
 }
 
 // Options are the CLI's own flags on a generated command.
@@ -106,7 +125,13 @@ func (x *Executor) Run(ctx context.Context, c *catalog.Command, req catalog.Requ
 	if o.DryRun {
 		return planOf(call, target), warnings, nil
 	}
-	cred, err := x.Credential(ctx)
+	// A create may be answered by its journal record with nothing sent; it
+	// resolves the credential it sends with only once it sends (create.go).
+	resolve := x.Credential
+	if call.Method == http.MethodPost {
+		resolve = x.peek
+	}
+	cred, err := resolve(ctx)
 	if err != nil {
 		return nil, warnings, err
 	}

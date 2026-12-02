@@ -47,6 +47,9 @@ type Options struct {
 	Stderr           io.Writer
 	Getenv           func(string) string
 	StdoutIsTerminal bool
+	// StderrIsTerminal is whether a person is likely watching: auth login
+	// then opens its link in a browser.
+	StderrIsTerminal bool
 }
 
 // Invocation is what a running command can read about its run.
@@ -62,6 +65,7 @@ type Invocation struct {
 	Getenv  func(string) string
 
 	stdoutIsTerminal bool
+	stderrIsTerminal bool
 	auth             *auth.Resolver
 	// started is set once a command's action runs; an untyped error before
 	// that came from parsing the command line.
@@ -128,6 +132,7 @@ func execute(ctx context.Context, o Options, extra ...*cobra.Command) int {
 		Stderr:           o.Stderr,
 		Getenv:           o.Getenv,
 		stdoutIsTerminal: o.StdoutIsTerminal,
+		stderrIsTerminal: o.StderrIsTerminal,
 	}
 	root := newRoot(inv, extra...)
 	root.SetArgs(o.Args)
