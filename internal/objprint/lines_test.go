@@ -68,7 +68,7 @@ func readLines(t *testing.T, content string) ([]line, int, error) {
 	n, err := forEachLine(p, func(text, eol string, no int) error {
 		got = append(got, line{text, eol, no})
 		return nil
-	}, nil)
+	})
 	return got, n, err
 }
 

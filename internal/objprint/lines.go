@@ -28,8 +28,7 @@ type lineFunc func(text, eol string, lineNo int) error
 // forEachLine reads path line by line and returns how many lines it has.
 // The bytes are decoded as UTF-8 the way Node's StringDecoder does, so an
 // invalid sequence becomes U+FFFD in the text exactly where 0.8.8 put one.
-// afterChunk, when set, runs after every chunk (a writer flushes there).
-func forEachLine(path string, onLine lineFunc, afterChunk func() error) (int, error) {
+func forEachLine(path string, onLine lineFunc) (int, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, readError(path, err)
@@ -77,11 +76,6 @@ func forEachLine(path string, onLine lineFunc, afterChunk func() error) (int, er
 			if units > maxLineUnits {
 				return lineNo, output.Errorf(output.CodeValidation, "line %d exceeds %d characters; not a text OBJ file", lineNo+1, maxLineUnits)
 			}
-			if afterChunk != nil {
-				if err := afterChunk(); err != nil {
-					return lineNo, err
-				}
-			}
 		}
 		if rerr == io.EOF || errors.Is(rerr, io.ErrUnexpectedEOF) {
 			break
@@ -95,11 +89,6 @@ func forEachLine(path string, onLine lineFunc, afterChunk func() error) (int, er
 		lineNo++
 		if err := onLine(string(carry), "", lineNo); err != nil {
 			return lineNo, err
-		}
-		if afterChunk != nil {
-			if err := afterChunk(); err != nil {
-				return lineNo, err
-			}
 		}
 	}
 	return lineNo, nil

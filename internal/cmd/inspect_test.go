@@ -132,6 +132,15 @@ func TestInspectFacesModel(t *testing.T) {
 		field(env1, "result.suggestion.executed") != false {
 		t.Errorf("fail: exit %d\n%s", r.code, r.stdout)
 	}
+
+	// A structure written as null is not counted as empty: 0 faces would pass.
+	if err := os.WriteFile("null.gltf", []byte(`{"scenes":[{"nodes":null}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r = runEnv(t, env, "inspect", "faces", "--model", "null.gltf", "--max-faces", "24", "--format", "json")
+	if e := decodeEnvelope(t, r.stdout); r.code != 2 || field(e, "error.code") != "usage" {
+		t.Errorf("null nodes: exit %d\n%s", r.code, r.stdout)
+	}
 }
 
 func TestInspectFacesTaskID(t *testing.T) {

@@ -283,11 +283,12 @@ func (c counter) meshTriangles(root map[string]any, meshIndex any) (float64, err
 	return total, nil
 }
 
-// array is obj[key] when it is a JSON array; absent and null are empty,
-// anything else is malformed.
+// array is obj[key] when it is a JSON array; absent is empty, and anything
+// else, null included, is malformed: 0.8.8 read a null as empty, so a
+// structure it never measured could pass the check with 0 faces.
 func (c counter) array(obj map[string]any, key, owner string) ([]any, error) {
 	v, ok := obj[key]
-	if !ok || v == nil {
+	if !ok {
 		return nil, nil
 	}
 	a, ok := v.([]any)

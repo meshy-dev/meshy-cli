@@ -457,7 +457,7 @@ func scan(input string) (*scanResult, error) {
 			}
 		}
 		return nil
-	}, nil)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -563,7 +563,7 @@ func write(input, out string, tf transform, inPlace bool, perm fs.FileMode, befo
 		}
 		_, err = w.WriteString(eol)
 		return err
-	}, nil)
+	})
 	if err == nil {
 		err = w.Flush()
 	}

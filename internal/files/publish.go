@@ -79,7 +79,7 @@ func publish(tmp, target string, replace bool) (inPlace bool, err error) {
 	case errors.Is(err, fs.ErrExist):
 		return false, refuseExisting(target)
 	}
-	// The copy keeps tmp's mode: a saved JSON body is its owner's alone.
+	// The copy is created with the mode tmp reports, as 0.8.8's was.
 	perm := fs.FileMode(0o644)
 	if fi, err := os.Lstat(tmp); err == nil {
 		perm = fi.Mode().Perm()
