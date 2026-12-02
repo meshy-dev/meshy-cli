@@ -179,10 +179,10 @@ func suggestionFor(r *facesResult, isModel bool, modelPath string, limit int64) 
 }
 
 // readTaskOnce reads a task with one GET /v2/tasks/{id} and no retry: the
-// gate never polls. (Like every call, it is sent a second time only when an
+// gate never polls. (exec.Executor.Do sends it a second time only when an
 // OAuth login was answered with a 401 and another process has refreshed it
-// meanwhile; see exec.Executor.Do.) It returns the task object (the body
-// itself when it is not one of the known shapes) and the body as received.
+// meanwhile.) It returns the task object (the body itself when it is not
+// one of the known shapes) and the body as received.
 func readTaskOnce(ctx context.Context, inv *Invocation, id string) (map[string]any, json.RawMessage, error) {
 	x := newExecutor(inv)
 	cred, err := x.Credential(ctx)
