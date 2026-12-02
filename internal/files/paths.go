@@ -98,49 +98,11 @@ func below(root, path string) bool {
 	}
 }
 
-// sameEntry reports whether two paths name one directory entry: they are
-// equal, or, on a volume that ignores case, they spell one entry's name with
-// other case. Another name for the file (a hard link) or a symbolic link to
-// it is another entry.
-func sameEntry(a, b string) bool {
-	if a == b {
-		return true
-	}
-	dir, name := filepath.Dir(b), filepath.Base(b)
-	if !strings.EqualFold(filepath.Base(a), name) || !sameDir(filepath.Dir(a), dir) {
-		return false
-	}
-	// A volume that tells case apart can hold both spellings as two
-	// entries, even as hard links to one file.
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false
-	}
-	spellings := 0
-	for _, e := range entries {
-		if strings.EqualFold(e.Name(), name) {
-			spellings++
-		}
-	}
-	if spellings != 1 {
-		return false
-	}
-	ai, err := os.Lstat(a)
-	if err != nil {
-		return false
-	}
-	bi, err := os.Lstat(b)
-	return err == nil && os.SameFile(ai, bi)
-}
-
-// sameDir reports whether two directory paths, equal but for case, name one
-// directory.
+// sameDir reports whether two directory paths name one directory, however
+// each is spelled (case, Unicode form, a symbolic link on the way).
 func sameDir(a, b string) bool {
 	if a == b {
 		return true
-	}
-	if !strings.EqualFold(a, b) {
-		return false
 	}
 	ai, err := os.Stat(a)
 	if err != nil {

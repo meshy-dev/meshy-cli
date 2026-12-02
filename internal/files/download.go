@@ -116,8 +116,8 @@ type plan struct {
 // failure stops the download, and the files saved so far stay. The error's
 // recovery is Request.Rerun when running it again would work: it replaces
 // the files the sidecar lists and fetches the rest. When a path is in the
-// way, or the sidecar could not be written and lists none of this run's
-// files, it is choose_path instead.
+// way, or the sidecar could not be written and a file this run saved is in
+// no earlier sidecar, it is choose_path instead.
 //
 // The Downloads it returns is nil when it stopped before fetching anything
 // (a usage error, a refused path).
@@ -204,7 +204,9 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 		d.State, d.FailedStep = StatePartial, "sidecar"
 		e := *output.Classify(err)
 		e.Message = fmt.Sprintf("every file was saved, but the sidecar %s was not: %s", p.sidecar, e.Message)
-		e.Recovery = rerun
+		if e.Recovery == nil {
+			e.Recovery = rerun
+		}
 		unrecorded(&e, err)
 		return d, warnings, &e
 	}
@@ -333,7 +335,7 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 	if len(taken) > 0 {
 		return nil, warnings, &output.Error{
 			Code: output.CodeLocalIO,
-			Message: fmt.Sprintf("refusing to overwrite %s, which no earlier download of task %s saved; delete it or choose another output path (nothing was downloaded)",
+			Message: fmt.Sprintf("refusing to overwrite %s, which no earlier download of task %s saved under that name; delete it, choose another output path, or spell the path as the earlier download did (nothing was downloaded)",
 				strings.Join(taken, ", "), taskID),
 			Recovery: &output.Recovery{Action: "choose_path"},
 		}
@@ -423,7 +425,7 @@ func sidecarPath(dir, out string, single bool) string {
 // readSidecar is the set of files a sidecar of the same task lists, by
 // real path; nil when there is no sidecar, it does not parse, or it is
 // another task's. Only files in the sidecar's own directory count; an
-// absolute path (as 0.8 writes) may spell that directory with other case.
+// absolute path (as 0.8 writes) may spell that directory another way.
 func readSidecar(path, taskID string) map[string]bool {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -453,18 +455,11 @@ func readSidecar(path, taskID string) map[string]bool {
 }
 
 // listed reports whether the sidecar of an earlier download of this task
-// lists the directory entry at path, however its case is spelled.
-func (p *plan) listed(path string) bool {
-	if p.earlier[path] {
-		return true
-	}
-	for f := range p.earlier {
-		if sameEntry(f, path) {
-			return true
-		}
-	}
-	return false
-}
+// lists path. Only the name as it was saved counts: another spelling of it
+// (other case, another Unicode form) or another link to the file is
+// refused rather than guessed at, and the recovery command of a download
+// prints the path as it was given.
+func (p *plan) listed(path string) bool { return p.earlier[path] }
 
 // writeSidecar writes the sidecar: the task, the files this download saved
 // and those an earlier download of the task saved that are still there.
@@ -479,7 +474,7 @@ func (p *plan) writeSidecar(task json.RawMessage, files []File) ([]output.Warnin
 	}
 	var kept []string
 	for f := range p.earlier {
-		if _, err := os.Lstat(f); err == nil && !slices.ContainsFunc(savedPaths, func(s string) bool { return sameEntry(s, f) }) {
+		if _, err := os.Lstat(f); err == nil && !slices.Contains(savedPaths, f) {
 			kept = append(kept, filepath.Base(f))
 		}
 	}

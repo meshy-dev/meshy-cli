@@ -608,7 +608,9 @@ func TestDownloadRefusesACorrectedNameThatIsTaken(t *testing.T) {
 	}
 }
 
-// On a volume that ignores case, two spellings of one path are one path.
+// On a volume that ignores case, the workspace may be spelled another way;
+// a saved file may not: it is replaced only under the name it was saved
+// by, and another spelling of it is refused, not guessed at.
 func TestDownloadOnACaseInsensitiveVolume(t *testing.T) {
 	ws := filepath.Join(t.TempDir(), "Work")
 	os.MkdirAll(ws, 0o755)
@@ -622,87 +624,36 @@ func TestDownloadOnACaseInsensitiveVolume(t *testing.T) {
 	if _, _, err := Download(t.Context(), Request{Task: task, Output: filepath.Join(lower, "hero.glb"), Workspace: ws}); err != nil {
 		t.Fatalf("the workspace spelled another way: %v", err)
 	}
-	if _, _, err := Download(t.Context(), Request{Task: task, Output: filepath.Join(ws, "Hero.glb"), Workspace: ws}); err != nil {
-		t.Fatalf("the same file spelled another way: %v", err)
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: filepath.Join(ws, "hero.glb"), Workspace: ws}); err != nil {
+		t.Fatalf("the same name again: %v", err)
+	}
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: filepath.Join(ws, "Hero.glb"), Workspace: ws}); codeOf(err) != output.CodeLocalIO || !strings.Contains(err.Error(), "spell the path as the earlier download did") {
+		t.Fatalf("the saved file spelled another way: %v", err)
+	}
+	if len(h.reqs) != 2 {
+		t.Errorf("%d requests, want 2: the refused one sends none", len(h.reqs))
 	}
 }
 
-// On a volume without hard links each file is copied into place: it still
-// replaces nothing, and a warning says it was visible while copied.
-func TestDownloadOnAVolumeWithoutHardLinks(t *testing.T) {
-	old := link
-	t.Cleanup(func() { link = old })
-	link = func(string, string) error { return &os.LinkError{Op: "link", Err: errors.ErrUnsupported} }
-
+// A file saved under one Unicode form, asked for under another that the
+// volume takes for the same name, is refused rather than replaced.
+func TestDownloadRefusesAnotherUnicodeFormOfASavedName(t *testing.T) {
+	dir := outDir(t)
+	os.MkdirAll(dir, 0o755)
+	composed, decomposed := filepath.Join(dir, "caf\u00e9.glb"), filepath.Join(dir, "cafe\u0301.glb")
+	os.WriteFile(composed, nil, 0o644)
+	if _, err := os.Lstat(decomposed); err != nil {
+		t.Skip("this volume keeps the two forms apart")
+	}
+	os.Remove(composed)
 	h := newFileHost(t)
 	h.set("/o/model.glb", served{body: glbBody})
-	dir := outDir(t)
 	task := h.task(`{"id":"t","output":{"model_urls":{"glb":"https://f.test/o/model.glb"}}}`)
-	d, warnings, err := Download(t.Context(), Request{Task: task, Output: dir})
-	if err != nil || d.State != StateCompleted {
-		t.Fatalf("%v, %+v", err, d)
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: composed}); err != nil {
+		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(d.Files[0].Path); !bytes.Equal(b, glbBody) {
-		t.Errorf("model.glb holds %q", b)
-	}
-	var inPlace int
-	for _, w := range warnings {
-		if w.Code == "written_in_place" {
-			inPlace++
-		}
-	}
-	if inPlace != 2 {
-		t.Errorf("warnings = %v, want one for the file and one for the sidecar", warnings)
-	}
-	if left := tempFiles(t, dir); len(left) > 0 {
-		t.Errorf("temporary files left: %q", left)
-	}
-	// Still exclusive: a file that is there is not replaced.
-	os.Remove(filepath.Join(dir, "meta.json"))
-	os.WriteFile(filepath.Join(dir, "model.glb"), []byte("mine"), 0o644)
-	if _, _, err := Download(t.Context(), Request{Task: task, Output: dir}); codeOf(err) != output.CodeLocalIO {
-		t.Errorf("over a file it did not save: %v", err)
-	}
-}
-
-// A task without files saves its sidecar, under a file path as under a
-// directory.
-func TestDownloadOfATaskWithoutFiles(t *testing.T) {
-	for _, out := range []string{"report.json", "report"} {
-		dir := outDir(t)
-		d, warnings, err := Download(t.Context(), Request{Task: json.RawMessage(analyze), Output: filepath.Join(dir, out)})
-		if err != nil || d.State != StateCompleted || len(d.Files) != 0 || d.MetadataPath == nil {
-			t.Fatalf("-o %s: %v, %+v", out, err, d)
-		}
-		if len(warnings) != 1 || warnings[0].Code != "no_files" {
-			t.Errorf("-o %s: warnings = %v", out, warnings)
-		}
-		want := map[string]string{"report.json": "report_meta.json", "report": "meta.json"}[out]
-		if filepath.Base(*d.MetadataPath) != want {
-			t.Errorf("-o %s: sidecar %s, want %s", out, *d.MetadataPath, want)
-		}
-	}
-}
-
-// Without hard links, publishing still never replaces a file that appeared
-// after the download checked its paths.
-func TestPublishWithoutHardLinksReplacesNothing(t *testing.T) {
-	old := link
-	t.Cleanup(func() { link = old })
-	link = func(string, string) error { return &os.LinkError{Op: "link", Err: errors.ErrUnsupported} }
-	dir := t.TempDir()
-	target := filepath.Join(dir, "model.glb")
-	os.WriteFile(target, []byte("mine"), 0o644)
-	tmp := filepath.Join(dir, ".model.glb.1.tmp")
-	os.WriteFile(tmp, glbBody, 0o644)
-	if _, err := publish(tmp, target, false); codeOf(err) != output.CodeLocalIO {
-		t.Fatalf("publish over an existing file: %v", err)
-	}
-	if b, _ := os.ReadFile(target); string(b) != "mine" {
-		t.Errorf("the file there now holds %q", b)
-	}
-	if _, err := os.Stat(tmp); err == nil {
-		t.Error("the temporary file was left")
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: decomposed}); codeOf(err) != output.CodeLocalIO {
+		t.Errorf("the other form: %v, want a refusal", err)
 	}
 }
 
@@ -834,5 +785,123 @@ func TestDownloadStopsAtACorrectedNameThatIsALink(t *testing.T) {
 	e, ok := errors.AsType[*output.Error](err)
 	if !ok || e.Recovery == nil || e.Recovery.Action != "choose_path" || filepath.Base(d.Files[0].Path) != "picture.png" {
 		t.Fatalf("error %#v, files %+v", err, d.Files)
+	}
+}
+
+// A path a concrete failure says is taken keeps that failure's recovery:
+// another download's sidecar landing first, or a directory now at a
+// corrected name an earlier download listed.
+func TestRecoveryFollowsTheFailure(t *testing.T) {
+	old := writeSidecarFile
+	t.Cleanup(func() { writeSidecarFile = old })
+	writeSidecarFile = func(path string, b []byte, replace bool) (bool, error) {
+		os.WriteFile(path, []byte(`{"task":{"id":"another"}}`), 0o644)
+		return old(path, b, replace)
+	}
+	dir := outDir(t)
+	_, _, err := Download(t.Context(), Request{Task: json.RawMessage(analyze), Output: filepath.Join(dir, "report.json"), Rerun: "again"})
+	if e, ok := errors.AsType[*output.Error](err); !ok || e.Recovery == nil || e.Recovery.Action != "choose_path" {
+		t.Errorf("a sidecar that landed first: %#v, want choose_path", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "report_meta.json")); !strings.Contains(string(b), "another") {
+		t.Error("the other download's sidecar was replaced")
+	}
+	writeSidecarFile = old
+
+	h := newFileHost(t)
+	h.set("/u/image_0", served{contentType: "image/png", body: pngBytes(t)})
+	task := h.task(`{"id":"t","output":{"image_urls":["https://f.test/u/image_0"]}}`)
+	dir = outDir(t)
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: filepath.Join(dir, "picture.webp")}); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(dir, "picture.png"))
+	os.Mkdir(filepath.Join(dir, "picture.png"), 0o755)
+	d, _, err := Download(t.Context(), Request{Task: task, Output: filepath.Join(dir, "picture.webp"), Rerun: "again"})
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok || e.Recovery == nil || e.Recovery.Action != "choose_path" || filepath.Base(d.Files[0].Path) != "picture.png" {
+		t.Fatalf("a directory at the listed corrected name: %#v, files %+v", err, d.Files)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "picture.png")); err != nil || !fi.IsDir() {
+		t.Error("the directory was replaced")
+	}
+}
+
+// On a volume without hard links each file is copied into place: it still
+// replaces nothing, and a warning says it was visible while copied.
+func TestDownloadOnAVolumeWithoutHardLinks(t *testing.T) {
+	old := link
+	t.Cleanup(func() { link = old })
+	link = func(string, string) error { return &os.LinkError{Op: "link", Err: errors.ErrUnsupported} }
+
+	h := newFileHost(t)
+	h.set("/o/model.glb", served{body: glbBody})
+	dir := outDir(t)
+	task := h.task(`{"id":"t","output":{"model_urls":{"glb":"https://f.test/o/model.glb"}}}`)
+	d, warnings, err := Download(t.Context(), Request{Task: task, Output: dir})
+	if err != nil || d.State != StateCompleted {
+		t.Fatalf("%v, %+v", err, d)
+	}
+	if b, _ := os.ReadFile(d.Files[0].Path); !bytes.Equal(b, glbBody) {
+		t.Errorf("model.glb holds %q", b)
+	}
+	var inPlace int
+	for _, w := range warnings {
+		if w.Code == "written_in_place" {
+			inPlace++
+		}
+	}
+	if inPlace != 2 {
+		t.Errorf("warnings = %v, want one for the file and one for the sidecar", warnings)
+	}
+	if left := tempFiles(t, dir); len(left) > 0 {
+		t.Errorf("temporary files left: %q", left)
+	}
+	// Still exclusive: a file that is there is not replaced.
+	os.Remove(filepath.Join(dir, "meta.json"))
+	os.WriteFile(filepath.Join(dir, "model.glb"), []byte("mine"), 0o644)
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: dir}); codeOf(err) != output.CodeLocalIO {
+		t.Errorf("over a file it did not save: %v", err)
+	}
+}
+
+// A task without files saves its sidecar, under a file path as under a
+// directory.
+func TestDownloadOfATaskWithoutFiles(t *testing.T) {
+	for _, out := range []string{"report.json", "report"} {
+		dir := outDir(t)
+		d, warnings, err := Download(t.Context(), Request{Task: json.RawMessage(analyze), Output: filepath.Join(dir, out)})
+		if err != nil || d.State != StateCompleted || len(d.Files) != 0 || d.MetadataPath == nil {
+			t.Fatalf("-o %s: %v, %+v", out, err, d)
+		}
+		if len(warnings) != 1 || warnings[0].Code != "no_files" {
+			t.Errorf("-o %s: warnings = %v", out, warnings)
+		}
+		want := map[string]string{"report.json": "report_meta.json", "report": "meta.json"}[out]
+		if filepath.Base(*d.MetadataPath) != want {
+			t.Errorf("-o %s: sidecar %s, want %s", out, *d.MetadataPath, want)
+		}
+	}
+}
+
+// Without hard links, publishing still never replaces a file that appeared
+// after the download checked its paths.
+func TestPublishWithoutHardLinksReplacesNothing(t *testing.T) {
+	old := link
+	t.Cleanup(func() { link = old })
+	link = func(string, string) error { return &os.LinkError{Op: "link", Err: errors.ErrUnsupported} }
+	dir := t.TempDir()
+	target := filepath.Join(dir, "model.glb")
+	os.WriteFile(target, []byte("mine"), 0o644)
+	tmp := filepath.Join(dir, ".model.glb.1.tmp")
+	os.WriteFile(tmp, glbBody, 0o644)
+	if _, err := publish(tmp, target, false); codeOf(err) != output.CodeLocalIO {
+		t.Fatalf("publish over an existing file: %v", err)
+	}
+	if b, _ := os.ReadFile(target); string(b) != "mine" {
+		t.Errorf("the file there now holds %q", b)
+	}
+	if _, err := os.Stat(tmp); err == nil {
+		t.Error("the temporary file was left")
 	}
 }

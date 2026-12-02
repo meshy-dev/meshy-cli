@@ -48,7 +48,11 @@ func publish(tmp, target string, replace bool) (inPlace bool, err error) {
 	defer os.Remove(tmp)
 	if replace {
 		if fi, err := os.Lstat(target); err == nil && !fi.Mode().IsRegular() {
-			return false, output.Errorf(output.CodeLocalIO, "refusing to replace %s: it is not a regular file", target)
+			return false, &output.Error{
+				Code:     output.CodeLocalIO,
+				Message:  "refusing to replace " + target + ": it is not a regular file",
+				Recovery: &output.Recovery{Action: "choose_path"},
+			}
 		}
 		if err := os.Rename(tmp, target); err != nil {
 			return false, pathError("write", target, err)

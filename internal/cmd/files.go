@@ -134,7 +134,8 @@ func newDownloadCommand() *cobra.Command {
 			"-o names a directory, or, ending in an extension, one file. Next to the files goes a sidecar\n" +
 			"(meta.json, or <name>_meta.json beside one file) with the task and the files saved. An existing\n" +
 			"file is never overwritten, except one the sidecar there says an earlier download of the same task\n" +
-			"saved: running the same download again replaces those and fetches the rest. A task without files\n" +
+			"saved under that name: running the same download again (with -o spelled as before) replaces\n" +
+			"those and fetches the rest. A task without files\n" +
 			"(a check's verdict) saves only the sidecar. With --workspace,\n" +
 			"every file must be inside it. Files are fetched from the links in the task, without any Meshy\n" +
 			"credential.\n\n" +
@@ -142,7 +143,8 @@ func newDownloadCommand() *cobra.Command {
 			"not finished yet; 11 when a path is refused; and the file host's class when a transfer fails\n" +
 			"(7 network, 5 not found, 4 a link that expired). The files saved before a failure stay. The\n" +
 			"error's recovery is the same download again when that would work; when a file is in the way, or\n" +
-			"the sidecar could not be written, it is choose_path: delete those files or pick another -o.",
+			"the sidecar could not be written and a file this download saved is in no sidecar, it is\n" +
+			"choose_path: delete those files or pick another -o.",
 		Example: "  meshy download 0193… -o ./out\n" +
 			"  meshy download 0193… -o car.glb\n" +
 			"  meshy download 0193… --list\n" +
