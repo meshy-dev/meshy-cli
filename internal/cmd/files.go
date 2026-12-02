@@ -63,6 +63,18 @@ func (s saveFiles) rerun(inv *Invocation, id string) string {
 	if s.download {
 		words = []string{"meshy", "download", id}
 	}
+	return strings.Join(append(words, s.flags(inv)...), " ")
+}
+
+// resume is the command that waits for the task and then saves its files
+// as this run would have: tasks wait with the same -o.
+func (s saveFiles) resume(inv *Invocation, id string) string {
+	return strings.Join(append([]string{"meshy", "tasks", "wait", id}, s.flags(inv)...), " ")
+}
+
+// flags are -o and the flags that go with it, as a printed command needs
+// them.
+func (s saveFiles) flags(inv *Invocation) []string {
 	out, err := filepath.Abs(s.output)
 	if err != nil {
 		out = s.output
@@ -72,7 +84,7 @@ func (s saveFiles) rerun(inv *Invocation, id string) string {
 	if !files.LooksLikeFile(s.output) && files.LooksLikeFile(out) {
 		out += "/"
 	}
-	words = append(words, "-o", files.ShellWord(out))
+	words := []string{"-o", files.ShellWord(out)}
 	for _, k := range s.keys {
 		words = append(words, "--asset", files.ShellWord(k))
 	}
@@ -82,7 +94,23 @@ func (s saveFiles) rerun(inv *Invocation, id string) string {
 	if ws := inv.Globals.Workspace; ws != "" {
 		words = append(words, "--workspace", files.ShellWord(absPath(ws)))
 	}
-	return strings.Join(append(words, credentialFlags(inv)...), " ")
+	return append(words, credentialFlags(inv)...)
+}
+
+// waitCommand is the command that picks a task up: with -o, the one that
+// also saves its files.
+func waitCommand(inv *Invocation, id string, save *saveFiles) string {
+	if save != nil {
+		return save.resume(inv, id)
+	}
+	return nextFor(id).Wait
+}
+
+// nextWith is nextFor, its wait command saving the files when -o was given.
+func nextWith(inv *Invocation, id string, save *saveFiles) *nextCommands {
+	n := nextFor(id)
+	n.Wait = waitCommand(inv, id, save)
+	return n
 }
 
 // credentialFlags are the flags that chose this run's credential, for a
@@ -116,9 +144,10 @@ func saveFailed(err error, id string, result any) *output.Error {
 }
 
 // notReady is the warning of -o on a task that has not succeeded.
-func notReady(id, status string) output.Warning {
+func notReady(inv *Invocation, id, status string, save saveFiles) output.Warning {
 	return output.Warning{Code: "task_not_ready", Message: fmt.Sprintf(
-		"task %s is %s, so it has no files to save; once it SUCCEEDS run meshy tasks get %s -o again, or meshy tasks wait %s -o to wait for it", id, status, id, id)}
+		"task %s is %s, so it has no files to save; once it SUCCEEDS run %s, or run %s to wait for it and save them",
+		id, status, save.rerun(inv, id), save.resume(inv, id))}
 }
 
 func newDownloadCommand() *cobra.Command {
@@ -135,7 +164,9 @@ func newDownloadCommand() *cobra.Command {
 			"(meta.json, or <name>_meta.json beside one file) with the task and the files saved. An existing\n" +
 			"file is never overwritten, except one the sidecar there says an earlier download of the same task\n" +
 			"saved under that name: running the same download again (with -o spelled as before) replaces\n" +
-			"those and fetches the rest. A task without files\n" +
+			"those and fetches the rest. Run one download at a time into a directory, and leave it (and\n" +
+			"--workspace) in place while it runs: paths are checked before each write, not locked. A task\n" +
+			"without files\n" +
 			"(a check's verdict) saves only the sidecar. With --workspace,\n" +
 			"every file must be inside it. Files are fetched from the links in the task, without any Meshy\n" +
 			"credential.\n\n" +

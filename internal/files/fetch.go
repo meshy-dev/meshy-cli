@@ -91,7 +91,11 @@ var errIdle = errors.New("idle")
 
 // fetch transfers rawURL into a temporary file beside target. Any failure
 // removes the temporary file.
-func fetch(ctx context.Context, client *http.Client, rawURL, target string) (*fetched, error) {
+//
+// beforeWrite runs once the response has arrived, before the temporary file
+// is created: the wait for the response may be long, and the paths are
+// checked again after it.
+func fetch(ctx context.Context, client *http.Client, rawURL, target string, beforeWrite func() error) (*fetched, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		// The parse error quotes the link, signature and all.
@@ -139,6 +143,9 @@ func fetch(ctx context.Context, client *http.Client, rawURL, target string) (*fe
 		return nil, output.Errorf(output.CodeLocalIO, "%s is %d bytes, more than the CLI saves (%d)", where, resp.ContentLength, maxAssetBytes)
 	}
 
+	if err := beforeWrite(); err != nil {
+		return nil, err
+	}
 	f, err := createTemp(target)
 	if err != nil {
 		return nil, err

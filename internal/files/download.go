@@ -351,10 +351,18 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 // saves the FBX); else the only selected file, when its format is unknown
 // or an image the path's format can be converted to.
 func (r Request) pickOne(taskID, out string, assets, selected []Asset, skipped []Skip) (Asset, error) {
-	if len(r.Keys) == 1 {
-		return selected[0], nil
-	}
 	ext := extOf(out)
+	if len(r.Keys) == 1 {
+		// A model or other file in a known format is saved as it is, so
+		// the path must name that format; an image can still be converted
+		// or have its extension corrected.
+		a := selected[0]
+		if a.Format != "" && !imageLike(a) && !sameFormat(a.Format, ext) {
+			return Asset{}, output.Errorf(output.CodeUsage, "%s is a .%s file, and %s asks for .%s; give a path ending in .%s, or a directory",
+				a.Key, a.Format, r.Output, ext, a.Format)
+		}
+		return a, nil
+	}
 	if len(r.Keys) == 0 && !r.All {
 		matches := func(a Asset) bool { return a.Format != "" && sameFormat(a.Format, ext) }
 		var direct []Asset
@@ -491,6 +499,9 @@ func (p *plan) writeSidecar(task json.RawMessage, files []File) ([]output.Warnin
 	if err != nil {
 		return nil, err
 	}
+	if _, err := within(p.sidecar, p.root, "the sidecar"); err != nil {
+		return nil, err
+	}
 	inPlace, err := writeSidecarFile(p.sidecar, append(b, '\n'), p.earlier != nil)
 	if inPlace {
 		return []output.Warning{writtenInPlace(p.sidecar)}, err
@@ -527,8 +538,18 @@ func (p *plan) save(ctx context.Context, client *http.Client, j job) (*File, []o
 	if ctx.Err() != nil {
 		return failed, nil, &output.Error{Code: output.CodeInterrupted, Message: "interrupted before this file was fetched", Err: ctx.Err()}
 	}
-	got, err := fetch(ctx, client, j.asset.URL, j.target)
+	// The paths were checked before the first request; a download takes a
+	// while, so they are checked again right before each write.
+	recheck := func(path string) error {
+		_, err := within(path, p.root, "the file")
+		return err
+	}
+	got, err := fetch(ctx, client, j.asset.URL, j.target, func() error { return recheck(j.target) })
 	if err != nil {
+		return failed, nil, err
+	}
+	if err := recheck(j.target); err != nil {
+		os.Remove(got.tmp)
 		return failed, nil, err
 	}
 	tmp := got.tmp

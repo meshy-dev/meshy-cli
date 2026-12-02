@@ -152,7 +152,7 @@ func waitForTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred cr
 		Wait:       waitInfo{TimedOut: res.TimedOut, ElapsedSeconds: elapsedSeconds(start), Polls: res.Polls},
 	}
 	if res.Task == nil || !res.Task.Terminal() {
-		view.Next = nextFor(id)
+		view.Next = nextWith(inv, id, save)
 	}
 	var warnings []output.Warning
 	if res.FailedPolls > 0 {
@@ -164,7 +164,7 @@ func waitForTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred cr
 			Message: fmt.Sprintf("%d status request(s) failed and were retried at the next poll (last: %s)", res.FailedPolls, last.Message),
 		})
 	}
-	resume := &output.Recovery{Action: "wait", Command: nextFor(id).Wait}
+	resume := &output.Recovery{Action: "wait", Command: waitCommand(inv, id, save)}
 	fail := func(e *output.Error) (any, []output.Warning, error) {
 		e.Result = view
 		e.Warnings = append(warnings, e.Warnings...)
@@ -345,9 +345,9 @@ func followTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred cre
 	})
 	view := &streamResult{TaskID: id, Task: res.Task, Stream: streamInfo{Events: res.Events, Ended: res.End, ElapsedSeconds: elapsedSeconds(start)}}
 	if res.Task == nil || !res.Task.Terminal() {
-		view.Next = nextFor(id)
+		view.Next = nextWith(inv, id, save)
 	}
-	resume := &output.Recovery{Action: "wait", Command: nextFor(id).Wait}
+	resume := &output.Recovery{Action: "wait", Command: waitCommand(inv, id, save)}
 	fail := func(e *output.Error) (any, []output.Warning, error) {
 		e.Result = view
 		e.Warnings = append(warnings, e.Warnings...)
@@ -436,7 +436,7 @@ func saveGot(ctx context.Context, inv *Invocation, r taskResult, id string, save
 	}
 	if t.Status != "SUCCEEDED" {
 		r.Downloads = files.NotReady()
-		return r, append(warnings, notReady(id, t.Status)), nil
+		return r, append(warnings, notReady(inv, id, t.Status, save)), nil
 	}
 	d, more, err := save.run(ctx, inv, t.Raw, id)
 	r.Downloads = d
@@ -530,8 +530,8 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, resul
 		// The task exists: keep its id, the submission and the commands
 		// that pick it up, so that nobody creates it again.
 		e := output.Classify(err)
-		e.Message += fmt.Sprintf(" (task %s was created and keeps running; `meshy tasks wait %s` waits for it)", id, id)
-		e.Result = &waitResult{TaskID: id, Submission: &sub, Next: nextFor(id)}
+		e.Message += fmt.Sprintf(" (task %s was created and keeps running; `%s` waits for it)", id, waitCommand(inv, id, save))
+		e.Result = &waitResult{TaskID: id, Submission: &sub, Next: nextWith(inv, id, save)}
 		e.Warnings = append(warnings, e.Warnings...)
 		return nil, nil, e
 	}

@@ -31,11 +31,12 @@ func TestShellWord(t *testing.T) {
 	cases := []pair{
 		{"/tmp/out", "/tmp/out", "/tmp/out"},
 		{"model_urls.glb", "model_urls.glb", "model_urls.glb"},
-		{"/tmp/out dir/模型", "'/tmp/out dir/模型'", `"/tmp/out dir/模型"`},
+		{"/tmp/out dir/模型", "'/tmp/out dir/模型'", "'/tmp/out dir/模型'"},
 		{`C:\Users\me\out`, `'C:\Users\me\out'`, `C:\Users\me\out`},
-		{`C:\Users\me\out dir`, `'C:\Users\me\out dir'`, `"C:\Users\me\out dir"`},
-		{"it's", `'it'\''s'`, `"it's"`},
-		{`say "hi"`, `'say "hi"'`, `"say ""hi"""`},
+		{`C:\Users\me\out dir`, `'C:\Users\me\out dir'`, `'C:\Users\me\out dir'`},
+		{`C:\$Recycle\a,b`, `'C:\$Recycle\a,b'`, `'C:\$Recycle\a,b'`},
+		{"it's", `'it'\''s'`, `'it''s'`},
+		{`say "hi"`, `'say "hi"'`, `'say "hi"'`},
 	}
 	for _, c := range cases {
 		want := c.posix

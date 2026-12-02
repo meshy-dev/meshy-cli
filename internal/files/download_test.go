@@ -29,6 +29,8 @@ type served struct {
 	body        []byte
 	// stall sends the headers and then nothing until the request ends.
 	stall bool
+	// midway, when set, runs after half the body was sent.
+	midway func()
 }
 
 // fileHost is a mock of the host a task's links point at.
@@ -39,6 +41,8 @@ type fileHost struct {
 	reqs  []*http.Request
 	// stalled is closed when a stalling answer has sent its headers.
 	stalled chan struct{}
+	// before, when set, runs before each answer.
+	before func()
 }
 
 func newFileHost(t *testing.T) *fileHost {
@@ -48,7 +52,11 @@ func newFileHost(t *testing.T) *fileHost {
 		h.mu.Lock()
 		h.reqs = append(h.reqs, r.Clone(context.Background()))
 		f, ok := h.files[r.URL.Path]
+		before := h.before
 		h.mu.Unlock()
+		if before != nil {
+			before()
+		}
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -64,6 +72,13 @@ func newFileHost(t *testing.T) *fileHost {
 			w.(http.Flusher).Flush()
 			h.stalled <- struct{}{}
 			<-r.Context().Done()
+			return
+		}
+		if f.midway != nil {
+			w.Write(f.body[:len(f.body)/2])
+			w.(http.Flusher).Flush()
+			f.midway()
+			w.Write(f.body[len(f.body)/2:])
 			return
 		}
 		w.Write(f.body)

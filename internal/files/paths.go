@@ -166,18 +166,19 @@ func stripExt(p string) string { return strings.TrimSuffix(p, filepath.Ext(p)) }
 
 var (
 	plainWord        = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
-	plainWindowsWord = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,\\-]+$`)
+	plainWindowsWord = regexp.MustCompile(`^[A-Za-z0-9_./:\\-]+$`)
 )
 
 // ShellWord quotes s for a command line the user can paste: as is when it
-// holds only characters no shell treats specially, otherwise in double
-// quotes on Windows and single quotes elsewhere.
+// holds only characters the shell leaves alone, otherwise in single quotes,
+// which take everything literally. On Windows the shell is PowerShell, where
+// a quote inside single quotes is doubled; elsewhere it is a POSIX shell.
 func ShellWord(s string) string {
 	if filepath.Separator == '\\' {
 		if s != "" && plainWindowsWord.MatchString(s) {
 			return s
 		}
-		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+		return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 	}
 	if s != "" && plainWord.MatchString(s) {
 		return s

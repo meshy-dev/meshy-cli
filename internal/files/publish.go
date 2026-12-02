@@ -1,6 +1,8 @@
 package files
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
@@ -11,20 +13,26 @@ import (
 )
 
 // createTemp creates an empty temporary file beside target, so publishing it
-// is a rename or a link within one file system.
+// is a rename or a link within one file system. Its mode is 0666 less the
+// umask, as a file any program saves: a model has to be readable by the
+// slicer or engine that opens it, and a user who keeps files private has a
+// umask that says so.
 func createTemp(target string) (*os.File, error) {
-	f, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*.tmp")
-	if err != nil {
-		return nil, pathError("create a file in", filepath.Dir(target), err)
+	dir := filepath.Dir(target)
+	for range 100 {
+		var b [6]byte
+		_, _ = rand.Read(b[:])
+		name := filepath.Join(dir, "."+filepath.Base(target)+"."+hex.EncodeToString(b[:])+".tmp")
+		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return nil, pathError("create a file in", dir, err)
+		}
+		return f, nil
 	}
-	// A saved model is not a secret, and slicers and engines running as
-	// another user must be able to read it.
-	if err := f.Chmod(0o644); err != nil {
-		f.Close()
-		os.Remove(f.Name())
-		return nil, pathError("create a file in", filepath.Dir(target), err)
-	}
-	return f, nil
+	return nil, output.Errorf(output.CodeLocalIO, "cannot create a temporary file in %s", dir)
 }
 
 // errExists is the error of a publish that found the target taken.
@@ -66,7 +74,7 @@ func publish(tmp, target string, replace bool) (inPlace bool, err error) {
 	case errors.Is(err, fs.ErrExist):
 		return false, refuseExisting(target)
 	}
-	dst, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	dst, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if errors.Is(err, fs.ErrExist) {
 		return false, refuseExisting(target)
 	}

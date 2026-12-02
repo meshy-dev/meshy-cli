@@ -189,40 +189,37 @@ func TestTasksWaitSaveFailureAndItsRecovery(t *testing.T) {
 	}
 }
 
-// splitCommand splits a command line the way a shell would, for the quoting
-// ShellWord writes.
+// splitCommand splits a command line the way the shell ShellWord writes for
+// would: single quotes take everything literally; inside them a POSIX shell
+// writes a quote as '\” and PowerShell as ”.
 func splitCommand(t *testing.T, s string) []string {
 	t.Helper()
 	var words []string
 	var cur strings.Builder
-	in := false
+	quoted, started := false, false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
-		case c == ' ' && !in:
-			if cur.Len() > 0 {
+		case c == ' ' && !quoted:
+			if started {
 				words = append(words, cur.String())
 				cur.Reset()
+				started = false
 			}
-		case c == '\'' && filepath.Separator == '/':
-			in = !in
-			if !in && strings.HasPrefix(s[i:], `'\''`) {
-				cur.WriteByte('\'')
-				i += 2
-				in = true
-			}
-		case c == '"' && filepath.Separator == '\\':
-			if in && i+1 < len(s) && s[i+1] == '"' {
-				cur.WriteByte('"')
-				i++
-				continue
-			}
-			in = !in
+		case c == '\'' && quoted && filepath.Separator == '\\' && i+1 < len(s) && s[i+1] == '\'':
+			cur.WriteByte('\'')
+			i++
+		case c == '\'' && quoted && filepath.Separator == '/' && strings.HasPrefix(s[i:], `'\''`):
+			cur.WriteByte('\'')
+			i += 3
+		case c == '\'':
+			quoted, started = !quoted, true
 		default:
 			cur.WriteByte(c)
+			started = true
 		}
 	}
-	if cur.Len() > 0 {
+	if started {
 		words = append(words, cur.String())
 	}
 	return words
@@ -468,5 +465,78 @@ func TestCreateWaitSavesAVerdict(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(dir, "check_meta.json"))
 	if err != nil || !strings.Contains(string(b), `"riggable": true`) {
 		t.Errorf("sidecar: %v\n%s", err, b)
+	}
+}
+
+// A replay of a recorded --operation-id with -o sends no second create and
+// saves the files again where the first run saved them.
+func TestCreateReplaySavesAgain(t *testing.T) {
+	h := newFileHost(t)
+	task := h.task("SUCCEEDED", "rig", `{"rigged_character_glb_url":"https://f.test/f/rigged.glb"}`)
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, strings.Replace(task, `"SUCCEEDED"`, `"PENDING"`, 1))
+		case r.Method == http.MethodGet:
+			io.WriteString(w, task)
+		}
+	})
+	env := a.env(t)
+	dir := outDir(t)
+	args := []string{"rigging", "create", "--model-url", "https://h.test/m.glb", "--operation-id", "rig-1", "--wait", "-o", dir, "--format", "json"}
+	for run := 1; run <= 2; run++ {
+		r := runEnv(t, env, args...)
+		if r.code != 0 || field(r.envelope(t), "result.downloads.state") != "completed" || field(r.envelope(t), "result.task_id") != fileTaskID {
+			t.Fatalf("run %d: exit %d\n%s", run, r.code, r.stdout)
+		}
+	}
+	posts := 0
+	for _, req := range a.requests() {
+		if strings.HasPrefix(req, "POST ") {
+			posts++
+		}
+	}
+	if posts != 1 {
+		t.Errorf("%d creates sent, want 1", posts)
+	}
+}
+
+// --asset names one file: a file path in another format is refused before
+// anything is fetched.
+func TestDownloadAssetToAPathOfAnotherFormat(t *testing.T) {
+	h := newFileHost(t)
+	task := h.task("SUCCEEDED", "rig", `{"rigged_character_glb_url":"https://f.test/f/rigged.glb","rigged_character_fbx_url":"https://f.test/f/rigged.fbx"}`)
+	a := taskAPI(t, &task)
+	r := runEnv(t, a.env(t), "download", fileTaskID, "--asset", "rigged_character_fbx_url", "-o", filepath.Join(outDir(t), "hero.glb"), "--format", "json")
+	if r.code != 2 || len(h.auth) != 0 {
+		t.Errorf("exit %d after %d file requests, want 2 after none\n%s", r.code, len(h.auth), r.stdout)
+	}
+}
+
+// A wait that ends before the task does gives a command that waits and
+// then saves the files, as the -o run would have.
+func TestWaitTimeoutResumesTheSave(t *testing.T) {
+	h := newFileHost(t)
+	task := h.task("IN_PROGRESS", "image-to-3d", "null")
+	a := taskAPI(t, &task)
+	env := a.env(t)
+	dir := outDir(t)
+	r := runEnv(t, env, "tasks", "wait", fileTaskID, "--timeout", "0", "-o", dir, "--format", "json")
+	if r.code != 8 {
+		t.Fatalf("exit %d, want 8\n%s", r.code, r.stdout)
+	}
+	command := field(r.envelope(t), "error.recovery.command").(string)
+	if next := field(r.envelope(t), "result.next.wait"); next != command {
+		t.Errorf("next.wait %v, recovery %q", next, command)
+	}
+	words := splitCommand(t, command)
+	if !slices.Contains(words, "-o") {
+		t.Fatalf("recovery command %q does not save", command)
+	}
+	task = h.task("SUCCEEDED", "image-to-3d", modelOutput)
+	r = runEnv(t, env, append(words[1:], "--format", "json")...)
+	if got := savedNames(t, r.envelope(t)); r.code != 0 || !slices.Equal(got, []string{"model.glb", "thumbnail.png"}) {
+		t.Fatalf("%s: exit %d, saved %q", command, r.code, got)
 	}
 }
