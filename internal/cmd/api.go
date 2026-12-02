@@ -81,13 +81,13 @@ func runAPI(ctx context.Context, inv *Invocation, method, path, data string, has
 	resp, err := x.Do(ctx, cred, call)
 	if err != nil {
 		if se, ok := errors.AsType[*exec.SendError](err); ok && se.Sent && method == "POST" {
-			return nil, nil, unknownPost(call, err, 0)
+			return nil, nil, unknownPost(inv, call, err, 0)
 		}
 		return nil, nil, exec.Failure(call, err)
 	}
 	if resp.Status < 200 || resp.Status > 299 {
 		if method == "POST" && (resp.Status < 400 || resp.Status > 499) {
-			e := unknownPost(call, nil, resp.Status)
+			e := unknownPost(inv, call, nil, resp.Status)
 			e.Details = exec.ResponseError(call, resp, cred, exec.TypedRoute).Details
 			return nil, nil, e
 		}
@@ -105,8 +105,9 @@ func runAPI(ctx context.Context, inv *Invocation, method, path, data string, has
 }
 
 // unknownPost is the error of a POST sent through meshy api whose outcome is
-// not known.
-func unknownPost(call exec.Call, cause error, status int) *output.Error {
+// not known. The list it points at is read with the run's credential.
+func unknownPost(inv *Invocation, call exec.Call, cause error, status int) *output.Error {
+	list := strings.Join(append([]string{"meshy tasks list"}, credentialFlags(inv)...), " ")
 	reason := fmt.Sprintf("HTTP %d", status)
 	if cause != nil {
 		reason = cause.Error()
@@ -115,8 +116,8 @@ func unknownPost(call exec.Call, cause error, status int) *output.Error {
 		Code:       output.CodeSubmissionUnknown,
 		Message:    fmt.Sprintf("%s %s was sent but its outcome is unknown (%s); it may have created a task", call.Method, call.Path, reason),
 		HTTPStatus: status,
-		Recovery:   &output.Recovery{Action: "reconcile", Command: "meshy tasks list"},
-		Hint:       "Check meshy tasks list for a task created just now before sending the request again.",
+		Recovery:   &output.Recovery{Action: "reconcile", Command: list},
+		Hint:       "Check " + list + " for a task created just now before sending the request again.",
 		Err:        cause,
 	}
 	if cause != nil && errors.Is(cause, context.Canceled) {
