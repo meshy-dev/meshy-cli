@@ -36,6 +36,7 @@ func TestShellWord(t *testing.T) {
 		{`C:\Users\me\out dir`, `'C:\Users\me\out dir'`, `'C:\Users\me\out dir'`},
 		{`C:\$Recycle\a,b`, `'C:\$Recycle\a,b'`, `'C:\$Recycle\a,b'`},
 		{"it's", `'it'\''s'`, `'it''s'`},
+		{"C:\\Client\u2019s files", "'C:\\Client\u2019s files'", "'C:\\Client\u2019\u2019s files'"},
 		{`say "hi"`, `'say "hi"'`, `'say "hi"'`},
 	}
 	for _, c := range cases {

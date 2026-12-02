@@ -43,7 +43,7 @@ type createdTask struct {
 // the API refuses a 401 before it creates anything. When the outcome cannot be
 // known (no response once the request was written, a 5xx, a 3xx, or a 2xx
 // without a task id) the error is submission_unknown, exit 10.
-func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cred credential.Credential, operationID string) (any, []output.Warning, error) {
+func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cred credential.Credential, operationID string, beforeSubmit func() error) (any, []output.Warning, error) {
 	base, err := x.BaseURL()
 	if err != nil {
 		return nil, nil, err
@@ -107,6 +107,18 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 	}
 	if existing {
 		return replay(rec)
+	}
+	if beforeSubmit != nil {
+		if err := beforeSubmit(); err != nil {
+			// Nothing was sent: release the id this run just took, so the
+			// same --operation-id can submit once the cause is fixed.
+			if _, rerr := store.Resolve(id, "", true); rerr != nil {
+				if e, ok := errors.AsType[*output.Error](err); ok {
+					e.Warnings = append(e.Warnings, journalWarning(rerr))
+				}
+			}
+			return nil, nil, err
+		}
 	}
 
 	unknownState := func(reason string, resp *Response, cause error) error {

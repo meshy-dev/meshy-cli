@@ -251,14 +251,12 @@ func apiCommand(c *catalog.Command) *cobra.Command {
 				return nil, nil, output.Errorf(output.CodeUsage, "-o needs --wait: the files exist only once the task SUCCEEDED")
 			}
 			// A path that would be refused after the task is paid for is
-			// refused before the create instead. A replay of a recorded
-			// --operation-id creates nothing: its task's download decides
+			// refused before a new create is sent. A replay of a recorded
+			// --operation-id sends nothing, so the executor runs this only
+			// for a new submission; the replayed task's download decides
 			// what it may replace.
-			if !o.DryRun && !recorded(inv, o.OperationID) {
-				if err := files.Preflight(*save, inv.Globals.Workspace); err != nil {
-					return nil, nil, err
-				}
-			}
+			out := *save
+			o.BeforeSubmit = func() error { return files.Preflight(out, inv.Globals.Workspace) }
 		}
 		if err := files.InlineMedia(c, req.Body, o.DryRun); err != nil {
 			return nil, nil, err
@@ -280,20 +278,6 @@ func apiCommand(c *catalog.Command) *cobra.Command {
 	return cmd
 }
 
-// recorded reports whether the operations journal holds id, so that the
-// create replays it instead of sending a request.
-func recorded(inv *Invocation, id string) bool {
-	if id == "" {
-		return false
-	}
-	dir, err := operations.Dir(inv.Getenv)
-	if err != nil {
-		return false
-	}
-	rec, err := (&operations.Store{Root: dir}).Read(id)
-	return err == nil && rec != nil
-}
-
 // apiHelp is the usage line and long help of an API command.
 func apiHelp(c *catalog.Command) (use, long string) {
 	words := []string{c.Path[len(c.Path)-1]}
@@ -309,7 +293,7 @@ func apiHelp(c *catalog.Command) (use, long string) {
 	}
 	switch c.Billing {
 	case catalog.BillingMayCharge:
-		long += "\n\nBilling: may spend credits. A create that may have reached the API is not sent again."
+		long += "\n\nBilling: may spend credits. A create whose outcome is unknown, or that may have taken effect, is not sent again."
 	case catalog.BillingNone:
 		long += "\n\nBilling: spends no credits."
 	}

@@ -21,7 +21,7 @@ import (
 // parameter takes the name.
 const flagOutput = "output"
 
-const outputUsage = "save the task's files once it SUCCEEDED: in this directory, with a meta.json sidecar, or, for a path ending in an extension (car.glb), the one file of that format"
+const outputUsage = "save the task's files once it SUCCEEDED: in this directory, with a meta.json sidecar, or, for a path ending in an extension (car.glb), the one file of that format; run one download at a time into a directory and leave it in place while it runs"
 
 // assetClient fetches task files; nil is a client without any credential.
 // Tests replace it.
@@ -165,8 +165,8 @@ func newDownloadCommand() *cobra.Command {
 			"file is never overwritten, except one the sidecar there says an earlier download of the same task\n" +
 			"saved under that name: running the same download again (with -o spelled as before) replaces\n" +
 			"those and fetches the rest. Run one download at a time into a directory, and leave it (and\n" +
-			"--workspace) in place while it runs: paths are checked before each write, not locked. A task\n" +
-			"without files\n" +
+			"--workspace) in place while it runs: the paths are checked when it starts, when each file\n" +
+			"arrives and before the sidecar is written, not locked. A task without files\n" +
 			"(a check's verdict) saves only the sidecar. With --workspace,\n" +
 			"every file must be inside it. Files are fetched from the links in the task, without any Meshy\n" +
 			"credential.\n\n" +

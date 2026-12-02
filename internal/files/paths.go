@@ -169,6 +169,11 @@ var (
 	plainWindowsWord = regexp.MustCompile(`^[A-Za-z0-9_./:\\-]+$`)
 )
 
+// powerShellQuotes doubles each character PowerShell takes for a single
+// quote, the typographic ones included, so it stays literal inside a
+// single-quoted string.
+var powerShellQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")
+
 // ShellWord quotes s for a command line the user can paste: as is when it
 // holds only characters the shell leaves alone, otherwise in single quotes,
 // which take everything literally. On Windows the shell is PowerShell, where
@@ -178,7 +183,7 @@ func ShellWord(s string) string {
 		if s != "" && plainWindowsWord.MatchString(s) {
 			return s
 		}
-		return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+		return "'" + powerShellQuotes.Replace(s) + "'"
 	}
 	if s != "" && plainWord.MatchString(s) {
 		return s
