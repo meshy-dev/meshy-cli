@@ -40,6 +40,7 @@ commands:
   - auth status
   - tasks wait
   - download
+  - make
 
 # Per operation:
 #   billing: may-charge or none. Every create needs one, so a new create
