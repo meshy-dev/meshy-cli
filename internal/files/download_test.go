@@ -965,13 +965,37 @@ func TestPartialFailureKeepsTheSidecarsRecovery(t *testing.T) {
 	}
 	_, _, err := Download(t.Context(), Request{Task: h.task(glbOnly), Output: dir, Rerun: "again"})
 	e, ok := errors.AsType[*output.Error](err)
-	if !ok || e.HTTPStatus != 503 || e.Recovery == nil || e.Recovery.Action != "choose_path" {
-		t.Fatalf("error %#v, want the 503 with choose_path", err)
+	if !ok || e.Code != output.CodeNetwork || e.HTTPStatus != 503 || e.Recovery == nil || e.Recovery.Action != "choose_path" {
+		t.Fatalf("error %#v, want network, HTTP 503 and choose_path", err)
 	}
 	if !slices.ContainsFunc(e.Warnings, func(w output.Warning) bool { return w.Code == "sidecar_not_written" }) {
 		t.Errorf("warnings = %v, want sidecar_not_written", e.Warnings)
 	}
 	if fi, err := os.Stat(sidecar); err != nil || !fi.IsDir() {
 		t.Error("the directory at the sidecar's path was replaced")
+	}
+}
+
+// A sidecar write that fails without a recovery of its own (the disk is
+// full) leaves the rerun in place when every file this run saved is listed
+// already: the same download works once the disk has room.
+func TestPartialFailureWithAPlainSidecarError(t *testing.T) {
+	h := newFileHost(t)
+	h.set("/o/model.glb", served{body: glbBody})
+	h.set("/o/preview.png", served{contentType: "image/png", body: pngBytes(t)})
+	dir := outDir(t)
+	if _, _, err := Download(t.Context(), Request{Task: h.task(glbOnly), Output: dir}); err != nil {
+		t.Fatal(err)
+	}
+	old := writeSidecarFile
+	t.Cleanup(func() { writeSidecarFile = old })
+	writeSidecarFile = func(path string, _ []byte, _ bool) (bool, error) {
+		return false, pathError("write", path, errors.New("no space left on device"))
+	}
+	h.set("/o/preview.png", served{status: http.StatusServiceUnavailable})
+	_, _, err := Download(t.Context(), Request{Task: h.task(glbOnly), Output: dir, Rerun: "again"})
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok || e.Code != output.CodeNetwork || e.HTTPStatus != 503 || e.Recovery == nil || e.Recovery.Command != "again" {
+		t.Fatalf("error %#v, want network, HTTP 503 and the rerun", err)
 	}
 }
