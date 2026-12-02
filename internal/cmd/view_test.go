@@ -28,7 +28,7 @@ func viewDir(t *testing.T) string {
 	}
 	for name, body := range map[string]string{
 		"car.glb":          string(glbOf(cube)),
-		"scene/car.gltf":   `{"asset":{"version":"2.0"},"buffers":[{"uri":"buf.bin"}],"images":[{"uri":"tex/a.png"},{"uri":"tex/b.jpeg"}]}`,
+		"scene/car.gltf":   `{"asset":{"version":"2.0"},"buffers":[{"uri":"buf.bin"}]}`,
 		"scene/buf.bin":    "\x00\x01\x02",
 		"scene/tex/a.png":  "png",
 		"scene/notes.txt":  "secret",

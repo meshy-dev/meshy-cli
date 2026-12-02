@@ -3,8 +3,8 @@
 //
 // One read-only HTTP server on 127.0.0.1 shows one model: / is the viewer
 // page, /model.glb (or /model.gltf) the file, /env.hdr the lighting
-// environment shipped in the binary, and for a .gltf the files in its
-// directory that its buffers and images name. Nothing else on disk is
+// environment shipped in the binary, and for a .gltf the files beside it
+// that it may reference (buffers, textures). Nothing else on disk is
 // reachable, and the model never leaves the machine.
 //
 // The page is a few lines of three.js (pinned, SRI-checked, from jsDelivr)
@@ -13,16 +13,13 @@
 package viewer
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -121,7 +118,6 @@ func Start(m *Model, idle time.Duration) (*Server, error) {
 	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 	s := &Server{URL: "http://127.0.0.1:" + port + "/", done: make(chan struct{})}
 	h := &handler{model: m, dir: filepath.Dir(m.Path), page: Page(m), hosts: [2]string{"127.0.0.1:" + port, "localhost:" + port}}
-	h.refs = gltfRefs(m, h.dir)
 	s.srv = &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			s.timer.Reset(idle)
@@ -158,9 +154,6 @@ type handler struct {
 	dir   string
 	page  string
 	hosts [2]string
-	// refs are the files a .gltf's buffers and images name, read when the
-	// server starts.
-	refs []string
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -210,7 +203,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() || (file != h.model.Path && !h.referenced(fi)) {
+	if err != nil || !fi.Mode().IsRegular() {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -222,10 +215,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// lookup maps a request path to the file it may serve and its type, or "".
-// Besides the model, only a .gltf's neighbours of the listed types qualify,
-// and only when their real path is inside the model's directory; the file
-// opened must then be one the model references.
+// lookup maps a request path to the file it serves and its type, or "".
+// Besides the model, only a .gltf's neighbours of the listed types are
+// served, and only when their real path is inside the model's directory.
 func (h *handler) lookup(path string) (file, typ string) {
 	if path == "/model"+h.model.Ext {
 		return h.model.Path, modelTypes[h.model.Ext]
@@ -244,54 +236,6 @@ func (h *handler) lookup(path string) (file, typ string) {
 	return real, typ
 }
 
-// referenced reports whether fi is, on disk now, one of the files the
-// model's buffers and images name: however the request spelled it, and
-// after an editor has replaced the file.
-func (h *handler) referenced(fi fs.FileInfo) bool {
-	for _, ref := range h.refs {
-		if rfi, err := os.Stat(ref); err == nil && os.SameFile(fi, rfi) {
-			return true
-		}
-	}
-	return false
-}
-
-// uriScheme matches a URI that names its scheme (data:, https:…).
-var uriScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
-
-// gltfRefs lists the files in dir that a .gltf's buffers and images name by
-// a relative URI, resolved as the page's requests for them are: against
-// /model.gltf, then as requestPath reads the request.
-func gltfRefs(m *Model, dir string) []string {
-	if m.Ext != ".gltf" {
-		return nil
-	}
-	b, err := os.ReadFile(m.Path)
-	if err != nil {
-		return nil
-	}
-	var doc struct {
-		Buffers []struct{ URI string } `json:"buffers"`
-		Images  []struct{ URI string } `json:"images"`
-	}
-	if json.Unmarshal(b, &doc) != nil {
-		return nil
-	}
-	var refs []string
-	for _, list := range [][]struct{ URI string }{doc.Buffers, doc.Images} {
-		for _, item := range list {
-			uri := strings.ReplaceAll(item.URI, `\`, "/")
-			if uri == "" || strings.HasPrefix(uri, "//") || uriScheme.MatchString(uri) {
-				continue
-			}
-			if p, ok := normalizePath("/" + strings.TrimPrefix(uri, "/")); ok {
-				refs = append(refs, filepath.Join(dir, filepath.FromSlash("."+p)))
-			}
-		}
-	}
-	return refs
-}
-
 // requestPath is the request's path as the browser's URL parser and
 // decodeURIComponent read it, the way 0.8.8 matched routes: "\" separates
 // segments like "/", "." and ".." segments (also spelled with %2e) are
@@ -305,11 +249,6 @@ func requestPath(r *http.Request) (string, bool) {
 		// path may be empty.
 		raw = "/" + strings.TrimPrefix(r.URL.EscapedPath(), "/")
 	}
-	return normalizePath(raw)
-}
-
-// normalizePath is requestPath for a raw path that starts with "/".
-func normalizePath(raw string) (string, bool) {
 	if i := strings.IndexAny(raw, "?#"); i >= 0 {
 		raw = raw[:i]
 	}
