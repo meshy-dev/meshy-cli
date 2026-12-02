@@ -1,0 +1,73 @@
+name: package
+
+# Builds everything a release publishes, from the commit checked out: the npm
+# tarballs (one package per platform, meshy-cli, and its scoped alias
+# @meshy-ai/cli) and the GitHub release archives with checksums.txt. go.yml
+# calls it to install the packages on each platform; release.yml calls it to
+# publish them. Both get the same build.
+#
+# Artifact `packages`:
+#   tarballs/platforms/meshy-ai-cli-<platform>-<arch>-<version>.tgz
+#   tarballs/meshy-cli-<version>.tgz
+#   tarballs/meshy-ai-cli-<version>.tgz
+#   release/meshy-cli_<version>_<goos>_<goarch>.tar.gz (.zip for Windows), checksums.txt
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Build the binaries, platform packages and release archives
+        run: go run ./cmd/dist -out dist
+
+      - name: The Linux binary reports the package version
+        run: |
+          got="$(dist/npm/linux-x64/bin/meshy --version)"
+          test "$got" = "$(node -p "require('./package.json').version")"
+
+      - name: Pack the npm packages
+        run: |
+          mkdir -p dist/tarballs/platforms
+          for dir in dist/npm/*/; do
+            npm pack "./$dir" --pack-destination dist/tarballs/platforms
+          done
+          npm pack --pack-destination dist/tarballs
+          # The scoped alias is the same package under another name.
+          npm pkg set name=@meshy-ai/cli
+          npm pack --pack-destination dist/tarballs
+          git checkout -- package.json
+
+      # package.json#files decides what meshy-cli ships; the launcher alone
+      # is the point, and a stray directory would ship to every install.
+      - name: meshy-cli ships its launcher, manifest, readme and license only
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          for tarball in "dist/tarballs/meshy-cli-$version.tgz" "dist/tarballs/meshy-ai-cli-$version.tgz"; do
+            got="$(tar -tzf "$tarball" | sort | tr '\n' ' ')"
+            want="package/LICENSE package/README.md package/npm/meshy.js package/package.json "
+            test "$got" = "$want" || { echo "::error::$tarball holds: $got"; exit 1; }
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: |
+            dist/tarballs
+            dist/release
+          if-no-files-found: error
+          retention-days: 7
