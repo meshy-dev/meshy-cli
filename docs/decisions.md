@@ -1803,3 +1803,29 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
 - `fetchAccount` no longer checks the token. Its callers know the kind: a login
   has just received an access token, and `auth status` asks only when the
   credential in use is one.
+
+## D-098 Commands that call the API end with the API v1 shutdown notice
+
+- Meshy API v1 shuts down on 2027-01-16. Most 0.8 commands call it (of the
+  task resources only `text-to-3d` is on v2, and Creative Lab has its own
+  path), so from that day they fail. meshy-cli 1.0 moves to v2 and ships in
+  early January 2027 under the same package names; its commands and flags
+  differ from 0.8, so a script needs lead time.
+- Every command outside `LOCAL_COMMANDS` ends with two `notice:` lines on stderr,
+  after the result and the update hint, and after a failed command's error:
+  the date, then the upgrade command for the package the build was installed
+  from (`meshy-cli` or `@meshy-ai/cli`) and, for agents that run the CLI
+  through the Meshy 3D Agent skills, to update the skills, which move to 1.0
+  themselves. Local commands, help and `--version` print nothing; of them
+  only `doctor --check-api` makes an API call (one balance check).
+- Unlike the update notifier (D-014, D-085), which skips CI and
+  `--no-update-check` and prints only at a terminal, it shows whoever runs the
+  command, in every format: `--no-update-check` and the CI variables do not
+  hide it. The Meshy 3D Agent skills pass `--no-update-check` on their
+  commands, and CI is where a dead endpoint breaks first. It reads no state and shows on every run, so
+  a script that merges stderr into stdout sees the same lines each time
+  instead of breaking once a day.
+- stdout and the envelope are unchanged; the notice is not a `warnings`
+  entry. `MESHY_CLI_NO_V1_NOTICE` (any non-empty value) turns it off.
+- The black-box test harness leaves it on, so the subprocess tests that
+  parse stdout also run with it.

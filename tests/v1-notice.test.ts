@@ -1,0 +1,86 @@
+/**
+ * API v1 shutdown notice (D-098): two `notice:` lines at the end of stderr for
+ * every command that calls the Meshy API, success or failure, whoever runs
+ * it. stdout keeps exactly the envelope it had before; local commands, help
+ * and --version print no notice; MESHY_CLI_NO_V1_NOTICE turns it off.
+ */
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { printV1Notice, shouldShowV1Notice, v1NoticeLines } from "../src/internal/v1-notice.js";
+import { LOCAL_COMMANDS } from "../src/root.js";
+import { isolatedEnv, jsonReply, parseSingleJson, runCli, startMockApi, V1_NOTICE } from "./helpers/cli.js";
+
+const LINE_1 = "Meshy API v1 shuts down on 2027-01-16, and most meshy-cli 0.8 commands depend on it.";
+const lineTwo = (pkg: string): string =>
+  `Upgrade to meshy-cli 1.0 when it ships in early January 2027 (npm i -g ${pkg}@latest; commands and flags change in 1.0). ` +
+  "If your agent runs meshy-cli through the Meshy 3D Agent skills, update the skills instead.";
+
+test("the notice: the shutdown date, then the upgrade command for the package this build came from", () => {
+  assert.deepEqual(v1NoticeLines("meshy-cli"), [LINE_1, lineTwo("meshy-cli")]);
+  assert.deepEqual(v1NoticeLines("@meshy-ai/cli"), [LINE_1, lineTwo("@meshy-ai/cli")]);
+});
+
+test("shouldShowV1Notice: commands that call the API; not local commands, help, no command, or the opt-out", () => {
+  for (const c of ["balance", "text-to-3d", "image-to-3d", "make", "auth", "api", "creative-lab"]) {
+    assert.equal(shouldShowV1Notice(c, LOCAL_COMMANDS, {}), true, c);
+  }
+  for (const c of ["resources", "operations", "inspect", "mesh", "slicer", "doctor", "download", "view", "__refresh-update-cache"]) {
+    assert.equal(shouldShowV1Notice(c, LOCAL_COMMANDS, {}), false, c);
+  }
+  assert.equal(shouldShowV1Notice("help", LOCAL_COMMANDS, {}), false);
+  assert.equal(shouldShowV1Notice(undefined, LOCAL_COMMANDS, {}), false);
+  assert.equal(shouldShowV1Notice("balance", LOCAL_COMMANDS, { MESHY_CLI_NO_V1_NOTICE: "1" }), false);
+  assert.equal(shouldShowV1Notice("balance", LOCAL_COMMANDS, { MESHY_CLI_NO_V1_NOTICE: "" }), true, "an empty value is unset");
+  assert.equal(
+    shouldShowV1Notice("balance", LOCAL_COMMANDS, { MESHY_CLI_NO_UPDATE_NOTIFIER: "1", CI: "1", GITHUB_ACTIONS: "true" }),
+    true,
+    "the update notifier's opt-out and CI do not hide it",
+  );
+});
+
+test("printV1Notice writes both lines, plain, to a stream that is not a terminal", async () => {
+  let written = "";
+  await printV1Notice({ isTTY: false, write: (s: string, cb: () => void) => ((written += s), cb()) });
+  assert.equal(written, `notice: ${LINE_1}\nnotice: ${lineTwo("meshy-cli")}\n`);
+});
+
+test("an API command ends stderr with the notice in CI with --no-update-check; stdout is the same envelope as with the opt-out", async () => {
+  const api = await startMockApi((req, res) => {
+    if (req.path === "/openapi/v1/balance") return jsonReply(res, 200, { balance: 42 });
+    return jsonReply(res, 404, { message: "nope" });
+  });
+  try {
+    // --format json before the command name: the notice finds the command after a global flag's value.
+    const args = ["--format", "json", "balance", "--no-update-check"];
+    const on = await runCli(args, { env: api.env({ CI: "1", MESHY_CLI_NO_UPDATE_NOTIFIER: "1" }) });
+    assert.equal(on.code, 0, on.stderr);
+    assert.equal((parseSingleJson(on.stdout) as { ok: boolean }).ok, true);
+    assert.ok(on.stderr.endsWith(V1_NOTICE), on.stderr);
+    assert.ok(!on.stdout.includes("notice:"), "the notice never reaches stdout");
+
+    const off = await runCli(args, { env: api.env({ CI: "1", MESHY_CLI_NO_V1_NOTICE: "1" }) });
+    assert.equal(off.code, 0, off.stderr);
+    assert.equal(off.stdout, on.stdout, "stdout is byte-for-byte the same with and without the notice");
+    assert.ok(!off.stderr.includes("notice:"), off.stderr);
+  } finally {
+    await api.close();
+  }
+});
+
+test("a failed API command still ends with the notice, after the error, and keeps its error envelope and exit code", async () => {
+  const r = await runCli(["balance", "--format", "json"], { env: isolatedEnv() });
+  assert.notEqual(r.code, 0);
+  const payload = parseSingleJson(r.stdout) as { ok: boolean; error: { code: string } };
+  assert.equal(payload.ok, false);
+  assert.match(r.stderr, /^error: /);
+  assert.ok(r.stderr.endsWith(V1_NOTICE), r.stderr);
+  assert.equal(r.stderr.indexOf("notice:"), r.stderr.length - V1_NOTICE.length, "the notice appears once, last");
+});
+
+test("local commands, --version, help and a bare meshy print no notice", async () => {
+  for (const args of [["--format", "json", "resources"], ["--version"], ["balance", "--help"], ["help"], []]) {
+    const r = await runCli(args);
+    assert.ok(!r.stderr.includes("notice:") && !r.stdout.includes("notice:"), `${args.join(" ")}: ${r.stderr}`);
+  }
+});

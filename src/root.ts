@@ -148,6 +148,7 @@ ENVIRONMENT:
     MESHY_READ_TIMEOUT_MS              default: 120000
     MESHY_LOG_LEVEL                    default: warn
     MESHY_CLI_NO_UPDATE_NOTIFIER       set to disable update checks
+    MESHY_CLI_NO_V1_NOTICE             set to hide the API v1 shutdown notice on stderr
     MESHY_CLI_CLIENT                   name of the tool running meshy-cli, added to the User-Agent
     MESHY_CLI_AGENT                    AI agent named to Meshy in the User-Agent (default: detected); none = off
     HTTPS_PROXY, HTTP_PROXY            proxy every request goes through (lowercase too); NO_PROXY hosts and this machine go direct

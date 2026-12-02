@@ -36,9 +36,9 @@ a `wait` that ends on FAILED is `ok:false` with the whole task kept in `result`.
 Fields the server did not send are `null` — a missing `face_count` is never `0`.
 `--include-raw` adds the untouched response under `result.task.raw`;
 `--save-json <file>` writes the raw API JSON (never the envelope) and refuses to
-overwrite. Progress and update notices go to stderr, so stdout is always exactly
-one JSON document (`ndjson` streams emit one line per event plus a final
-`outcome` line). Errors are envelopes too:
+overwrite. Progress, update notices and the API v1 shutdown notice go to stderr,
+so stdout is always exactly one JSON document (`ndjson` streams emit one line
+per event plus a final `outcome` line). Errors are envelopes too:
 
 ```json
 { "schema_version": "meshy.cli/v1", "command": "text-to-3d.create", "ok": false,

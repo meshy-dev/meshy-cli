@@ -8,6 +8,7 @@
  *   - route every failure — including Commander parse errors — through one
  *     exit that renders the v1 error envelope in the format the command would have used;
  *   - flush stdout before exiting;
+ *   - end every command outside LOCAL_COMMANDS with the API v1 shutdown notice on stderr;
  *   - route every request through the proxy HTTPS_PROXY / HTTP_PROXY name.
  */
 
@@ -23,6 +24,7 @@ import { stopActiveProgress } from "./internal/progress.js";
 import { errorEnvelope } from "./internal/result.js";
 import { resolveFormat } from "./internal/runtime.js";
 import { refreshCache, shouldRunUpdateCheck } from "./internal/update-notifier.js";
+import { printV1Notice, shouldShowV1Notice } from "./internal/v1-notice.js";
 import { useProxyFromEnv } from "./internal/proxy.js";
 
 async function main(): Promise<number> {
@@ -38,14 +40,18 @@ async function main(): Promise<number> {
   installSignalHandlers();
 
   const program = buildRootCommand();
+  let exitCode: number;
   try {
     await program.parseAsync(argv);
     const code = process.exitCode ?? 0;
-    return typeof code === "number" ? code : 1;
+    exitCode = typeof code === "number" ? code : 1;
   } catch (err) {
     if (isCommanderInformational(err)) return err.exitCode;
-    return await reportFailure(program, argv, err);
+    exitCode = await reportFailure(program, argv, err);
   }
+  // Last on stderr, after the result and any update hint, failed runs included (D-098).
+  if (shouldShowV1Notice(firstCommandToken(program, argv), LOCAL_COMMANDS)) await printV1Notice();
+  return exitCode;
 }
 
 /** How long a SIGTERM / SIGHUP waits for the cooperative stop before the process exits anyway. */
