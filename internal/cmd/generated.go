@@ -226,7 +226,10 @@ func apiCommand(c *catalog.Command, src *taskSource) *cobra.Command {
 				}
 			}
 		}
-		o := exec.Options{DryRun: *dryRun, Reconcile: src.group + " list"}
+		// The list a create whose outcome is unknown is looked for in, read
+		// with the same credential, or it shows another account's tasks.
+		reconcile := strings.Join(append([]string{src.group, "list"}, credentialFlags(inv)...), " ")
+		o := exec.Options{DryRun: *dryRun, Reconcile: reconcile}
 		if operationID != nil && cmd.Flags().Changed(flagOperationID) {
 			o.OperationID = *operationID
 			if err := operations.CheckID(o.OperationID); err != nil {
@@ -273,7 +276,7 @@ func apiCommand(c *catalog.Command, src *taskSource) *cobra.Command {
 		if o.DryRun {
 			return result, warnings, err
 		}
-		result, err = shapeResult(c, src, args, result, err)
+		result, err = shapeResult(inv, c, src, args, result, err)
 		if err == nil && saving != nil && c.Name() == src.command("get") {
 			return saveGot(ctx, inv, result.(taskResult), args[0], *saving, warnings)
 		}

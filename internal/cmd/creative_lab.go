@@ -283,7 +283,7 @@ func newCreativeLabCommand() *cobra.Command {
 			"with the same key, and makes the printable or textured model; a prototype made in the web app is\n" +
 			"refused (404). fidget-collapsible has one stage. Each stage has create, get, list, delete (which\n" +
 			"cancels), wait and download, like the tasks commands.\n\n" +
-			"The Creative Lab API takes an API key: meshy auth login --with-key, or MESHY_API_KEY.",
+			"The Creative Lab API takes an API key: meshy auth login --with-key <msy_...>, or MESHY_API_KEY.",
 		Example: "  meshy creative-lab figure prototype create --image-url ./photo.png --wait\n" +
 			"  meshy creative-lab figure build create --input-task-id <prototype-id> --wait -o ./figure\n" +
 			"  meshy creative-lab lamp build create --input-task-id <id> --model-format zip --options '{\"diameter_mm\":180}'\n" +
@@ -324,7 +324,7 @@ func newCreativeLabCommand() *cobra.Command {
 // clAssetFields are the fields of a Creative Lab task that hold its files.
 // The task object also carries what was sent (name, among others), so only
 // these are read.
-var clAssetFields = []string{"model_urls", "texture_urls", "thumbnail_url", "image_urls", "process_image_urls"}
+var clAssetFields = []string{"model_urls", "texture_urls", "thumbnail_url", "alpha_thumbnail_url", "thumbnail_urls", "image_urls", "process_image_urls"}
 
 // clModelFiles name the model_urls keys that are not a format.
 var clModelFiles = map[string]struct{ name, format string }{

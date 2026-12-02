@@ -112,13 +112,13 @@ func waitCommand(inv *Invocation, src *taskSource, id string, save *saveFiles) s
 	if save != nil {
 		return save.resume(inv, id)
 	}
-	return src.next(id).Wait
+	return src.next(inv, id).Wait
 }
 
 // nextWith is src.next, its wait command saving the files when -o was
 // given.
 func nextWith(inv *Invocation, src *taskSource, id string, save *saveFiles) *nextCommands {
-	n := src.next(id)
+	n := src.next(inv, id)
 	n.Wait = waitCommand(inv, src, id, save)
 	return n
 }
@@ -247,7 +247,7 @@ func downloadCommand(src *taskSource, long, example string) *cobra.Command {
 			e.Result, e.Warnings = view, warnings
 			return nil, nil, e
 		default:
-			wait := strings.Join(append([]string{src.next(id).Wait}, credentialFlags(inv)...), " ")
+			wait := src.next(inv, id).Wait
 			return nil, nil, &output.Error{
 				Code:     output.CodeTimedOut,
 				Message:  fmt.Sprintf("task %s is %s: it has no files until it SUCCEEDS", id, t.Status),

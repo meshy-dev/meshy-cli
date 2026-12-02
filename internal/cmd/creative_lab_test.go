@@ -67,7 +67,7 @@ func clFiles(t *testing.T) *httptest.Server {
 		switch r.URL.Path {
 		case "/f/model.glb":
 			w.Write(glbFile)
-		case "/f/thumb.png":
+		case "/f/thumb.png", "/f/concept.png":
 			w.Header().Set("Content-Type", "image/png")
 			w.Write(pngFile)
 		case "/f/lamp.stl", "/f/bundle.zip", "/f/model.zip":
@@ -85,10 +85,9 @@ func clFiles(t *testing.T) *httptest.Server {
 // from the same stage and -o saves its files, named after what they are.
 func TestCreativeLabBuildCreateWaitsAndSaves(t *testing.T) {
 	files := clFiles(t)
-	task := `{"id":"` + clTaskID + `","status":"SUCCEEDED","progress":100,"name":"desk lamp",` +
-		`"image_url":"https://f.test/f/model.glb",` +
-		`"model_urls":{"lamp_stl":"https://f.test/f/lamp.stl","bundle_zip":"https://f.test/f/bundle.zip"},` +
-		`"thumbnail_url":"https://f.test/f/thumb.png"}`
+	// A zip build has the bundle alone.
+	task := `{"id":"` + clTaskID + `","type":"lamp-build","status":"SUCCEEDED","progress":100,"name":"desk lamp",` +
+		`"model_urls":{"bundle_zip":"https://f.test/f/bundle.zip"}}`
 	task = strings.ReplaceAll(task, "https://f.test", files.URL)
 	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -135,7 +134,7 @@ func TestCreativeLabBuildCreateWaitsAndSaves(t *testing.T) {
 	}
 	got := savedNames(t, env)
 	slices.Sort(got)
-	if want := []string{"bundle.zip", "lamp.stl", "thumbnail.png"}; !slices.Equal(got, want) {
+	if want := []string{"bundle.zip"}; !slices.Equal(got, want) {
 		t.Errorf("saved %q, want %q", got, want)
 	}
 }
@@ -244,5 +243,155 @@ func TestCreativeLabHelp(t *testing.T) {
 	r = runEnv(t, map[string]string{}, "creative-lab", "fidget-collapsible", "create", "--image-url", "https://example.com/a.png", "--dry-run", "--format", "json")
 	if got := field(r.envelope(t), "result.request.url"); got != "https://api.meshy.ai/openapi/creative-lab/fidget-collapsible/v1" {
 		t.Errorf("dry-run url %v\n%s", got, r.stdout)
+	}
+}
+
+// The files of each kind of Creative Lab task, as the API reference
+// describes them, and the names -o gives them. A field outside the list
+// of file fields (what the task echoes of the request) is not a file.
+func TestCreativeLabAssets(t *testing.T) {
+	for name, c := range map[string]struct {
+		objZip bool
+		task   string
+		want   map[string]string // key → file name
+	}{
+		"prototype": {task: `{"id":"t","name":"n","image_url":"https://f/in.png","image_urls":["https://f/concept.png"]}`,
+			want: map[string]string{"image_urls.0": "image_0"}},
+		"keycap build": {task: `{"model_urls":{"glb":"https://f/k.glb","obj_zip":"https://f/k.zip"},"process_image_urls":["https://f/p.png"]}`,
+			want: map[string]string{"model_urls.glb": "model.glb", "model_urls.obj_zip": "model.obj.zip", "process_image_urls.0": "process_image_urls_0"}},
+		"lamp build, stl": {task: `{"model_urls":{"lamp_stl":"https://f/l.stl","base_stl":"https://f/b.stl"}}`,
+			want: map[string]string{"model_urls.lamp_stl": "lamp.stl", "model_urls.base_stl": "base.stl"}},
+		"fidget-pixel build": {task: `{"model_urls":{"3mf":"https://f/b.3mf"}}`,
+			want: map[string]string{"model_urls.3mf": "model.3mf"}},
+		"figure build": {task: `{"model_urls":{"glb":"https://f/m.glb"},"texture_image_url":"https://f/ref.png",` +
+			`"thumbnail_url":"https://f/th.png","alpha_thumbnail_url":"https://f/a.png","thumbnail_urls":{"front":"https://f/fr.png"}}`,
+			want: map[string]string{"model_urls.glb": "model.glb", "thumbnail_url": "thumbnail.png", "alpha_thumbnail_url": "thumbnail_alpha.png", "thumbnail_urls.front": "thumbnail_front.png"}},
+		"keychain build": {objZip: true, task: `{"model_urls":{"glb":"https://f/m.glb","obj":"https://f/m.zip"}}`,
+			want: map[string]string{"model_urls.glb": "model.glb", "model_urls.obj": "model.obj.zip"}},
+	} {
+		assets, err := clAssets(c.objZip)([]byte(c.task))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := map[string]string{}
+		for _, a := range assets {
+			got[a.Key] = a.Name
+		}
+		if len(got) != len(c.want) {
+			t.Errorf("%s: files %v, want %v", name, got, c.want)
+		}
+		for k, n := range c.want {
+			if got[k] != n {
+				t.Errorf("%s: %s is %q, want %q", name, k, got[k], n)
+			}
+		}
+	}
+}
+
+// get -o saves a prototype's concept image.
+func TestCreativeLabPrototypeGetSavesTheImage(t *testing.T) {
+	files := clFiles(t)
+	task := `{"id":"` + clTaskID + `","type":"figure-prototype","status":"SUCCEEDED","progress":100,` +
+		`"image_urls":["` + files.URL + `/f/concept.png"]}`
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/openapi/creative-lab/figure/v1/prototype/"+clTaskID {
+			io.WriteString(w, task)
+			return
+		}
+		w.WriteHeader(http.StatusTeapot)
+	})
+	r := runEnv(t, a.env(t), "creative-lab", "figure", "prototype", "get", clTaskID, "-o", outDir(t), "--format", "json")
+	if got := savedNames(t, r.envelope(t)); r.code != 0 || !slices.Equal(got, []string{"image_0.png"}) {
+		t.Errorf("exit %d, saved %q\n%s", r.code, got, r.stdout)
+	}
+}
+
+// list reads the stage's collection with the paging flags; a create
+// missing a required flag sends nothing.
+func TestCreativeLabListAndRequiredFlags(t *testing.T) {
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/openapi/creative-lab/keycap/v1/prototype" {
+			io.WriteString(w, `[{"id":"`+clTaskID+`","status":"SUCCEEDED"}]`)
+			return
+		}
+		w.WriteHeader(http.StatusTeapot)
+	})
+	env := a.env(t)
+	r := runEnv(t, env, "creative-lab", "keycap", "prototype", "list", "--page-num", "2", "--page-size", "5", "--sort-by", "+created_at", "--format", "json")
+	if r.code != 0 {
+		t.Fatalf("list: exit %d\n%s", r.code, r.stdout)
+	}
+	if want := "GET /openapi/creative-lab/keycap/v1/prototype?page_num=2&page_size=5&sort_by=%2Bcreated_at"; a.requests()[0] != want {
+		t.Errorf("list sent %q, want %q", a.requests()[0], want)
+	}
+	if list, _ := field(r.envelope(t), "result").([]any); len(list) != 1 {
+		t.Errorf("list result %v", r.envelope(t)["result"])
+	}
+
+	for _, args := range [][]string{
+		{"keycap", "build", "create", "--input-task-id", "p"},
+		{"fidget-pixel", "prototype", "create", "--image-url", "https://example.com/a.png"},
+		{"figure", "build", "create"},
+	} {
+		before := len(a.requests())
+		r := runEnv(t, env, append(append([]string{"creative-lab"}, args...), "--format", "json")...)
+		if r.code == 0 || len(a.requests()) != before {
+			t.Errorf("%v: exit %d with %d requests sent", args, r.code, len(a.requests())-before)
+		}
+	}
+}
+
+// The commands a recovery prints carry the flag that chose the credential:
+// run as printed they read the account the create used.
+func TestCreativeLabRecoveryKeepsTheCredential(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	os.WriteFile(keyFile, []byte("MESHY_API_KEY=msy_file_key\n"), 0o600)
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		mine := r.Header.Get("Authorization") == "Bearer msy_file_key"
+		switch {
+		case r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, `<html>gateway</html>`)
+		case r.URL.Path == "/openapi/creative-lab/figure/v1/prototype" && mine:
+			io.WriteString(w, `[{"id":"`+clTaskID+`","status":"PENDING"}]`)
+		case r.URL.Path == "/openapi/creative-lab/figure/v1/prototype":
+			io.WriteString(w, `[]`)
+		case r.URL.Path == "/openapi/creative-lab/figure/v1/prototype/"+clTaskID && mine:
+			io.WriteString(w, `{"id":"`+clTaskID+`","status":"PENDING","progress":0}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	// The stored login, which a command without the flag falls back to, is
+	// another account's.
+	env := a.env(t)
+	delete(env, "MESHY_API_KEY")
+	if r := runEnv(t, env, "auth", "login", "--with-key", "msy_test_key", "--format", "json"); r.code != 0 {
+		t.Fatalf("auth login: exit %d\n%s", r.code, r.stdout)
+	}
+	r := runEnv(t, env, "creative-lab", "figure", "prototype", "create", "--image-url", "https://example.com/a.png",
+		"--api-key-file", keyFile, "--format", "json")
+	if r.code != 10 {
+		t.Fatalf("create: exit %d\n%s", r.code, r.stdout)
+	}
+	list := splitCommand(t, field(r.envelope(t), "error.recovery.command").(string))
+	r = runEnv(t, env, append(list[1:], "--format", "json")...)
+	if got, _ := field(r.envelope(t), "result").([]any); r.code != 0 || len(got) != 1 {
+		t.Fatalf("%q: exit %d, result %v", list, r.code, r.envelope(t)["result"])
+	}
+
+	r = runEnv(t, env, "creative-lab", "figure", "prototype", "wait", clTaskID, "--timeout", "0", "--api-key-file", keyFile, "--format", "json")
+	if r.code != 8 {
+		t.Fatalf("wait: exit %d\n%s", r.code, r.stdout)
+	}
+	for _, path := range []string{"error.recovery.command", "result.next.get", "result.next.wait"} {
+		words := splitCommand(t, field(r.envelope(t), path).(string))
+		if !slices.Contains(words, "--api-key-file") {
+			t.Errorf("%s %q has no --api-key-file", path, words)
+		}
+	}
+	words := splitCommand(t, field(r.envelope(t), "result.next.get").(string))
+	if r = runEnv(t, env, append(words[1:], "--format", "json")...); r.code != 0 {
+		t.Errorf("%q: exit %d\n%s", words, r.code, r.stdout)
 	}
 }

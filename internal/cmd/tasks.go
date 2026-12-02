@@ -121,10 +121,14 @@ func (s *taskSource) command(verb string) string {
 	return strings.ReplaceAll(strings.TrimPrefix(s.group, rootName+" "), " ", ".") + "." + verb
 }
 
-func (s *taskSource) next(id string) *nextCommands {
-	n := &nextCommands{Get: s.group + " get " + id, Wait: s.group + " wait " + id}
+// next are the commands that read the task id on, with the flags that chose
+// this run's credential: run with another, a list or a read can miss it.
+func (s *taskSource) next(inv *Invocation, id string) *nextCommands {
+	cred := credentialFlags(inv)
+	with := func(words ...string) string { return strings.Join(append(words, cred...), " ") }
+	n := &nextCommands{Get: with(s.group, "get", id), Wait: with(s.group, "wait", id)}
 	if s.stream {
-		n.Stream = s.group + " stream " + id + " --format ndjson"
+		n.Stream = with(s.group, "stream", id, "--format", "ndjson")
 	}
 	return n
 }
@@ -505,7 +509,7 @@ type taskCanceled struct {
 
 // shapeResult turns the executor's result of tasks get and tasks delete
 // into theirs; any other command's result passes through unchanged.
-func shapeResult(c *catalog.Command, src *taskSource, args []string, result any, err error) (any, error) {
+func shapeResult(inv *Invocation, c *catalog.Command, src *taskSource, args []string, result any, err error) (any, error) {
 	switch c.Name() {
 	case src.command("get"):
 		if raw, ok := result.(json.RawMessage); ok && err == nil {
@@ -523,7 +527,7 @@ func shapeResult(c *catalog.Command, src *taskSource, args []string, result any,
 		// so the way on is to wait for its result.
 		if e, ok := errors.AsType[*output.Error](err); ok && e.Code == output.CodeConflict {
 			e.Message += fmt.Sprintf(" (task %s was not deleted)", id)
-			e.Recovery = &output.Recovery{Action: "wait", Command: src.next(id).Wait}
+			e.Recovery = &output.Recovery{Action: "wait", Command: src.next(inv, id).Wait}
 			e.Result = taskDeleted{TaskID: id}
 		}
 	}

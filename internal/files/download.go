@@ -241,7 +241,6 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 				return nil, nil, &output.Error{
 					Code:    output.CodeUsage,
 					Message: fmt.Sprintf("task %s has no file %q; its files are %s", taskID, k, strings.Join(keys(assets), ", ")),
-					Hint:    "meshy download " + taskID + " --list",
 				}
 			}
 			if !slices.ContainsFunc(selected, func(s Asset) bool { return s.Key == k }) {
@@ -414,7 +413,7 @@ func (r Request) pickOne(taskID, out string, assets, selected []Asset, skipped [
 	}
 	return Asset{}, &output.Error{
 		Code: output.CodeUsage,
-		Message: fmt.Sprintf("%s does not name one file of task %s (it has %s); give a directory to -o, a path with one of those extensions, or --asset <key>",
+		Message: fmt.Sprintf("%s does not name one file of task %s (it has %s); give a directory to -o, a path with one of those extensions, or the download command's --asset <key>",
 			r.Output, taskID, strings.Join(names, ", ")),
 	}
 }
