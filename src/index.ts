@@ -40,6 +40,12 @@ async function main(): Promise<number> {
   installSignalHandlers();
 
   const program = buildRootCommand();
+  // The top-level command Commander dispatches to, after the root has taken
+  // its options and their values: the v1 notice goes by it (D-098).
+  let dispatched: string | undefined;
+  program.hook("preSubcommand", (_root, sub) => {
+    dispatched = sub.name();
+  });
   let exitCode: number;
   try {
     await program.parseAsync(argv);
@@ -50,7 +56,7 @@ async function main(): Promise<number> {
     exitCode = await reportFailure(program, argv, err);
   }
   // Last on stderr, after the result and any update hint, failed runs included (D-098).
-  if (shouldShowV1Notice(firstCommandToken(program, argv), LOCAL_COMMANDS)) await printV1Notice();
+  if (shouldShowV1Notice(dispatched, LOCAL_COMMANDS)) await printV1Notice();
   return exitCode;
 }
 

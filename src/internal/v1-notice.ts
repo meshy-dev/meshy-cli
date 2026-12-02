@@ -42,14 +42,24 @@ export function shouldShowV1Notice(
   return command !== undefined && command !== "help" && !localCommands.has(command);
 }
 
-type NoticeStream = { isTTY?: boolean; write(s: string, cb: (err?: Error | null) => void): unknown };
+type NoticeStream = {
+  isTTY?: boolean;
+  write(s: string, cb: (err?: Error | null) => void): unknown;
+  on?(event: "error", listener: (err: Error) => void): unknown;
+};
 
-/** Write the notice to stderr and resolve once the write completes, so the process.exit() that follows does not cut it off. */
+/**
+ * Write the notice to stderr and resolve once the write completes, so the
+ * process.exit() that follows does not cut it off. A stderr nobody reads any
+ * more (EPIPE) must not turn the command's exit code into 1, so its error is
+ * ignored; the listener stays, as the process exits right after.
+ */
 export function printV1Notice(stream: NoticeStream = process.stderr): Promise<void> {
   const paint = painterFor(stream);
   const text = v1NoticeLines()
     .map((line) => `${paint("notice:", "yellow")} ${line}\n`)
     .join("");
+  stream.on?.("error", () => {});
   return new Promise((resolve) => {
     stream.write(text, () => resolve());
   });

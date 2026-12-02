@@ -7,9 +7,12 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { cpSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { printV1Notice, shouldShowV1Notice, v1NoticeLines } from "../src/internal/v1-notice.js";
 import { LOCAL_COMMANDS } from "../src/root.js";
-import { isolatedEnv, jsonReply, parseSingleJson, runCli, startMockApi, V1_NOTICE } from "./helpers/cli.js";
+import { DIST_ENTRY, isolatedEnv, jsonReply, parseSingleJson, runCli, startMockApi, tmpDir, V1_NOTICE } from "./helpers/cli.js";
 
 const LINE_1 = "Meshy API v1 shuts down on 2027-01-16, and most meshy-cli 0.8 commands depend on it.";
 const lineTwo = (pkg: string): string =>
@@ -30,7 +33,7 @@ test("shouldShowV1Notice: commands that call the API; not local commands, help, 
   }
   assert.equal(shouldShowV1Notice("help", LOCAL_COMMANDS, {}), false);
   assert.equal(shouldShowV1Notice(undefined, LOCAL_COMMANDS, {}), false);
-  assert.equal(shouldShowV1Notice("balance", LOCAL_COMMANDS, { MESHY_CLI_NO_V1_NOTICE: "1" }), false);
+  for (const v of ["1", "true", "0"]) assert.equal(shouldShowV1Notice("balance", LOCAL_COMMANDS, { MESHY_CLI_NO_V1_NOTICE: v }), false, v);
   assert.equal(shouldShowV1Notice("balance", LOCAL_COMMANDS, { MESHY_CLI_NO_V1_NOTICE: "" }), true, "an empty value is unset");
   assert.equal(
     shouldShowV1Notice("balance", LOCAL_COMMANDS, { MESHY_CLI_NO_UPDATE_NOTIFIER: "1", CI: "1", GITHUB_ACTIONS: "true" }),
@@ -59,7 +62,7 @@ test("an API command ends stderr with the notice in CI with --no-update-check; s
     assert.ok(on.stderr.endsWith(V1_NOTICE), on.stderr);
     assert.ok(!on.stdout.includes("notice:"), "the notice never reaches stdout");
 
-    const off = await runCli(args, { env: api.env({ CI: "1", MESHY_CLI_NO_V1_NOTICE: "1" }) });
+    const off = await runCli(args, { env: api.env({ CI: "1", MESHY_CLI_NO_V1_NOTICE: "true" }) });
     assert.equal(off.code, 0, off.stderr);
     assert.equal(off.stdout, on.stdout, "stdout is byte-for-byte the same with and without the notice");
     assert.ok(!off.stderr.includes("notice:"), off.stderr);
@@ -76,6 +79,57 @@ test("a failed API command still ends with the notice, after the error, and keep
   assert.match(r.stderr, /^error: /);
   assert.ok(r.stderr.endsWith(V1_NOTICE), r.stderr);
   assert.equal(r.stderr.indexOf("notice:"), r.stderr.length - V1_NOTICE.length, "the notice appears once, last");
+});
+
+test("the command Commander runs decides, not a global option's value that names a command", async () => {
+  const api = await startMockApi((req, res) => {
+    if (req.path === "/openapi/v1/balance") return jsonReply(res, 200, { balance: 42 });
+    return jsonReply(res, 404, { message: "nope" });
+  });
+  try {
+    const api1 = await runCli(["--workspace", "resources", "balance", "--format", "json"], { env: api.env() });
+    assert.equal(api1.code, 0, api1.stderr);
+    assert.ok(api1.stderr.endsWith(V1_NOTICE), `balance in a workspace named resources: ${api1.stderr}`);
+    const local = await runCli(["--workspace", "balance", "resources", "--format", "json"], { env: api.env() });
+    assert.equal(local.code, 0, local.stderr);
+    assert.ok(!local.stderr.includes("notice:"), `resources in a workspace named balance: ${local.stderr}`);
+    const usage = await runCli(["balance", "--bogus"], { env: api.env() });
+    assert.equal(usage.code, 2, usage.stderr);
+    assert.ok(usage.stderr.endsWith(V1_NOTICE), `an unknown option on an API command: ${usage.stderr}`);
+  } finally {
+    await api.close();
+  }
+});
+
+test("a stderr nobody reads any more does not change the exit code of a command that succeeded", async () => {
+  const api = await startMockApi((req, res) => {
+    if (req.path === "/openapi/v1/balance") return jsonReply(res, 200, { balance: 42 });
+    return jsonReply(res, 404, { message: "nope" });
+  });
+  try {
+    const r = await runCli(["balance", "--format", "json"], { env: api.env(), onSpawn: (child) => child.stderr?.destroy() });
+    assert.equal(r.code, 0);
+    assert.equal((parseSingleJson(r.stdout) as { ok: boolean }).ok, true);
+  } finally {
+    await api.close();
+  }
+});
+
+test("installed as @meshy-ai/cli, the notice's upgrade command names @meshy-ai/cli", () => {
+  // The release publishes the same tree under the scoped name (`npm pkg set name`); copy the build the same way.
+  const repo = dirname(dirname(DIST_ENTRY));
+  const root = tmpDir("meshy-scoped-");
+  const pkg = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as { name: string };
+  writeFileSync(join(root, "package.json"), JSON.stringify({ ...pkg, name: "@meshy-ai/cli" }));
+  cpSync(join(repo, "dist"), join(root, "dist"), { recursive: true });
+  symlinkSync(join(repo, "node_modules"), join(root, "node_modules"), "junction");
+  const r = spawnSync(process.execPath, [join(root, "dist", "index.js"), "balance", "--format", "json"], {
+    env: isolatedEnv() as NodeJS.ProcessEnv,
+    cwd: tmpDir("meshy-cwd-"),
+    encoding: "utf8",
+  });
+  assert.notEqual(r.status, 0);
+  assert.ok(r.stderr.endsWith(`notice: ${LINE_1}\nnotice: ${lineTwo("@meshy-ai/cli")}\n`), r.stderr);
 });
 
 test("local commands, --version, help and a bare meshy print no notice", async () => {

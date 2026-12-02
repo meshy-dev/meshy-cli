@@ -1816,8 +1816,17 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   the date, then the upgrade command for the package the build was installed
   from (`meshy-cli` or `@meshy-ai/cli`) and, for agents that run the CLI
   through the Meshy 3D Agent skills, to update the skills, which move to 1.0
-  themselves. Local commands, help and `--version` print nothing; of them
-  only `doctor --check-api` makes an API call (one balance check).
+  themselves. Local commands, help and `--version` print nothing. The
+  exemption follows `LOCAL_COMMANDS` as it stands, though some of those can
+  still reach the API (`doctor --check-api`, `download` by task id).
+- The command is the one Commander dispatches to (a `preSubcommand` hook on
+  the root), so a global option's value that names a command
+  (`--workspace resources balance`) does not count. A command line the root
+  rejects before it reaches a command (`--bogus balance`, a bad `--format`)
+  has none and, like a bare `meshy`, prints nothing; an unknown option after
+  an API command's name still gets the notice.
+- A stderr nobody reads any more (EPIPE) is ignored: the notice never changes
+  the command's exit code.
 - Unlike the update notifier (D-014, D-085), which skips CI and
   `--no-update-check` and prints only at a terminal, it shows whoever runs the
   command, in every format: `--no-update-check` and the CI variables do not
