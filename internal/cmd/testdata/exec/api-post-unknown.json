@@ -13,7 +13,7 @@
       "automatic": false,
       "command": "meshy tasks list"
     },
-    "hint": "Check meshy tasks list (newest first; page on with --page-num if newer tasks fill the page) for a task created just now before sending the request again; while you cannot tell, do not send it again.",
+    "hint": "Check meshy tasks list (newest first; page on with --page-num if newer tasks fill the page) for a task created just now. A miss right away does not prove the request created nothing: the server may still be finishing it. Send it again only once several minutes have passed and the list still shows no such task; while you cannot tell, do not.",
     "details": {
       "code": "service_unavailable",
       "doc_url": null,
