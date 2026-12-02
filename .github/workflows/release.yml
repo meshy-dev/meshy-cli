@@ -18,6 +18,13 @@ name: release
 # commit resumes a partial release: what is already on npm or attached to the
 # GitHub release is kept, not published or replaced again.
 #
+# Release one version per dist-tag at a time: once a newer version's run has
+# started, do not rerun an older one. Its rerun would publish the packages it
+# had not reached with the same dist-tag, moving that tag on those packages
+# back to the older version (meshy-cli@next and @meshy-ai/cli@next would then
+# differ). Abandon an unfinished older version instead; if a tag did move
+# back, `npm dist-tag add <package>@<newer version> <tag>` restores it.
+#
 # No npm token is stored anywhere: every package publishes through npm
 # trusted publishing (GitHub OIDC), with provenance. On npmjs.com each package
 # trusts meshy-dev/meshy-cli, this workflow file (release.yml) and the
