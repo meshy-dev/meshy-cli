@@ -75,6 +75,8 @@ type Request struct {
 	Rerun string
 	// Client fetches the files; nil uses one without any credential.
 	Client *http.Client
+	// Assets lists the task's files; nil is Assets, for a v2 task.
+	Assets func(task json.RawMessage) ([]Asset, error)
 }
 
 // sidecar is the file a download writes beside the files: the task as the
@@ -128,7 +130,11 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 	if err := json.Unmarshal(r.Task, &task); err != nil || task.ID == "" {
 		return nil, nil, fmt.Errorf("a task object without an id: %v", err)
 	}
-	assets, err := Assets(r.Task)
+	list := r.Assets
+	if list == nil {
+		list = Assets
+	}
+	assets, err := list(r.Task)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -678,9 +684,13 @@ type Listed struct {
 	SkipReason string `json:"skip_reason,omitempty"`
 }
 
-// List describes a task's files and what -o does with each.
-func List(task json.RawMessage) ([]Listed, error) {
-	assets, err := Assets(task)
+// List describes a task's files, as list lists them (nil is Assets), and
+// what -o does with each.
+func List(task json.RawMessage, list func(json.RawMessage) ([]Asset, error)) ([]Listed, error) {
+	if list == nil {
+		list = Assets
+	}
+	assets, err := list(task)
 	if err != nil {
 		return nil, err
 	}

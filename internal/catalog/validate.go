@@ -25,6 +25,27 @@ type Request struct {
 	Body   map[string]any
 }
 
+// SetBody sets a body field. A dotted field (options.include_result_json) is
+// set inside its object, which is made when missing and otherwise keeps its
+// other fields.
+func (r Request) SetBody(field string, v any) error {
+	keys := strings.Split(field, ".")
+	m := r.Body
+	for _, k := range keys[:len(keys)-1] {
+		next, ok := m[k].(map[string]any)
+		if !ok {
+			if _, set := m[k]; set {
+				return fmt.Errorf("%s is not a JSON object, so it has no field %s", k, field)
+			}
+			next = map[string]any{}
+			m[k] = next
+		}
+		m = next
+	}
+	m[keys[len(keys)-1]] = v
+	return nil
+}
+
 // Problem is one reason a request was refused before it was sent.
 type Problem struct {
 	// Param is the flag or argument the problem is about, as the user types
@@ -116,7 +137,17 @@ func lookup(req Request, p *Param) (any, bool) {
 	case InHeader:
 		m = req.Header
 	case InBody:
-		m = req.Body
+		var v any = req.Body
+		for k := range strings.SplitSeq(p.Field, ".") {
+			m, ok := v.(map[string]any)
+			if !ok {
+				return nil, false
+			}
+			if v, ok = m[k]; !ok {
+				return nil, false
+			}
+		}
+		return v, true
 	}
 	v, ok := m[p.Field]
 	return v, ok

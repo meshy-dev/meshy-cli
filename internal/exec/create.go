@@ -43,7 +43,8 @@ type createdTask struct {
 // the API refuses a 401 before it creates anything. When the outcome cannot be
 // known (no response once the request was written, a 5xx, a 3xx, or a 2xx
 // without a task id) the error is submission_unknown, exit 10.
-func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cred credential.Credential, operationID string, beforeSubmit func() error) (any, []output.Warning, error) {
+func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cred credential.Credential, o Options) (any, []output.Warning, error) {
+	operationID, beforeSubmit, list := o.OperationID, o.BeforeSubmit, o.reconcile()
 	base, err := x.BaseURL()
 	if err != nil {
 		return nil, nil, err
@@ -91,7 +92,7 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 			return nil, nil, localIO(err)
 		}
 		if old != nil {
-			return replay(old)
+			return replay(old, list)
 		}
 	}
 	// A new operation: the local check (such as an output path that would be
@@ -115,7 +116,7 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 		return nil, nil, localIO(err)
 	}
 	if existing {
-		return replay(rec)
+		return replay(rec, list)
 	}
 
 	unknownState := func(reason string, resp *Response, cause error) error {
@@ -132,8 +133,8 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 			Code:       output.CodeSubmissionUnknown,
 			Message:    fmt.Sprintf("%s was sent but its outcome is unknown (%s); the server may or may not have created a task", c.Name(), reason),
 			HTTPStatus: status,
-			Recovery:   &output.Recovery{Action: "reconcile", Command: "meshy tasks list"},
-			Hint:       resolveHint(id, rec.StartedAt),
+			Recovery:   &output.Recovery{Action: "reconcile", Command: list},
+			Hint:       resolveHint(list, id, rec.StartedAt),
 			Details:    details,
 			Result:     CreateResult{Task: nil, Submission: operations.Submission{State: operations.Unknown, OperationID: id}},
 			Warnings:   warnings,
@@ -209,7 +210,7 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 
 // replay answers a create whose --operation-id has a record for the same
 // request, without sending anything.
-func replay(rec *operations.Record) (any, []output.Warning, error) {
+func replay(rec *operations.Record, list string) (any, []output.Warning, error) {
 	sub := operations.SubmissionOf(rec)
 	switch rec.State {
 	case operations.Accepted:
@@ -224,8 +225,8 @@ func replay(rec *operations.Record) (any, []output.Warning, error) {
 		return nil, nil, &output.Error{
 			Code:     output.CodeSubmissionUnknown,
 			Message:  fmt.Sprintf("operation %s is recorded as %s since %s; reconcile it before submitting again (nothing was sent now)", rec.OperationID, rec.State, rec.UpdatedAt),
-			Recovery: &output.Recovery{Action: "reconcile", Command: "meshy tasks list"},
-			Hint:     resolveHint(rec.OperationID, rec.StartedAt),
+			Recovery: &output.Recovery{Action: "reconcile", Command: list},
+			Hint:     resolveHint(list, rec.OperationID, rec.StartedAt),
 			Result:   CreateResult{Submission: sub},
 		}
 	}
@@ -261,10 +262,10 @@ func pinnedID(e *output.Error, id string) {
 }
 
 // resolveHint says how to close out an operation whose outcome is unknown.
-func resolveHint(id, startedAt string) string {
-	return fmt.Sprintf("Look for a task created around %s in `meshy tasks list`, then record what you found: "+
+func resolveHint(list, id, startedAt string) string {
+	return fmt.Sprintf("Look for a task created around %s in `%s`, then record what you found: "+
 		"`meshy operations resolve %s --task-id <task-id>` binds the task (a replay of this --operation-id returns it); "+
-		"`meshy operations resolve %s --not-created` releases the id when there is none. Do not create again before that.", startedAt, id, id)
+		"`meshy operations resolve %s --not-created` releases the id when there is none. Do not create again before that.", startedAt, list, id, id)
 }
 
 func journalWarning(err error) output.Warning {

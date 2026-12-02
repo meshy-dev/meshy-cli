@@ -28,7 +28,8 @@ cli_flags:
   # the task's files.
   - name: output
 
-# Hand-written commands. No generated command may take one of these paths.
+# Hand-written commands and groups. No generated command may take one of
+# these paths or sit under one: creative-lab holds its whole subtree.
 commands:
   - schema
   - api
@@ -40,6 +41,7 @@ commands:
   - auth status
   - tasks wait
   - download
+  - creative-lab
 
 # Per operation:
 #   billing: may-charge or none. Every create needs one, so a new create
