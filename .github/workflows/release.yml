@@ -101,12 +101,15 @@ jobs:
       # tag yet, a version already on npm did not come from this workflow, so
       # nothing is tagged or published. Then the platform packages go first:
       # meshy-cli names each of them at this exact version, so it must not
-      # reach the registry before they do. On a rerun for this commit, a
-      # version already there is skipped.
+      # reach the registry before they do.
       #
-      # Every "is it on npm" answer is yes or no; anything else (a 5xx, a
-      # timeout) stops the job before it writes, since reading it as "no"
-      # could tag over a version of unknown origin.
+      # npm is asked once per package per run: before tagging on a first run,
+      # or to skip what is already there on a rerun for this commit. Each job
+      # starts with an empty npm cache, so that answer is fresh; a second ask
+      # in the same job could be served from the cache. An answer that is
+      # neither "found" nor E404 (a 5xx, a timeout) stops the job before it
+      # writes. After a fresh check and a new tag, a failed publish (a version
+      # that appeared meanwhile included) is npm publish's own error.
       - name: Tag v${{ needs.plan.outputs.version }} at this commit and publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -153,6 +156,10 @@ jobs:
             # Fails if the tag appeared meanwhile, or if the lookup above failed for another reason.
             gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null
             echo "Tagged $tag at $GITHUB_SHA"
+            for tarball in "${tarballs[@]}"; do
+              npm publish "$tarball" --access public --tag "$DIST_TAG"
+            done
+            exit 0
           fi
 
           for tarball in "${tarballs[@]}"; do
@@ -185,9 +192,10 @@ jobs:
 
       # A new release is created with every archive attached (gh uploads to a
       # draft and publishes it once all are there). A rerun completes it: it
-      # adds what is missing, redoes an upload that never finished, publishes
-      # a leftover draft, and stops if a finished file differs from this
-      # build; it never replaces one.
+      # adds what is missing and publishes a leftover draft. It deletes and
+      # replaces nothing: a finished file that differs from this build, or an
+      # upload that never finished (state "starter"), stops it for a person
+      # to look at.
       - name: Create the release and attach the archives
         env:
           GH_TOKEN: ${{ github.token }}
@@ -203,9 +211,8 @@ jobs:
               --notes "Install with \`npm install -g meshy-cli@$DIST_TAG\`, or download the archive for your platform and check it against checksums.txt."
             exit 0
           fi
-          # A rerun. Per file: an upload that never finished (state "starter")
-          # is replaced, a missing one is uploaded, and a finished one must match
-          # this build.
+          # A rerun. Per file: a missing one is uploaded, a finished one must
+          # match this build, and an unfinished one stops the run.
           assets="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.state) \(.name)"')"
           for file in packages/release/*; do
             name="$(basename "$file")"
@@ -220,8 +227,8 @@ jobs:
                 gh release upload "$tag" "$file" --repo "$GITHUB_REPOSITORY"
                 ;;
               *)
-                gh release delete-asset "$tag" "$name" --repo "$GITHUB_REPOSITORY" --yes
-                gh release upload "$tag" "$file" --repo "$GITHUB_REPOSITORY"
+                echo "::error::$name on release $tag is an upload that never finished (state $state); delete it on the release page, then run this job again"
+                exit 1
                 ;;
             esac
           done
