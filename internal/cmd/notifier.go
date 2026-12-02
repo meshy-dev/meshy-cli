@@ -17,13 +17,15 @@ import (
 // replace it.
 var startRefresh = notifier.Start
 
-// localCommands send no request, so no update check starts from them.
+// localCommands start no update check: they send no request, or, like
+// doctor --check-api, only read what a diagnosis needs (0.8 skipped doctor
+// too).
 var localCommands = map[string]bool{
 	"schema":          true,
 	"operations list": true,
 	"operations show": true,
 	"auth status":     true,
-	"doctor":          true, // without --check-api
+	"doctor":          true,
 }
 
 // noticeUpdate follows a run's envelope, for a person at a terminal (stdin,
