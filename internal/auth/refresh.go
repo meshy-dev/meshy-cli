@@ -182,6 +182,11 @@ func (r *Resolver) relogin(siteBase, name string, p *Profile) (command, hint str
 	return login, "Run: " + login + "  (or export MESHY_API_KEY)"
 }
 
+// Relogin is relogin, for meshy doctor's fix of a stored login.
+func (r *Resolver) Relogin(siteBase, name string, p *Profile) (command, hint string) {
+	return r.relogin(siteBase, name, p)
+}
+
 // plainName is a profile name a command line carries as it is, in any shell.
 var plainName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
