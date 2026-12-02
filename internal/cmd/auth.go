@@ -367,7 +367,7 @@ func newAuthLogoutCommand() *cobra.Command {
 			}
 			deleted, kept, err := store.DeleteLogins(ctx, f, readErr != nil)
 			if err != nil {
-				return nil, warnings, err
+				return nil, nil, withWarnings(err, warnings)
 			}
 			status := "nothing_to_delete"
 			switch {
@@ -397,12 +397,23 @@ func newAuthLogoutCommand() *cobra.Command {
 		}
 		status, after, err := store.RemoveLogin(ctx, target, read)
 		if err != nil {
-			return nil, warnings, err
+			return nil, nil, withWarnings(err, warnings)
 		}
 		return logoutResult{Status: status, Profile: target,
 			CredentialsFile: store.Path, Profiles: after.ProfileNames(), ActiveProfile: after.ActiveProfile, Revoked: revoked}, warnings, nil
 	})
 	return c
+}
+
+// withWarnings carries the logout's warnings (a revocation that failed) on
+// its error: a failure envelope shows only its error's warnings.
+func withWarnings(err error, warnings []output.Warning) error {
+	if len(warnings) == 0 {
+		return err
+	}
+	e := *output.Classify(err)
+	e.Warnings = append(warnings, e.Warnings...)
+	return &e
 }
 
 // revokeProfiles revokes, on the server, the OAuth logins of the named

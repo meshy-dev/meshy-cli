@@ -602,3 +602,35 @@ func TestLaterReadsOfTheProductionFileAreNew(t *testing.T) {
 		t.Errorf("%v, %v; want an auth error: the login was removed", cred, err)
 	}
 }
+
+// advanceOnTokenRequest moves the clock while a token request is on its
+// way: the refresh takes until after the token expired.
+type advanceOnTokenRequest struct {
+	clock *clock
+	by    time.Duration
+}
+
+func (a advanceOnTokenRequest) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Path == "/openapi/oauth/token" {
+		a.clock.Advance(a.by)
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+// A refresh that fails is followed by the stored token only if that token
+// is still valid when the failure arrives, not when the refresh began.
+func TestARefreshFailingPastExpiryReturnsItsError(t *testing.T) {
+	fx := newOAuthFixture(t)
+	fx.srv.Set(func(s *oauthtest.Server) { s.RefreshStatus = http.StatusServiceUnavailable })
+	fx.clock.Advance(15*time.Minute - time.Second)
+	r := fx.resolver()
+	r.HTTPClient = &http.Client{Transport: advanceOnTokenRequest{fx.clock, 2 * time.Second}}
+	site, err := r.Site()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred, err := r.ResolveAt(t.Context(), site)
+	if e, ok := errors.AsType[*output.Error](err); !ok || e.Code != output.CodeServer || !e.Retryable {
+		t.Errorf("%v, %v; want the refresh's retryable server error", cred, err)
+	}
+}

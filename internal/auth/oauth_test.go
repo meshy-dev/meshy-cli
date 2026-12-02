@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -54,5 +55,36 @@ func TestDiscoveryRefusesEndpointsOfAnotherOrigin(t *testing.T) {
 				t.Errorf("message %q does not name the refused value", e.Message)
 			}
 		})
+	}
+}
+
+// The client that carries refresh tokens answers a redirect and never
+// follows it: the token goes to the issuer's endpoint and nowhere else.
+func TestOAuthRequestsFollowNoRedirect(t *testing.T) {
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { elsewhere.Add(1) }))
+	t.Cleanup(other.Close)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == MetadataPath {
+			_ = json.NewEncoder(w).Encode(map[string]string{"issuer": srv.URL, "token_endpoint": srv.URL + "/openapi/oauth/token"})
+			return
+		}
+		http.Redirect(w, r, other.URL+"/token", http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(srv.Close)
+	o, err := newOAuth(nil, srv.URL+"/openapi/v2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep, err := o.discover(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.refresh(t.Context(), ep, "rt_secret"); err == nil {
+		t.Error("a redirected refresh succeeded")
+	}
+	if n := elsewhere.Load(); n != 0 {
+		t.Errorf("the redirect target got %d requests, want none", n)
 	}
 }

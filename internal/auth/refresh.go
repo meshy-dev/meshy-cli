@@ -177,9 +177,10 @@ var plainName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 // other failure keeps the login as it is: its access token is used while
 // it is valid, and the failure is the error once it is not.
 func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, name string, snap *Profile, snapSecrets Secrets) (*Credential, error) {
-	now := r.now()
+	// keep decides at the moment it is called: a refresh that failed may
+	// have taken until after the token expired.
 	keep := func(cause error) (*Credential, error) {
-		if usable(snap, now) && snapSecrets.AccessToken != "" {
+		if usable(snap, r.now()) && snapSecrets.AccessToken != "" {
 			r.log().Debug("oauth refresh skipped; the access token is still valid", "profile", name, "reason", cause)
 			return credentialOf(name, snap, snapSecrets), nil
 		}

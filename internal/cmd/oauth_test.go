@@ -8,6 +8,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -533,5 +534,29 @@ func TestAuthLogoutOfALoginOfUnknownOrigin(t *testing.T) {
 	if _, _, _, revocations, _ := srv.Counts(); r.code != 0 || revocations != 0 || result(env)["status"] != "removed" ||
 		!strings.Contains(msg, "on the site it came from") || !strings.Contains(msg, "To use it again: With MESHY_BASE_URL_V2 pointing at the site this login came from") {
 		t.Errorf("exit %d, %d revocations, envelope %v", r.code, revocations, env)
+	}
+}
+
+// A logout whose removal fails here still says the login was not revoked
+// on the server.
+func TestAuthLogoutFailingHereKeepsTheRevokeWarning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a read-only directory is not enforced on Windows")
+	}
+	e, _ := oauthEnv(t)
+	dir := t.TempDir()
+	e["MESHY_CREDENTIALS_PATH"] = filepath.Join(dir, "shared.json")
+	if _, err := e.store(t).SaveProfile(t.Context(), "default", auth.Profile{Kind: auth.KindOAuth,
+		AccessToken: "opaque-access-token", RefreshToken: "rt_opaque", LoginID: "l"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	r, env := e.run(t, "auth", "logout")
+	warnings, _ := env["warnings"].([]any)
+	if r.code != output.ExitLocalIO || len(warnings) != 1 || warnings[0].(map[string]any)["code"] != "revoke_failed" {
+		t.Errorf("exit %d, envelope %v; want local_io with the revoke_failed warning", r.code, env)
 	}
 }
