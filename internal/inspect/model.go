@@ -10,9 +10,9 @@ import (
 	"io/fs"
 	"math"
 	"os"
-	"path/filepath"
 	"syscall"
 
+	"github.com/meshy-dev/meshy-cli/internal/files"
 	"github.com/meshy-dev/meshy-cli/internal/js"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
@@ -49,7 +49,7 @@ type ModelCount struct {
 // counted such a file as 0 faces, or crashed; a refusal is the answer that
 // cannot become a false pass.
 func CountModelFaces(path string, maxJSON int64) (*ModelCount, error) {
-	abs, err := filepath.Abs(path)
+	abs, err := files.Abs(path)
 	if err != nil {
 		return nil, usage("--model: cannot open %s (%s)", path, errnoName(err))
 	}

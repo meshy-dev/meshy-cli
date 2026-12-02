@@ -197,16 +197,21 @@ func TestServeGLB(t *testing.T) {
 	}
 }
 
+// A .gltf's buffers and images are served, and nothing else beside it.
 func TestServeGLTFNeighbours(t *testing.T) {
 	root := dir(t)
 	d := filepath.Join(root, "model")
-	m, err := Resolve(put(t, filepath.Join(d, "car.gltf"), `{"buffers":[{"uri":"buf.bin"}]}`))
+	gltf := `{"buffers":[{"uri":"buf.bin"},{"uri":"data:application/octet-stream;base64,AA=="}],` +
+		`"images":[{"uri":"./tex/a%20b.PNG?v=2"},{"uri":"https:/../other.png"},{"uri":"//other.png"},{"uri":"notes.txt"}]}`
+	m, err := Resolve(put(t, filepath.Join(d, "car.gltf"), gltf))
 	if err != nil {
 		t.Fatal(err)
 	}
 	put(t, filepath.Join(d, "buf.bin"), "bin")
 	put(t, filepath.Join(d, "tex", "a b.PNG"), "png")
 	put(t, filepath.Join(d, "notes.txt"), "secret")
+	put(t, filepath.Join(d, "other.png"), "another model's texture")
+	put(t, filepath.Join(d, "other.bin"), "another model's buffer")
 	put(t, filepath.Join(root, "outside.png"), "outside")
 	if runtime.GOOS != "windows" {
 		if err := os.Symlink(filepath.Join(root, "outside.png"), filepath.Join(d, "out.png")); err != nil {
@@ -221,10 +226,13 @@ func TestServeGLTFNeighbours(t *testing.T) {
 		target, typ, body string
 		code              int
 	}{
-		{"/model.gltf", "model/gltf+json", `{"buffers":[{"uri":"buf.bin"}]}`, 200},
+		{"/model.gltf", "model/gltf+json", gltf, 200},
 		{"/buf.bin", "application/octet-stream", "bin", 200},
 		{"/tex/a%20b.PNG", "image/png", "png", 200},
-		{"/notes.txt", "", "", 404},
+		{"/tex/%61%20b.PNG?v=2", "image/png", "png", 200},
+		{"/other.png", "", "", 404},
+		{"/other.bin", "", "", 404},
+		{"/notes.txt", "", "", 404}, // referenced, but not a type the page loads
 		{"/car.gltf", "", "", 404},
 		{"/../outside.png", "", "", 404},
 		{"/..%2Foutside.png", "", "", 404},
@@ -241,7 +249,7 @@ func TestServeGLTFNeighbours(t *testing.T) {
 			t.Errorf("a link out of the model's directory: %d", code)
 		}
 		if code, _, b := get(t, s, "GET", "/in.bin", ""); code != 200 || string(b) != "bin" {
-			t.Errorf("a link inside the model's directory: %d %q", code, b)
+			t.Errorf("a link to a referenced file: %d %q", code, b)
 		}
 	}
 }
@@ -261,6 +269,32 @@ func TestIdleTimeout(t *testing.T) {
 		t.Error("the port still accepts connections")
 	}
 	s.Close() // a second Close is harmless
+}
+
+// Each request starts the idle timeout over: a page in use is never cut
+// off, however long it stays open.
+func TestRequestsKeepTheServerUp(t *testing.T) {
+	m, err := Resolve(put(t, filepath.Join(dir(t), "car.gltf"), "{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const idle = 500 * time.Millisecond
+	s := start(t, m, idle)
+	for end := time.Now().Add(3 * idle); time.Now().Before(end); time.Sleep(idle / 5) {
+		select {
+		case <-s.Done():
+			t.Fatal("the server stopped while it was being used")
+		default:
+		}
+		if code, _, _ := get(t, s, "GET", "/", ""); code != http.StatusOK {
+			t.Fatalf("GET / = %d", code)
+		}
+	}
+	select {
+	case <-s.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server is still running after its idle timeout")
+	}
 }
 
 func TestRequestPath(t *testing.T) {

@@ -3,7 +3,8 @@ package inspect
 import (
 	"io"
 	"os"
-	"path/filepath"
+
+	"github.com/meshy-dev/meshy-cli/internal/files"
 )
 
 // MaxTaskJSON is the engineering limit for a local task JSON, enforced
@@ -80,7 +81,7 @@ type LoadedTask struct {
 // file is a usage error: the caller named it, so a bad file is a mistake to
 // report, not a fact about the model.
 func ReadTaskJSON(path string, maxBytes int64) (*LoadedTask, error) {
-	abs, err := filepath.Abs(path)
+	abs, err := files.Abs(path)
 	if err != nil {
 		return nil, usage("--task-json: cannot open %s (%s)", path, errnoName(err))
 	}

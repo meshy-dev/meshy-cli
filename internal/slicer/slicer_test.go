@@ -144,8 +144,8 @@ func TestEnvValuePrefersTheExactName(t *testing.T) {
 	if v, ok := envValue(vars, "PATH"); v != "/p" || !ok {
 		t.Errorf("PATH = %q, %v", v, ok)
 	}
-	if _, ok := envValue(vars, "PATHEXT"); ok {
-		t.Error("PATHEXT found in a map without it")
+	if _, ok := envValue(vars, "ProgramFiles(x86)"); ok {
+		t.Error("ProgramFiles(x86) found in a map without it")
 	}
 }
 
@@ -191,31 +191,21 @@ func TestDetectUnknownPlatform(t *testing.T) {
 
 func TestWhichFromPath(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		platform string
-		vars     map[string]string
-		exe      string
-		exec     []string
-		want     string
-		tried    []string
+		name  string
+		vars  map[string]string
+		exe   string
+		exec  []string
+		want  string
+		tried []string
 	}{
-		{"posix order, empty entries skipped", "linux", map[string]string{"PATH": "/a::/b:/c"}, "orca-slicer",
+		{"posix order, empty entries skipped", map[string]string{"PATH": "/a::/b:/c"}, "orca-slicer",
 			[]string{"/b/orca-slicer", "/c/orca-slicer"}, "/b/orca-slicer", []string{"/a/orca-slicer", "/b/orca-slicer"}},
-		{"posix dot entry", "linux", map[string]string{"PATH": ".:/b/"}, "orca-slicer",
+		{"posix dot entry", map[string]string{"PATH": ".:/b/"}, "orca-slicer",
 			[]string{"orca-slicer"}, "orca-slicer", []string{"orca-slicer"}},
-		{"posix unset PATH", "linux", nil, "orca-slicer", nil, "", nil},
-		{"win32 PATHEXT order", "win32", map[string]string{"Path": `C:\x;;C:/y/`, "PathExt": ".COM;.EXE"}, "orca-slicer",
-			[]string{`C:\y\orca-slicer.EXE`}, `C:\y\orca-slicer.EXE`,
-			[]string{`C:\x\orca-slicer.COM`, `C:\x\orca-slicer.EXE`, `C:\y\orca-slicer.COM`, `C:\y\orca-slicer.EXE`}},
-		{"win32 default PATHEXT, name already has the extension", "win32", map[string]string{"PATH": `C:\x`}, "tool.exe",
-			nil, "", []string{`C:\x\tool.exe`, `C:\x\tool.exe.CMD`, `C:\x\tool.exe.BAT`, `C:\x\tool.exe.COM`}},
-		{"win32 empty PATHEXT tries nothing", "win32", map[string]string{"PATH": `C:\x`, "PATHEXT": ""}, "tool", nil, "", nil},
+		{"posix unset PATH", nil, "orca-slicer", nil, "", nil},
 	} {
 		var tried []string
-		which := whichFromPath(tc.vars, tc.platform, func(path, platform string) bool {
-			if platform != tc.platform {
-				t.Errorf("%s: checked with platform %q", tc.name, platform)
-			}
+		which := whichFromPath(tc.vars, func(path string) bool {
 			tried = append(tried, path)
 			return slices.Contains(tc.exec, path)
 		})
@@ -241,19 +231,9 @@ func TestIsExecutableFile(t *testing.T) {
 		return p
 	}
 	plain, script := write("plain", 0o644), write("script", 0o755)
-	for _, tc := range []struct {
-		path, platform string
-		want           bool
-	}{
-		{plain, "linux", false},
-		{script, "linux", true},
-		{dir, "linux", false},
-		{filepath.Join(dir, "missing"), "linux", false},
-		// 0.8.8 skipped the permission check for win32.
-		{plain, "win32", true},
-	} {
-		if got := isExecutableFile(tc.path, tc.platform); got != tc.want {
-			t.Errorf("isExecutableFile(%s, %s) = %v, want %v", filepath.Base(tc.path), tc.platform, got, tc.want)
+	for path, want := range map[string]bool{plain: false, script: true, dir: false, filepath.Join(dir, "missing"): false} {
+		if got := isExecutableFile(path); got != want {
+			t.Errorf("isExecutableFile(%s) = %v, want %v", filepath.Base(path), got, want)
 		}
 	}
 
@@ -405,7 +385,7 @@ func TestNodePlatform(t *testing.T) {
 }
 
 func TestHostEnvReadsTheNamedVariables(t *testing.T) {
-	vars := map[string]string{"PATH": "/bin", "PATHEXT": "", "ProgramFiles": `C:\PF`, "HOME": "/home/u", "USERPROFILE": `C:\Users\u`, "OTHER": "x"}
+	vars := map[string]string{"PATH": "/bin", "ProgramFiles(x86)": "", "ProgramFiles": `C:\PF`, "HOME": "/home/u", "USERPROFILE": `C:\Users\u`, "OTHER": "x"}
 	env := HostEnv(func(k string) string { return vars[k] })
 	if got, want := jsonOf(t, env.Vars), `{"PATH":"/bin","ProgramFiles":"C:\\PF"}`; got != want {
 		t.Errorf("Vars = %s, want %s", got, want)

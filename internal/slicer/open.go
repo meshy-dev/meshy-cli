@@ -7,12 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/meshy-dev/meshy-cli/internal/files"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
@@ -207,31 +206,9 @@ func resolve(cwd, file string) (string, error) {
 		return filepath.Clean(file), nil
 	}
 	if cwd == "" {
-		if runtime.GOOS == "windows" {
-			// GetFullPathName resolves \model.stl and C:model.stl against
-			// the right drive, as Node does.
-			return filepath.Abs(file)
-		}
-		wd, err := physicalWd()
-		if err != nil {
-			return "", err
-		}
-		cwd = wd
+		return files.Abs(file)
 	}
 	return filepath.Join(cwd, file), nil
-}
-
-// physicalWd is the working directory as getcwd(3) spells it, which is what
-// Node's process.cwd() returns. os.Getwd prefers $PWD when it names the same
-// directory, so after cd /tmp on macOS it would say /tmp where Node says
-// /private/tmp.
-func physicalWd() (string, error) {
-	if syscall.ImplementsGetwd {
-		if wd, err := syscall.Getwd(); err == nil {
-			return wd, nil
-		}
-	}
-	return os.Getwd()
 }
 
 // extension is Node's path.extname without the dot, lowercased: the text

@@ -72,7 +72,7 @@ const noLinuxExecutable = "no registered Linux executable"
 type Env struct {
 	// Platform is spelled as Node's process.platform: darwin, win32, linux…
 	Platform string
-	// Vars are the environment variables detection reads (PATH, PATHEXT,
+	// Vars are the environment variables detection reads (PATH,
 	// ProgramFiles, ProgramFiles(x86)); a missing key is an unset variable.
 	// A lookup falls back to a case-insensitive match, as on Windows.
 	Vars map[string]string
@@ -84,12 +84,12 @@ type Env struct {
 	// read; nil asks the filesystem.
 	ReadDir func(dir string) []string
 	// Which returns the path of an executable on PATH, or "" when there is
-	// none; nil searches Vars' PATH with Platform's rules.
+	// none; nil searches Vars' PATH. Only Linux detection asks it.
 	Which func(name string) string
 }
 
 // hostVars are the variables HostEnv reads.
-var hostVars = []string{"PATH", "PATHEXT", "ProgramFiles", "ProgramFiles(x86)"}
+var hostVars = []string{"PATH", "ProgramFiles", "ProgramFiles(x86)"}
 
 // HostEnv is this machine's detection environment, its variables read with
 // getenv. An empty variable counts as unset, since getenv cannot tell them
@@ -155,7 +155,7 @@ func (e Env) withDefaults() Env {
 		}
 	}
 	if e.Which == nil {
-		e.Which = whichFromPath(e.Vars, e.Platform, isExecutableFile)
+		e.Which = whichFromPath(e.Vars, isExecutableFile)
 	}
 	return e
 }
@@ -180,43 +180,23 @@ func envValue(vars map[string]string, name string) (string, bool) {
 	return "", false
 }
 
-// isExecutableFile is a regular file that, except on win32, this process may
-// execute.
-func isExecutableFile(path, platform string) bool {
+// isExecutableFile is a regular file this process may execute.
+func isExecutableFile(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	return platform == "win32" || canExecute(path) == nil
+	return canExecute(path) == nil
 }
 
-// whichFromPath searches PATH with the platform's delimiter and, on win32,
-// its PATHEXT extensions. Each candidate is checked with isExec.
-func whichFromPath(vars map[string]string, platform string, isExec func(path, platform string) bool) func(string) string {
+// whichFromPath searches the POSIX PATH in vars. Each candidate is checked
+// with isExec.
+func whichFromPath(vars map[string]string, isExec func(path string) bool) func(string) string {
 	return func(name string) string {
-		isWin := platform == "win32"
-		join, delimiter := posixJoin, ":"
-		if isWin {
-			join, delimiter = win32Join, ";"
-		}
 		path, _ := envValue(vars, "PATH")
-		exts := []string{""}
-		if isWin {
-			pathext, ok := envValue(vars, "PATHEXT")
-			if !ok {
-				pathext = ".EXE;.CMD;.BAT;.COM"
-			}
-			exts = nonEmpty(strings.Split(pathext, ";"))
-		}
-		for _, dir := range nonEmpty(strings.Split(path, delimiter)) {
-			for _, ext := range exts {
-				file := name
-				if ext != "" && !strings.HasSuffix(strings.ToLower(name), strings.ToLower(ext)) {
-					file = name + ext
-				}
-				if candidate := join(dir, file); isExec(candidate, platform) {
-					return candidate
-				}
+		for _, dir := range nonEmpty(strings.Split(path, ":")) {
+			if candidate := posixJoin(dir, name); isExec(candidate) {
+				return candidate
 			}
 		}
 		return ""

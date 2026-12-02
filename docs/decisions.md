@@ -1690,10 +1690,12 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   credential, so it is in `LOCAL_COMMANDS`.
 - One server shows one model. `/` is the page, `/model.glb` (or
   `/model.gltf`) is the file, and `/env.hdr` is the lighting environment. For a
-  `.gltf`, the buffers and textures beside it (`.bin`, `.png`, `.jpg`, `.jpeg`,
-  `.webp`, `.ktx2`) are also served, resolved with `realpath` and kept inside
-  the model's folder. Nothing else on disk is reachable: not the folder's
-  sidecars (which hold signed URLs), not other files, and not links out of the
+  `.gltf`, the files its buffers and images name by a relative URI (`.bin`,
+  `.png`, `.jpg`, `.jpeg`, `.webp`, `.ktx2`) are also served, resolved with
+  `realpath` and kept inside the model's folder. The Go CLI reads those URIs
+  when the server starts; 0.8.8 served every file of those types in the
+  folder. Nothing else on disk is reachable: not the folder's sidecars (which
+  hold signed URLs), not other models' files, and not links out of the
   folder. The server binds 127.0.0.1 and answers only GET and HEAD with a
   `127.0.0.1` or `localhost` Host header, which blocks DNS rebinding. Its
   responses carry no CORS headers, so other origins cannot read them.

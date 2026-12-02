@@ -180,7 +180,7 @@ func Prepare(input string, o Options) (*Report, error) {
 		maxBytes = DefaultMaxBytes
 	}
 
-	input, err := filepath.Abs(input)
+	input, err := files.Abs(input)
 	if err != nil {
 		return nil, output.Errorf(output.CodeLocalIO, "cannot resolve %s: %v", input, err)
 	}
@@ -203,7 +203,7 @@ func Prepare(input string, o Options) (*Report, error) {
 	if !o.InPlace {
 		out = DefaultOutputPath(input)
 		if o.Output != "" {
-			if out, err = filepath.Abs(o.Output); err != nil {
+			if out, err = files.Abs(o.Output); err != nil {
 				return nil, output.Errorf(output.CodeLocalIO, "cannot resolve %s: %v", o.Output, err)
 			}
 		}

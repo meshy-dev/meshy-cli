@@ -344,9 +344,11 @@ func TestPreparePrintMatches088(t *testing.T) {
 			want := runTS(t, tsDir, nil, args...)
 			got := runGo(t, goDir, args...)
 			want.Result, got.Result = relative(want.Result, tsDir), relative(got.Result, goDir)
-			if runtime.GOOS == "windows" && c.name == "in place" && !want.OK && want.ErrorCode == "local_io" {
-				// 0.8.8 cannot replace its input on Windows; this CLI
-				// can. TestPrepareInPlace checks what it writes.
+			if runtime.GOOS == "windows" && c.name == "in place" && !want.OK && want.ErrorCode == "local_io" &&
+				strings.Contains(fmt.Sprint(want.message), "fsync") {
+				// 0.8.8 cannot replace its input on Windows: it flushes a
+				// handle opened read-only, which Windows refuses. This CLI
+				// can; TestPrepareInPlace checks what it writes.
 				t.Logf("0.8.8 failed: %v", want.message)
 				if !got.OK {
 					t.Errorf("in place: exit %d, %v", got.Code, got.message)
@@ -453,5 +455,53 @@ func TestPreparePrintRefuses(t *testing.T) {
 				t.Errorf("files changed: %v", after)
 			}
 		})
+	}
+}
+
+// In a directory entered through a symbolic link, ../m.obj is the parent
+// the kernel opens (and 0.8.8 resolved), not the link's parent that $PWD
+// spells: --in-place must replace that one, and -o and --workspace resolve
+// the same way.
+func TestPreparePrintResolvesAgainstThePhysicalDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory links need privileges on Windows")
+	}
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	physical, logical := filepath.Join(base, "real"), filepath.Join(base, "via")
+	for path, body := range map[string]string{
+		filepath.Join(physical, "m.obj"): "v 0 0 0\nv 0 1 0\n",
+		filepath.Join(logical, "m.obj"):  "v 0 0 0\nv 0 2 0\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(physical, "work"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(physical, "work"), filepath.Join(logical, "work")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Join(logical, "work")) // $PWD is now the link's path
+
+	r := runCLI(t, false, []string{"mesh", "prepare-print", "../m.obj", "-o", "../out.obj", "--workspace", "..", "--format", "json"}, builtins()...)
+	if e := r.envelope(t); r.code != 0 || field(e, "result.input") != filepath.Join(physical, "m.obj") || field(e, "result.output") != filepath.Join(physical, "out.obj") {
+		t.Fatalf("exit %d\n%s", r.code, r.stdout)
+	}
+	r = runCLI(t, false, []string{"mesh", "prepare-print", "../m.obj", "--in-place", "--height-mm", "10", "--format", "json"}, builtins()...)
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.stdout)
+	}
+	if b, _ := os.ReadFile(filepath.Join(physical, "m.obj")); string(b) == "v 0 0 0\nv 0 1 0\n" {
+		t.Error("the physical parent's m.obj was not replaced")
+	}
+	if b, _ := os.ReadFile(filepath.Join(logical, "m.obj")); string(b) != "v 0 0 0\nv 0 2 0\n" {
+		t.Errorf("the link's parent's m.obj changed: %q", b)
 	}
 }

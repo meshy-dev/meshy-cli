@@ -60,7 +60,7 @@ func newPreparePrintCommand() *cobra.Command {
 		// replacement may not (renaming over the link would put the bytes
 		// somewhere else). Without --workspace the input's own directory is
 		// the root, so a link pointing out of it is refused.
-		inputAbs, err := filepath.Abs(args[0])
+		inputAbs, err := files.Abs(args[0])
 		if err != nil {
 			return nil, nil, output.Errorf(output.CodeLocalIO, "cannot resolve %s: %v", args[0], err)
 		}
@@ -73,7 +73,7 @@ func newPreparePrintCommand() *cobra.Command {
 		switch {
 		case outputGiven:
 			// -o "" is the working directory, as 0.8.8 read it.
-			outAbs, err := filepath.Abs(out)
+			outAbs, err := files.Abs(out)
 			if err != nil {
 				return nil, nil, output.Errorf(output.CodeLocalIO, "cannot resolve %s: %v", out, err)
 			}

@@ -142,7 +142,7 @@ func TestInspectFacesTaskID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved := filepath.Join(ws, "task.json")
+	saved := filepath.Join(ws, "runs", "task.json") // runs/ does not exist yet
 
 	r := runEnv(t, env, "inspect", "faces", "--task-id", " "+fileTaskID+" ", "--max-faces", "300000", "--save-json", saved, "--workspace", ws, "--format", "json")
 	e := decodeEnvelope(t, r.stdout)

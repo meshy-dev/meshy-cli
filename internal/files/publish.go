@@ -75,7 +75,12 @@ func publish(tmp, target string, replace bool) (inPlace bool, err error) {
 	case errors.Is(err, fs.ErrExist):
 		return false, refuseExisting(target)
 	}
-	dst, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	// The copy keeps tmp's mode: a saved JSON body is its owner's alone.
+	perm := fs.FileMode(0o644)
+	if fi, err := os.Lstat(tmp); err == nil {
+		perm = fi.Mode().Perm()
+	}
+	dst, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if errors.Is(err, fs.ErrExist) {
 		return false, refuseExisting(target)
 	}
@@ -108,11 +113,22 @@ func refuseExisting(target string) *output.Error {
 
 // writeFile publishes b at target, as publish does.
 func writeFile(target string, b []byte, replace bool) (inPlace bool, err error) {
+	return writeFileMode(target, b, 0, replace)
+}
+
+// writeFileMode is writeFile with the file's mode set to perm, unless it is
+// 0, before anything is written to it.
+func writeFileMode(target string, b []byte, perm fs.FileMode, replace bool) (inPlace bool, err error) {
 	f, err := createTemp(target)
 	if err != nil {
 		return false, err
 	}
-	_, err = f.Write(b)
+	if perm != 0 {
+		err = f.Chmod(perm)
+	}
+	if err == nil {
+		_, err = f.Write(b)
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
@@ -14,18 +16,52 @@ import (
 // containment checks and no-overwrite publication the downloads use, with
 // errors that do not talk about downloads.
 
-// Within resolves target against the working directory and checks that it
-// is inside root (also resolved against the working directory) once every
-// symbolic link is resolved, returning its real path. A symbolic link at
-// target itself is refused unless followLink is set: a command may read
-// through a link, but writing through one could land the bytes anywhere.
-// label names the target in the error.
+// Abs makes p absolute the way Node's path.resolve(p) did in 0.8.8: against
+// the working directory as getcwd(3) spells it. filepath.Abs starts from
+// os.Getwd, which prefers $PWD, so in a directory entered through a
+// symbolic link it would read ../m.obj as the link's parent, not the
+// parent the kernel (and every other tool) opens.
+func Abs(p string) (string, error) {
+	if filepath.IsAbs(p) || runtime.GOOS == "windows" {
+		// On Windows GetFullPathName resolves \m.obj and C:m.obj against
+		// the right drive, as Node does.
+		return filepath.Abs(p)
+	}
+	wd, err := Getwd()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(wd, p), nil
+}
+
+// Getwd is the working directory as getcwd(3) spells it, which is what
+// Node's process.cwd() returns. os.Getwd prefers $PWD when it names the same
+// directory, so after cd /tmp on macOS it would say /tmp where Node says
+// /private/tmp.
+func Getwd() (string, error) {
+	if syscall.ImplementsGetwd {
+		if wd, err := syscall.Getwd(); err == nil {
+			return wd, nil
+		}
+	}
+	return os.Getwd()
+}
+
+// Within resolves target and root as Abs does and checks that target is
+// inside root once every symbolic link is resolved, returning its real
+// path. A symbolic link at target itself is refused unless followLink is
+// set: a command may read through a link, but writing through one could
+// land the bytes anywhere. label names the target in the error.
 func Within(target, root, label string, followLink bool) (string, error) {
-	abs, err := filepath.Abs(target)
+	abs, err := Abs(target)
 	if err != nil {
 		return "", pathError("resolve", target, err)
 	}
-	realRoot, err := realPath(root)
+	rootAbs, err := Abs(root)
+	if err != nil {
+		return "", pathError("resolve", root, err)
+	}
+	realRoot, err := realPath(rootAbs)
 	if err != nil {
 		return "", output.Errorf(output.CodeLocalIO, "cannot resolve %s: %v", root, err)
 	}
