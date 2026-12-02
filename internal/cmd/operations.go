@@ -21,7 +21,8 @@ func newOperationsCommand() *cobra.Command {
 			"(a POST through meshy api is not).\n" +
 			"When its outcome is unknown (submission_unknown, exit 10), find the task with the list command the\n" +
 			"error's recovery names (meshy tasks list, or the stage's list for creative-lab), run with the same\n" +
-			"--profile or --api-key-file as the create, then record what you found with meshy operations resolve.\n" +
+			"--profile or --api-key-file as the create and paged back (--page-num) past the time it was sent, then\n" +
+			"record what you found with meshy operations resolve.\n" +
 			"Local only: no credential, no request.",
 	}
 	group.AddCommand(newOperationsListCommand(), newOperationsShowCommand(), newOperationsResolveCommand())
@@ -100,7 +101,9 @@ func newOperationsResolveCommand() *cobra.Command {
 		Long: "Close out a started or unknown create after looking for its task in the list the error named,\n" +
 			"read with the create's own credential:\n" +
 			"--task-id when the task is there (a replay of the --operation-id then returns it without\n" +
-			"creating again), --not-created when it is not (the same --operation-id then submits again).",
+			"creating again), --not-created only once the list, paged back (--page-num) past the time the\n" +
+			"create was sent, shows no such task (the same --operation-id then submits again). While you\n" +
+			"cannot tell, leave the operation as it is.",
 		Args: cobra.ExactArgs(1),
 	}
 	cmd.Flags().StringVar(&taskID, "task-id", "", "the server created this task for the operation")

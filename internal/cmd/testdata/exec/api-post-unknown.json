@@ -13,7 +13,7 @@
       "automatic": false,
       "command": "meshy tasks list"
     },
-    "hint": "Check meshy tasks list for a task created just now before sending the request again.",
+    "hint": "Check meshy tasks list (newest first; page on with --page-num if newer tasks fill the page) for a task created just now before sending the request again; while you cannot tell, do not send it again.",
     "details": {
       "code": "service_unavailable",
       "doc_url": null,

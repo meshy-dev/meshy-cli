@@ -117,7 +117,7 @@ func unknownPost(inv *Invocation, call exec.Call, cause error, status int) *outp
 		Message:    fmt.Sprintf("%s %s was sent but its outcome is unknown (%s); it may have created a task", call.Method, call.Path, reason),
 		HTTPStatus: status,
 		Recovery:   &output.Recovery{Action: "reconcile", Command: list},
-		Hint:       "Check " + list + " for a task created just now before sending the request again.",
+		Hint:       "Check " + list + " (newest first; page on with --page-num if newer tasks fill the page) for a task created just now before sending the request again; while you cannot tell, do not send it again.",
 		Err:        cause,
 	}
 	if cause != nil && errors.Is(cause, context.Canceled) {
