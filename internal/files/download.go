@@ -310,8 +310,11 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 		if p.single {
 			name = filepath.Base(out)
 		}
-		target, err := within(filepath.Join(p.dir, name), p.root, "the file")
-		if err != nil {
+		// The checked path is only for the workspace: on Windows resolving
+		// it gives an existing file's name the case it has on disk, and
+		// whether a file may be replaced goes by the name as given.
+		target := filepath.Join(p.dir, name)
+		if _, err := within(target, p.root, "the file"); err != nil {
 			return nil, warnings, err
 		}
 		p.jobs = append(p.jobs, job{asset: a, target: target})
@@ -568,14 +571,13 @@ func (p *plan) save(ctx context.Context, client *http.Client, j job) (*File, []o
 		}
 		if target != j.target {
 			failed.Path = target
-			if target, err = within(target, p.root, "the file"); err != nil {
+			if _, err := within(target, p.root, "the file"); err != nil {
 				// The same download would stop at the same path again.
 				if e, ok := errors.AsType[*output.Error](err); ok && e.Recovery == nil {
 					e.Recovery = &output.Recovery{Action: "choose_path"}
 				}
 				return failed, warnings, err
 			}
-			failed.Path = target
 		}
 	}
 	inPlace, err := publish(tmp, target, p.listed(target))

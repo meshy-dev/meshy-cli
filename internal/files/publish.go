@@ -91,7 +91,7 @@ func publish(tmp, target string, replace bool) (inPlace bool, err error) {
 func refuseExisting(target string) *output.Error {
 	return &output.Error{
 		Code:     output.CodeLocalIO,
-		Message:  "refusing to overwrite " + target + ", which an earlier download of this task did not write; delete it or choose another output path",
+		Message:  "refusing to overwrite " + target + ", which no earlier download of this task saved under that name; delete it, choose another output path, or spell the path as the earlier download did",
 		Recovery: &output.Recovery{Action: "choose_path"},
 		Err:      errExists,
 	}

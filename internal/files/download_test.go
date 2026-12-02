@@ -905,3 +905,25 @@ func TestPublishWithoutHardLinksReplacesNothing(t *testing.T) {
 		t.Error("the temporary file was left")
 	}
 }
+
+// A corrected name spelled another way than the saved one is refused too,
+// and the refusal says how to run the download again.
+func TestDownloadRefusesACorrectedNameSpelledAnotherWay(t *testing.T) {
+	dir := outDir(t)
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "probe"), nil, 0o644)
+	if _, err := os.Stat(filepath.Join(dir, "PROBE")); err != nil {
+		t.Skip("this volume tells case apart")
+	}
+	h := newFileHost(t)
+	h.set("/u/image_0", served{contentType: "image/png", body: pngBytes(t)})
+	task := h.task(`{"id":"t","output":{"image_urls":["https://f.test/u/image_0"]}}`)
+	if _, _, err := Download(t.Context(), Request{Task: task, Output: filepath.Join(dir, "picture.webp")}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := Download(t.Context(), Request{Task: task, Output: filepath.Join(dir, "Picture.webp"), Rerun: "again"})
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok || e.Code != output.CodeLocalIO || e.Recovery == nil || e.Recovery.Action != "choose_path" || !strings.Contains(e.Message, "spell the path as the earlier download did") {
+		t.Fatalf("error %#v", err)
+	}
+}
