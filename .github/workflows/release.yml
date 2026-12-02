@@ -1,70 +1,246 @@
 name: release
 
-# Manual npm publish. Run it by hand from the Actions tab ("Run workflow") —
-# there is no tag-driven trigger, so a push or tag never publishes on its own.
-# It typechecks, tests, builds, and publishes `meshy-cli` plus its scoped alias
-# `@meshy-ai/cli` at whatever version package.json currently declares.
+# Manual release of the Go CLI. Run it by hand from the Actions tab ("Run
+# workflow") on the branch to release; a push or a tag never publishes on its
+# own. It releases the version in package.json:
 #
-# No npm token is stored anywhere: both packages publish through npm trusted
-# publishing (GitHub OIDC), with provenance. On npmjs.com each package trusts
-# meshy-dev/meshy-cli, this workflow file (release.yml) and the `release`
-# environment, which only `main` may deploy to. Renaming the file or the
-# environment breaks publishing until both npm settings are recreated.
+# 1. npm: one package per platform (@meshy-ai/cli-<platform>-<arch>, holding
+#    that platform's binary), then meshy-cli and its scoped alias
+#    @meshy-ai/cli, which name those packages as optional dependencies so npm
+#    installs the one matching the machine. A prerelease version
+#    (1.0.0-beta.0) goes to the `next` dist-tag and leaves `latest` alone; a
+#    release version goes to `latest`, and only from main.
+# 2. GitHub: release v<version> at the commit that was built, with an archive
+#    per platform, checksums.txt and their build provenance.
+#
+# Before anything is published, the npm job tags v<version> at the commit
+# being released; a run from another commit stops there. A rerun for the same
+# commit resumes a partial release: what is already on npm or attached to the
+# GitHub release is kept, not published or replaced again.
+#
+# Release one version per dist-tag at a time: once a newer version's run has
+# started, do not rerun an older one. Its rerun would publish the packages it
+# had not reached with the same dist-tag, moving that tag on those packages
+# back to the older version (meshy-cli@next and @meshy-ai/cli@next would then
+# differ). Abandon an unfinished older version instead; if a tag did move
+# back, `npm dist-tag add <package>@<newer version> <tag>` restores it.
+#
+# No npm token is stored anywhere: every package publishes through npm
+# trusted publishing (GitHub OIDC), with provenance. On npmjs.com each package
+# trusts meshy-dev/meshy-cli, this workflow file (release.yml) and the
+# `release` environment, whose deployment branches decide which branches may
+# release. Renaming the file or the environment breaks publishing until every
+# package's npm setting is recreated.
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
-  publish:
+  plan:
     runs-on: ubuntu-latest
-    environment: release
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      dist-tag: ${{ steps.plan.outputs.dist-tag }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Version and dist-tag
+        id: plan
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          case "$version" in
+            *-*) dist_tag=next ;;
+            *) dist_tag=latest ;;
+          esac
+          if [ "$dist_tag" = latest ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::$version is a release version, which publishes as latest and only from main"
+            exit 1
+          fi
+          # An annotated tag lists its commit on a second, peeled (^{}) line.
+          refs="$(git ls-remote --tags origin "refs/tags/v$version" "refs/tags/v$version^{}")"
+          tagged="$(printf '%s\n' "$refs" | tail -n 1 | cut -f 1)"
+          if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::v$version already tags $tagged, not $GITHUB_SHA; bump the version in package.json"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "dist-tag=$dist_tag" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version as $dist_tag from $GITHUB_REF ($GITHUB_SHA)"
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - run: go vet ./...
+      - run: go test ./...
+
+  build:
+    needs: plan
+    uses: ./.github/workflows/package.yml
+
+  npm:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write # the v<version> tag
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
 
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
 
-      # Keep release compatible with the enterprise Actions allow-list while
-      # still using the pnpm version pinned in package.json.
-      - run: corepack enable
-
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run typecheck
-      - run: pnpm test
-      - run: pnpm run build
-
-      - name: Built dist reports the package.json version
-        run: |
-          test "$(node dist/index.js --version)" = "$(node -p "require('./package.json').version")"
-
       # Trusted publishing needs npm 11.5.1 or newer.
       - run: npm install -g npm@^11.5.1
 
-      # Both publish steps skip versions that already exist on the registry,
-      # so re-running the workflow after a half-published release (e.g. the
-      # unscoped package went out but the alias failed on its npm setup)
-      # resumes at the missing package instead of erroring on the first.
-      - name: Publish meshy-cli
+      # The tag goes in before the first package does, so the version belongs
+      # to this commit from then on: a later run from another commit stops
+      # here instead of finishing the release with a different build. With no
+      # tag yet, a version already on npm did not come from this workflow, so
+      # nothing is tagged or published. Then the platform packages go first:
+      # meshy-cli names each of them at this exact version, so it must not
+      # reach the registry before they do.
+      #
+      # npm is asked once per package per run: before tagging on a first run,
+      # or to skip what is already there on a rerun for this commit. Each job
+      # starts with an empty npm cache, so that answer is fresh; a second ask
+      # in the same job could be served from the cache. An answer that is
+      # neither "found" nor E404 (a 5xx, a timeout) stops the job before it
+      # writes. After a fresh check and a new tag, a failed publish (a version
+      # that appeared meanwhile included) is npm publish's own error.
+      - name: Tag v${{ needs.plan.outputs.version }} at this commit and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          DIST_TAG: ${{ needs.plan.outputs.dist-tag }}
         run: |
-          v="$(node -p "require('./package.json').version")"
-          if npm view "meshy-cli@$v" version >/dev/null 2>&1; then
-            echo "meshy-cli@$v already published — skipping"
+          tag="v$VERSION"
+          tarballs=(packages/tarballs/platforms/*.tgz "packages/tarballs/meshy-cli-$VERSION.tgz" "packages/tarballs/meshy-ai-cli-$VERSION.tgz")
+
+          package_name() {
+            tar -xzOf "$1" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name'
+          }
+          # Prints yes or no for <name>@VERSION on npm; fails on any other answer.
+          on_npm() {
+            local out code
+            if out="$(npm view "$1@$VERSION" version --json 2> /dev/null)"; then
+              echo yes
+              return
+            fi
+            code="$(printf '%s' "$out" | node -e 'try { process.stdout.write(String(JSON.parse(require("fs").readFileSync(0, "utf8")).error.code)) } catch {}')"
+            if [ "$code" = E404 ]; then
+              echo no
+              return
+            fi
+            echo "::error::cannot tell whether $1@$VERSION is on npm (${code:-no error code})" >&2
+            return 1
+          }
+
+          if tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2> /dev/null)"; then
+            if [ "$tagged" != "$GITHUB_SHA" ]; then
+              echo "::error::$tag already tags $tagged, not $GITHUB_SHA; bump the version in package.json"
+              exit 1
+            fi
+            echo "$tag already tags $GITHUB_SHA; resuming"
           else
-            npm publish --access public
+            for tarball in "${tarballs[@]}"; do
+              name="$(package_name "$tarball")"
+              found="$(on_npm "$name")"
+              if [ "$found" = yes ]; then
+                echo "::error::$name@$VERSION is already on npm but $tag does not exist; bump the version in package.json"
+                exit 1
+              fi
+            done
+            # Fails if the tag appeared meanwhile, or if the lookup above failed for another reason.
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null
+            echo "Tagged $tag at $GITHUB_SHA"
+            for tarball in "${tarballs[@]}"; do
+              npm publish "$tarball" --access public --tag "$DIST_TAG"
+            done
+            exit 0
           fi
 
-      - name: Publish scoped alias @meshy-ai/cli (same version)
+          for tarball in "${tarballs[@]}"; do
+            name="$(package_name "$tarball")"
+            found="$(on_npm "$name")"
+            if [ "$found" = yes ]; then
+              echo "$name@$VERSION already published, skipping"
+            else
+              npm publish "$tarball" --access public --tag "$DIST_TAG"
+            fi
+          done
+
+  github:
+    needs: [plan, npm]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
+
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: packages/release/*
+
+      # A new release is created with every archive attached (gh uploads to a
+      # draft and publishes it once all are there). A rerun completes it: it
+      # adds what is missing and publishes a leftover draft. It deletes and
+      # replaces nothing: a finished file that differs from this build, or an
+      # upload that never finished (state "starter"), stops it for a person
+      # to look at.
+      - name: Create the release and attach the archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          DIST_TAG: ${{ needs.plan.outputs.dist-tag }}
         run: |
-          npm pkg set name="@meshy-ai/cli"
-          v="$(node -p "require('./package.json').version")"
-          if npm view "@meshy-ai/cli@$v" version >/dev/null 2>&1; then
-            echo "@meshy-ai/cli@$v already published — skipping"
-          else
-            npm publish --access public
+          tag="v$VERSION"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            prerelease=()
+            if [ "$DIST_TAG" = next ]; then prerelease=(--prerelease); fi
+            gh release create "$tag" packages/release/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "$tag" "${prerelease[@]}" \
+              --notes "Install with \`npm install -g meshy-cli@$DIST_TAG\`, or download the archive for your platform and check it against checksums.txt."
+            exit 0
+          fi
+          # A rerun. Per file: a missing one is uploaded, a finished one must
+          # match this build, and an unfinished one stops the run.
+          assets="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.state) \(.name)"')"
+          for file in packages/release/*; do
+            name="$(basename "$file")"
+            state="$(printf '%s\n' "$assets" | awk -v name="$name" '$2 == name { print $1 }')"
+            case "$state" in
+              uploaded)
+                gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --output "$RUNNER_TEMP/$name"
+                cmp -s "$file" "$RUNNER_TEMP/$name" \
+                  || { echo "::error::$name on release $tag differs from this build"; exit 1; }
+                ;;
+              "")
+                gh release upload "$tag" "$file" --repo "$GITHUB_REPOSITORY"
+                ;;
+              *)
+                echo "::error::$name on release $tag is an upload that never finished (state $state); delete it on the release page, then run this job again"
+                exit 1
+                ;;
+            esac
+          done
+          # A first run that failed mid-upload leaves the release as a draft.
+          draft="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+          if [ "$draft" = true ]; then
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
           fi

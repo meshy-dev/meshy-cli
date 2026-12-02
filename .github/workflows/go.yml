@@ -3,8 +3,9 @@ name: go
 # Checks for the Go CLI, on pushes to refactor and on pull requests. A pull
 # request runs the workflows of its merge commit, so this runs for pull
 # requests into refactor (or into a branch cut from it) and not for pull
-# requests into main from branches without this file. The TypeScript checks
-# in ci.yml are unchanged.
+# requests into main from branches without this file. On this branch
+# package.json is the Go CLI's npm package, so the TypeScript checks in
+# ci.yml run only for pull requests into main.
 on:
   push:
     branches: [refactor]
@@ -65,3 +66,207 @@ jobs:
         env:
           MESHY_TEST_TS_CLI: ${{ runner.temp }}/ts/node_modules/meshy-cli
           MESHY_TEST_OS_KEYRING: ${{ runner.os != 'Linux' && '1' || '' }}
+
+  package:
+    uses: ./.github/workflows/package.yml
+
+  # Publishes the packages to a throwaway registry on the runner and installs
+  # meshy-cli@next from it the way a user would, so npm itself picks the
+  # platform package by os and cpu.
+  install:
+    name: install (${{ matrix.platform }}, Node ${{ matrix.node }})
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # execve: whether npm/meshy.js replaces itself with the binary.
+          # Windows never does, and Node before 22.15 has no process.execve,
+          # so there it runs the binary as a child process.
+          - { os: windows-latest, platform: windows/amd64, node: 24, execve: false }
+          - { os: ubuntu-latest, platform: linux/amd64, node: 24, execve: true }
+          - { os: macos-latest, platform: darwin/arm64, node: 24, execve: true }
+          - { os: ubuntu-latest, platform: linux/amd64, node: 22.12.0, execve: false }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
+
+      # The registry needs Node 24; the Node under test is set up after it starts.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Start a local npm registry
+        run: |
+          registry="$RUNNER_TEMP/registry"
+          mkdir -p "$registry"
+          cat > "$registry/config.yaml" <<'YAML'
+          storage: ./storage
+          auth:
+            htpasswd:
+              file: ./htpasswd
+          packages:
+            '**':
+              access: $all
+              publish: $authenticated
+          log: { type: stdout, format: pretty, level: warn }
+          YAML
+          npm install --prefix "$registry" --no-audit --no-fund verdaccio@7.1.3
+          node "$registry/node_modules/verdaccio/bin/verdaccio" --config "$registry/config.yaml" \
+            --listen 127.0.0.1:4873 > "$registry/log.txt" 2>&1 &
+          for _ in $(seq 1 60); do
+            curl -sf http://127.0.0.1:4873/-/ping > /dev/null && break
+            sleep 1
+          done
+          token="$(curl -sf -X PUT -H 'content-type: application/json' \
+            -d '{"name":"ci","password":"local-registry-only"}' \
+            http://127.0.0.1:4873/-/user/org.couchdb.user:ci \
+            | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).token')"
+          printf 'registry=http://127.0.0.1:4873/\n//127.0.0.1:4873/:_authToken=%s\n' "$token" > "$RUNNER_TEMP/npmrc"
+          echo "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/npmrc" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+
+      # Whether the launcher can use execve here; the signal step below shows
+      # it does.
+      - name: Node ${{ matrix.node }} on this OS offers the ${{ matrix.execve && 'execve' || 'child process' }} path
+        run: |
+          execve="$(node -p 'process.platform !== "win32" && typeof process.execve === "function"')"
+          test "$execve" = "${{ matrix.execve }}" || { echo "::error::Node $(node -v) execve=$execve"; exit 1; }
+
+      # The order release.yml publishes in: meshy-cli names each platform
+      # package at its own version.
+      - name: Publish the packages to it with the next tag
+        run: |
+          for tarball in packages/tarballs/platforms/*.tgz packages/tarballs/meshy-cli-*.tgz packages/tarballs/meshy-ai-cli-*.tgz; do
+            npm publish "$tarball" --tag next --access public
+          done
+          version="$(npm view meshy-cli@next version)"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # Before the global install, so a meshy already on PATH cannot answer
+      # in place of the package npm exec fetched.
+      - name: npm exec runs meshy-cli@next and @meshy-ai/cli@next
+        working-directory: ${{ runner.temp }}
+        run: |
+          if command -v meshy; then echo "::error::meshy is already on PATH"; exit 1; fi
+          # Assigned first, so a failing command fails the step.
+          got="$(npm exec --yes --package=meshy-cli@next -- meshy --version)"
+          test "$got" = "$VERSION"
+          got="$(npm exec --yes --package=@meshy-ai/cli@next -- meshy --version)"
+          test "$got" = "$VERSION"
+
+      - name: npm install -g meshy-cli@next
+        run: npm install -g meshy-cli@next
+
+      - name: Both commands run the binary of this version
+        run: |
+          got="$(meshy --version)"
+          test "$got" = "$VERSION"
+          got="$(meshy-cli --version)"
+          test "$got" = "$VERSION"
+
+      - name: npm installed this platform's package and no other
+        run: |
+          node -e '
+            const fs = require("fs"), path = require("path");
+            const dir = path.join(process.argv[1], "meshy-cli", "node_modules", "@meshy-ai");
+            const got = fs.readdirSync(dir).join(" ");
+            const want = "cli-" + process.platform + "-" + process.arch;
+            if (got !== want) { console.error(`::error::installed ${got}, want ${want}`); process.exit(1); }
+          ' "$(npm root -g)"
+
+      - name: Exit codes and the JSON envelope come through
+        env:
+          MESHY_API_KEY: ""
+        run: |
+          export MESHY_CONFIG_DIR="$RUNNER_TEMP/meshy-config"
+          set +e
+          meshy --no-such-flag > /dev/null 2>&1
+          usage=$?
+          out="$(meshy tasks list 2> /dev/null)"
+          auth=$?
+          set -e
+          test "$usage" = 2 || { echo "::error::an unknown flag exited $usage, want 2"; exit 1; }
+          test "$auth" = 3 || { echo "::error::no credential exited $auth, want 3"; exit 1; }
+          echo "$out" | node -e '
+            const e = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            if (e.error.code !== "auth") { console.error("::error::error.code " + e.error.code); process.exit(1); }
+          '
+
+      # The binary takes a second interrupt as "stop at once", so a terminal's
+      # Ctrl-C, which reaches the whole process group, must not be passed on
+      # again by the launcher; a terminate signal sent to the launcher alone
+      # must reach the binary. Either way the command ends interrupted. Where
+      # the launcher should have become the binary (execve), an interrupt sent
+      # to its process id alone must end the command too: a launcher that
+      # spawned a child instead ignores it, and the check times out.
+      - name: Signals end the command as interrupted
+        if: runner.os != 'Windows'
+        env:
+          EXECVE: ${{ matrix.execve }}
+        run: |
+          export MESHY_CONFIG_DIR="$RUNNER_TEMP/meshy-config"
+          node - <<'JS'
+          const { spawn } = require('child_process');
+          const net = require('net');
+          setTimeout(() => { console.error('::error::timed out'); process.exit(1); }, 60000).unref();
+
+          async function check(name, signal) {
+            let connected;
+            const inFlight = new Promise((resolve) => { connected = resolve; });
+            // Accepts the request and never answers it.
+            const server = net.createServer(connected);
+            await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+            const child = spawn('meshy', ['tasks', 'list'], {
+              detached: true, // its own process group, as a terminal's foreground job
+              stdio: ['ignore', 'pipe', 'inherit'],
+              env: {
+                ...process.env,
+                MESHY_API_KEY: 'msy_signal_test',
+                MESHY_BASE_URL_V2: 'http://127.0.0.1:' + server.address().port,
+              },
+            });
+            let out = '';
+            child.stdout.on('data', (d) => { out += d; });
+            // 'close' comes after stdout is drained, unlike 'exit'.
+            const exited = new Promise((resolve) => child.on('close', (code, sig) => resolve({ code, sig })));
+            await inFlight;
+            signal(child.pid);
+            const timeout = new Promise((resolve) => setTimeout(resolve, 15000, { timedOut: true }));
+            const { code, sig, timedOut } = await Promise.race([exited, timeout]);
+            if (timedOut) {
+              process.kill(-child.pid, 'SIGKILL');
+              console.error(`::error::${name}: still running 15s after the signal`);
+              process.exitCode = 1;
+              server.close();
+              return;
+            }
+            let errorCode;
+            try { errorCode = JSON.parse(out).error.code; } catch {}
+            if (code !== 130 || errorCode !== 'interrupted') {
+              console.error(`::error::${name}: exit ${code} (signal ${sig}), error.code ${errorCode}`);
+              process.exitCode = 1;
+            } else {
+              console.log(`${name}: exit 130, interrupted`);
+            }
+          }
+
+          (async () => {
+            await check('SIGTERM to the launcher', (pid) => process.kill(pid, 'SIGTERM'));
+            await check('SIGINT to the process group', (pid) => process.kill(-pid, 'SIGINT'));
+            if (process.env.EXECVE === 'true') {
+              await check('SIGINT to the launcher process alone', (pid) => process.kill(pid, 'SIGINT'));
+            }
+            process.exit();
+          })();
+          JS

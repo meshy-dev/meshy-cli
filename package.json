@@ -1,10 +1,8 @@
 {
   "name": "meshy-cli",
-  "version": "0.8.8",
-  "description": "Official command-line interface for the Meshy AI API — text-to-3D, image-to-3D, text-to-motion, remesh, UV unwrap, rigging, animate, retexture, 2D images, printability, auto split, multi-color print, relief, Creative Lab, balance and usage — plus selective downloads, project folders, face checks, OBJ print preparation and slicer launch.",
+  "version": "1.0.0-beta.0",
+  "description": "Official command-line interface for the Meshy AI API: 3D models, textures, rigging, animation and images from a terminal or an AI agent.",
   "license": "MIT",
-  "type": "module",
-  "packageManager": "pnpm@11.24.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/meshy-dev/meshy-cli.git"
@@ -27,42 +25,27 @@
     "animation"
   ],
   "bin": {
-    "meshy-cli": "./dist/index.js",
-    "meshy": "./dist/index.js"
+    "meshy-cli": "npm/meshy.js",
+    "meshy": "npm/meshy.js"
   },
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
   "files": [
-    "dist",
-    "assets",
-    "README.md",
-    "LICENSE",
-    ".env.example",
-    "skills"
+    "npm/meshy.js"
   ],
-  "engines": {
-    "node": ">=22.12.0"
-  },
-  "scripts": {
-    "build": "tsc",
-    "clean": "rm -rf dist",
-    "dev": "tsx src/index.ts",
-    "start": "node dist/index.js",
-    "pretest": "tsc",
-    "test": "tsx --env-file=tests/test.env --test tests/**/*.test.ts",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
-    "prepare": "test -f dist/index.js || npm run build",
-    "prepublishOnly": "npm run clean && npm run build"
-  },
-  "dependencies": {
-    "commander": "^15.0.0",
-    "sharp": "^0.35.4",
-    "undici": "^7.30.2",
-    "zod": "^4.5.2"
-  },
-  "devDependencies": {
-    "@types/node": "^22.20.4",
-    "tsx": "^4.23.12",
-    "typescript": "^7.0.2"
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
+  "cpu": [
+    "arm64",
+    "x64"
+  ],
+  "optionalDependencies": {
+    "@meshy-ai/cli-darwin-arm64": "1.0.0-beta.0",
+    "@meshy-ai/cli-darwin-x64": "1.0.0-beta.0",
+    "@meshy-ai/cli-linux-arm64": "1.0.0-beta.0",
+    "@meshy-ai/cli-linux-x64": "1.0.0-beta.0",
+    "@meshy-ai/cli-win32-arm64": "1.0.0-beta.0",
+    "@meshy-ai/cli-win32-x64": "1.0.0-beta.0"
   }
 }
