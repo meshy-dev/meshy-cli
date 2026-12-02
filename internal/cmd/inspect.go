@@ -69,7 +69,7 @@ func newInspectFacesCommand() *cobra.Command {
 			"Choose one source: --model <file> (a local .glb or .gltf; no network, no credential), --task-json\n" +
 			"<file> (a saved task, download meta.json or CLI envelope; no network, no credential), or --task-id\n" +
 			"<id> (read once from the API).",
-		Example: "  meshy inspect faces --model car.glb --max-faces 300000\n" +
+		Example: "  meshy inspect faces --model car.glb --max-faces 380000\n" +
 			"  meshy inspect faces --task-json car/meta.json --max-faces 40000",
 		Args: cobra.NoArgs,
 	}
@@ -77,11 +77,11 @@ func newInspectFacesCommand() *cobra.Command {
 	f.StringVar(&model, "model", "", "local .glb/.gltf: count its triangles (every mesh instance of the scene); no network, no credential")
 	f.StringVar(&taskJSON, "task-json", "", "saved task JSON (API task object, download meta.json or CLI envelope); no network, no credential")
 	f.StringVar(&taskID, "task-id", "", "task id to read once from the API")
-	f.StringVar(&maxFaces, "max-faces", "", "maximum accepted face count (required; e.g. 300000 for rigging, 40000 for uv-unwrap; no default)")
+	f.StringVar(&maxFaces, "max-faces", "", "maximum accepted face count (required; e.g. 380000 for rigging; no default)")
 	f.StringVar(&saveJSON, "save-json", "", "--task-id only: save the task JSON as received (never overwrites)")
 	cmd.RunE = RunE(func(ctx context.Context, inv *Invocation, _ []string) (any, []output.Warning, error) {
 		if !f.Changed("max-faces") {
-			return nil, nil, output.Errorf(output.CodeUsage, "--max-faces <n> is required: the limit belongs to the caller (rigging accepts up to 300000 faces, uv-unwrap up to 40000); no default is assumed")
+			return nil, nil, output.Errorf(output.CodeUsage, "--max-faces <n> is required: the limit belongs to the caller (rigging accepts up to 380000 triangles); no default is assumed")
 		}
 		limit, ok := inspect.ParseMaxFaces(maxFaces)
 		if !ok {
