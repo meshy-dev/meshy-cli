@@ -76,7 +76,37 @@ type Command struct {
 	// Exclusive lists groups of parameters (by wire name) of which a request
 	// may send at most one.
 	Exclusive [][]string `json:"exclusive,omitempty"`
-	Response  Response   `json:"response"`
+	// Billing says whether the call may spend credits: BillingMayCharge or
+	// BillingNone. Every create has one, from the overlay.
+	Billing string `json:"billing,omitempty"`
+	// Hint is advice on when and how to use the command, from the overlay.
+	Hint string `json:"hint,omitempty"`
+	// Media are the body fields that refer to a media file and so also take
+	// a local file path, from the overlay, sorted by field.
+	Media    []Media  `json:"media,omitempty"`
+	Response Response `json:"response"`
+}
+
+// Billing categories.
+const (
+	BillingMayCharge = "may-charge"
+	BillingNone      = "none"
+)
+
+// Media kinds: what the file a media field refers to holds.
+const (
+	MediaImage = "image"
+	MediaModel = "model"
+)
+
+// Media is a body field that refers to a media file by URL. On the command
+// line it also takes a local file path, sent inline as a data URI.
+type Media struct {
+	// Field is the body field's wire name. A field whose schema is an array
+	// takes one reference per item.
+	Field string `json:"field"`
+	// Kind is MediaImage or MediaModel.
+	Kind string `json:"kind"`
 }
 
 // Pagination says how a list command pages.
@@ -138,6 +168,17 @@ func (c *Command) Param(field string) *Param {
 		}
 	}
 	return nil
+}
+
+// MediaKind is the media kind of the body field whose wire name is field,
+// or "" when it is not a media field.
+func (c *Command) MediaKind(field string) string {
+	for _, m := range c.Media {
+		if m.Field == field {
+			return m.Kind
+		}
+	}
+	return ""
 }
 
 var (

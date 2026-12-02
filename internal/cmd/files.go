@@ -1,0 +1,280 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/meshy-dev/meshy-cli/internal/exec"
+	"github.com/meshy-dev/meshy-cli/internal/files"
+	"github.com/meshy-dev/meshy-cli/internal/output"
+	"github.com/meshy-dev/meshy-cli/internal/tasks"
+)
+
+// flagOutput is -o. overlay/cli.yaml reserves it, so no generated
+// parameter takes the name.
+const flagOutput = "output"
+
+const outputUsage = "save the task's files once it SUCCEEDED: in this directory, with a meta.json sidecar, or, for a path ending in an extension (car.glb), the one file of that format; run one download at a time into a directory, and leave it and --workspace in place while it runs"
+
+// assetClient fetches task files; nil is a client without any credential.
+// Tests replace it.
+var assetClient *http.Client
+
+// addOutputFlag adds -o to a command that reads a task.
+func addOutputFlag(cmd *cobra.Command) *string {
+	return cmd.Flags().StringP(flagOutput, "o", "", outputUsage)
+}
+
+// saveFiles saves a SUCCEEDED task's files where -o (or download) says.
+type saveFiles struct {
+	output string
+	keys   []string
+	all    bool
+	// download is set for meshy download, whose run again repeats its own
+	// selection; -o elsewhere is run again with tasks get.
+	download bool
+}
+
+func (s saveFiles) run(ctx context.Context, inv *Invocation, task json.RawMessage, id string) (*files.Downloads, []output.Warning, error) {
+	return files.Download(ctx, files.Request{
+		Task:      task,
+		Output:    s.output,
+		Workspace: inv.Globals.Workspace,
+		Keys:      s.keys,
+		All:       s.all,
+		Rerun:     s.rerun(inv, id),
+		Client:    assetClient,
+	})
+}
+
+// rerun is the command that runs the same download again from anywhere:
+// the same credential flags, absolute paths, the same selection and
+// --workspace. A download of the same task to the same place replaces the
+// files its sidecar lists.
+func (s saveFiles) rerun(inv *Invocation, id string) string {
+	words := []string{"meshy", "tasks", "get", id}
+	if s.download {
+		words = []string{"meshy", "download", id}
+	}
+	return strings.Join(append(words, s.flags(inv)...), " ")
+}
+
+// resume is the command that waits for the task and then saves its files
+// as this run would have: tasks wait with the same -o.
+func (s saveFiles) resume(inv *Invocation, id string) string {
+	return strings.Join(append([]string{"meshy", "tasks", "wait", id}, s.flags(inv)...), " ")
+}
+
+// flags are -o and the flags that go with it, as a printed command needs
+// them.
+func (s saveFiles) flags(inv *Invocation) []string {
+	out, err := filepath.Abs(s.output)
+	if err != nil {
+		out = s.output
+	}
+	// Abs drops a trailing separator; a directory whose name looks like a
+	// file (job.v1/) needs it back.
+	if !files.LooksLikeFile(s.output) && files.LooksLikeFile(out) {
+		out += "/"
+	}
+	words := []string{"-o", files.ShellWord(out)}
+	for _, k := range s.keys {
+		words = append(words, "--asset", files.ShellWord(k))
+	}
+	if s.all {
+		words = append(words, "--all")
+	}
+	if ws := inv.Globals.Workspace; ws != "" {
+		words = append(words, "--workspace", files.ShellWord(absPath(ws)))
+	}
+	return append(words, credentialFlags(inv)...)
+}
+
+// waitCommand is the command that picks a task up: with -o, the one that
+// also saves its files.
+func waitCommand(inv *Invocation, id string, save *saveFiles) string {
+	if save != nil {
+		return save.resume(inv, id)
+	}
+	return nextFor(id).Wait
+}
+
+// nextWith is nextFor, its wait command saving the files when -o was given.
+func nextWith(inv *Invocation, id string, save *saveFiles) *nextCommands {
+	n := nextFor(id)
+	n.Wait = waitCommand(inv, id, save)
+	return n
+}
+
+// credentialFlags are the flags that chose this run's credential, for a
+// command it prints to be run again.
+func credentialFlags(inv *Invocation) []string {
+	var flags []string
+	if inv.Globals.Profile != "" {
+		flags = append(flags, "--profile", files.ShellWord(inv.Globals.Profile))
+	}
+	if inv.Globals.APIKeyFile != "" {
+		flags = append(flags, "--api-key-file", files.ShellWord(absPath(inv.Globals.APIKeyFile)))
+	}
+	return flags
+}
+
+func absPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
+}
+
+// saveFailed is the error of a download that failed after the task
+// SUCCEEDED: its own code and recovery, with result as the envelope's
+// result so the task and what was saved survive.
+func saveFailed(err error, id string, result any) *output.Error {
+	e := *output.Classify(err)
+	e.Message = fmt.Sprintf("task %s SUCCEEDED, but saving its files failed: %s", id, e.Message)
+	e.Result = result
+	return &e
+}
+
+// notReady is the warning of -o on a task that has not succeeded.
+func notReady(inv *Invocation, id, status string, save saveFiles) output.Warning {
+	return output.Warning{Code: "task_not_ready", Message: fmt.Sprintf(
+		"task %s is %s, so it has no files to save; once it SUCCEEDS run %s, or run %s to wait for it and save them",
+		id, status, save.rerun(inv, id), save.resume(inv, id))}
+}
+
+func newDownloadCommand() *cobra.Command {
+	var s saveFiles
+	var list bool
+	cmd := &cobra.Command{
+		Use:   "download <task-id>",
+		Short: "Save the files of a task that SUCCEEDED",
+		Long: "Read the task and save its files. Without --asset or --all it saves what -o on tasks get saves: every\n" +
+			"model format the task produced, the primary preview, images, the depth map, motion and other\n" +
+			"results, and the GLB of a rig or animation. --list shows every file with its key; --asset <key>\n" +
+			"picks files (an OBJ in a directory comes with its MTL and textures).\n\n" +
+			"-o names a directory, or, ending in an extension, one file. Next to the files goes a sidecar\n" +
+			"(meta.json, or <name>_meta.json beside one file) with the task and the files saved. An existing\n" +
+			"file is never overwritten, except one the sidecar there says an earlier download of the same task\n" +
+			"saved under that name: running the same download again (with -o spelled as before) replaces\n" +
+			"those and fetches the rest. Run one download at a time into a directory, and leave it (and\n" +
+			"--workspace) in place while it runs: the paths are checked when it starts, when each file's\n" +
+			"response arrives, when its transfer ends and before the sidecar is written, not locked. A task\n" +
+			"without files\n" +
+			"(a check's verdict) saves only the sidecar. With --workspace,\n" +
+			"every file must be inside it. Files are fetched from the links in the task, without any Meshy\n" +
+			"credential.\n\n" +
+			"Exit codes: 0 when every file was saved; 1 when the task FAILED or was CANCELED; 8 when it has\n" +
+			"not finished yet; 11 when a path is refused; and the file host's class when a transfer fails\n" +
+			"(7 network, 5 not found, 4 a link that expired). The files saved before a failure stay. The\n" +
+			"error's recovery is the same download again when that would work; when a file is in the way, or\n" +
+			"the sidecar could not be written and a file this download saved is in no sidecar, it is\n" +
+			"choose_path: delete those files or pick another -o.",
+		Example: "  meshy download 0193… -o ./out\n" +
+			"  meshy download 0193… -o car.glb\n" +
+			"  meshy download 0193… --list\n" +
+			"  meshy download 0193… -o ./out --asset model_urls.obj",
+		Args: cobra.ExactArgs(1),
+	}
+	cmd.Flags().StringVarP(&s.output, flagOutput, "o", "", "directory to save the files in, or a file path for one file (required unless --list)")
+	cmd.Flags().StringArrayVar(&s.keys, "asset", nil, "save the file with this key (repeatable; keys as --list shows them, such as model_urls.glb)")
+	cmd.Flags().BoolVar(&s.all, "all", false, "save every file of the task")
+	cmd.Flags().BoolVar(&list, "list", false, "list the task's files and what -o does with each; save nothing")
+	cmd.RunE = RunE(func(ctx context.Context, inv *Invocation, args []string) (any, []output.Warning, error) {
+		id := strings.TrimSpace(args[0])
+		s.download = true
+		switch {
+		case id == "":
+			return nil, nil, output.Errorf(output.CodeUsage, "the task id is empty")
+		case list && (s.output != "" || len(s.keys) > 0 || s.all):
+			return nil, nil, output.Errorf(output.CodeUsage, "--list saves nothing; it takes no -o, --asset or --all")
+		case !list && s.output == "":
+			return nil, nil, output.Errorf(output.CodeUsage, "-o is required: a directory, or a file path for one file")
+		case len(s.keys) > 0 && s.all:
+			return nil, nil, output.Errorf(output.CodeUsage, "--asset and --all cannot be used together")
+		}
+		x := newExecutor(inv)
+		cred, err := x.Credential(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		call := exec.Call{Method: http.MethodGet, Path: "/v2/tasks/" + url.PathEscape(id)}
+		resp, warnings, err := x.Get(ctx, cred, call)
+		if err != nil {
+			return nil, warnings, exec.Failure(call, err)
+		}
+		if resp.Status < 200 || resp.Status > 299 {
+			return nil, warnings, exec.ResponseError(call, resp, cred, exec.SpecRoute)
+		}
+		t, err := tasks.ParseTask(resp.Body)
+		if err != nil {
+			return nil, warnings, &output.Error{Code: output.CodeProtocol, Message: fmt.Sprintf("GET /v2/tasks/%s returned %v", id, err)}
+		}
+		var typ struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal(t.Raw, &typ)
+		view := &downloadResult{TaskID: id, Type: typ.Type, Status: t.Status}
+
+		switch t.Status {
+		case "SUCCEEDED":
+		case "FAILED", "CANCELED":
+			e := taskFailed(t, id)
+			e.Result, e.Warnings = view, warnings
+			return nil, nil, e
+		default:
+			wait := strings.Join(append([]string{nextFor(id).Wait}, credentialFlags(inv)...), " ")
+			return nil, nil, &output.Error{
+				Code:     output.CodeTimedOut,
+				Message:  fmt.Sprintf("task %s is %s: it has no files until it SUCCEEDS", id, t.Status),
+				Recovery: &output.Recovery{Action: "wait", Command: wait},
+				Hint:     "run this command again once the task SUCCEEDED",
+				Result:   view,
+				Warnings: warnings,
+			}
+		}
+		if list {
+			l, err := files.List(t.Raw)
+			if err != nil {
+				return nil, warnings, err
+			}
+			return listResult{TaskID: id, Type: typ.Type, Status: t.Status, Files: l}, warnings, nil
+		}
+		d, more, err := s.run(ctx, inv, t.Raw, id)
+		warnings = append(warnings, more...)
+		view.Downloads = d
+		if err != nil {
+			e := output.Classify(err)
+			if d != nil {
+				e.Result = view
+			}
+			e.Warnings = append(warnings, e.Warnings...)
+			return nil, nil, e
+		}
+		return view, warnings, nil
+	})
+	return cmd
+}
+
+// downloadResult is the result of meshy download.
+type downloadResult struct {
+	TaskID    string           `json:"task_id"`
+	Type      string           `json:"type"`
+	Status    string           `json:"status"`
+	Downloads *files.Downloads `json:"downloads,omitempty"`
+}
+
+// listResult is the result of meshy download --list.
+type listResult struct {
+	TaskID string         `json:"task_id"`
+	Type   string         `json:"type"`
+	Status string         `json:"status"`
+	Files  []files.Listed `json:"files"`
+}

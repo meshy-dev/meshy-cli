@@ -100,6 +100,11 @@ commands:
   - schema
 operations:
   createWidget:
+    billing: may-charge
+    hint: >-
+      Make one widget
+      per call.
+    media: {model_url: model}
     exclusive:
       - [model_url, input_task_id]
 `
@@ -174,6 +179,12 @@ func TestBuildFixture(t *testing.T) {
 	}
 	if !slices.EqualFunc(create.Exclusive, [][]string{{"model_url", "input_task_id"}}, slices.Equal) {
 		t.Errorf("exclusive = %q", create.Exclusive)
+	}
+	if create.Billing != catalog.BillingMayCharge || create.Hint != "Make one widget per call." {
+		t.Errorf("billing, hint = %q, %q", create.Billing, create.Hint)
+	}
+	if !slices.Equal(create.Media, []catalog.Media{{Field: "model_url", Kind: catalog.MediaModel}}) {
+		t.Errorf("media = %+v", create.Media)
 	}
 	if create.Response != (catalog.Response{Status: 202, Kind: catalog.ResponseObject, Schema: "Widget"}) {
 		t.Errorf("create response = %+v", create.Response)
@@ -277,6 +288,12 @@ func TestBuildRejects(t *testing.T) {
 		{name: "unknown operation", overlay: fixtureOverlay + "  createGadget:\n    exclusive: [[a, b]]\n", want: "createGadget is not an operation"},
 		{name: "unknown exclusive field", overlay: strings.Replace(fixtureOverlay, "[model_url, input_task_id]", "[model_url, image_url]", 1), want: "exclusive field image_url is not a parameter"},
 		{name: "exclusive of one", overlay: strings.Replace(fixtureOverlay, "[model_url, input_task_id]", "[model_url]", 1), want: "two or more fields"},
+		{name: "create without billing", overlay: strings.Replace(fixtureOverlay, "    billing: may-charge\n", "", 1), want: "createWidget (widgets.create) creates, so it needs billing"},
+		{name: "unknown billing", overlay: strings.Replace(fixtureOverlay, "billing: may-charge", "billing: free", 1), want: `billing "free" is not may-charge or none`},
+		{name: "billing on a read", overlay: fixtureOverlay + "  getWidget:\n    billing: none\n", want: "billing is for creates (POST), not GET"},
+		{name: "media field not in the body", overlay: strings.Replace(fixtureOverlay, "{model_url: model}", "{model_url: model, metadata: image}", 1), want: "media field metadata is not a body field"},
+		{name: "media field not a string", overlay: strings.Replace(fixtureOverlay, "{model_url: model}", "{count: image}", 1), want: "media field count is neither a string nor a list of strings"},
+		{name: "unknown media kind", overlay: strings.Replace(fixtureOverlay, "{model_url: model}", "{model_url: video}", 1), want: `has kind "video"`},
 		{name: "unknown overlay key", overlay: fixtureOverlay + "aliases: {}\n", want: "field aliases not found"},
 		{name: "per-command flag key", overlay: strings.Replace(fixtureOverlay, "  - name: format\n", "  - name: format\n    on: [\"*.create\"]\n", 1), want: "field on not found"},
 	}

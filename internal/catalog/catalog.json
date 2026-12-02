@@ -130,6 +130,8 @@
           "motion_task_id"
         ]
       ],
+      "billing": "may-charge",
+      "hint": "Animates a character that rigging create rigged: pass that task's id as --rig-task-id. Pick library animations with meshy animations library list, or play a text-to-motion clip with --motion-task-id. Each animation in a task is charged.",
       "response": {
         "status": 202,
         "kind": "object",
@@ -283,6 +285,14 @@
           "input_task_id",
           "model_url"
         ]
+      ],
+      "billing": "may-charge",
+      "hint": "Changes only the file format. To lower the face count use remesh create; to set a real-world size use resize create.",
+      "media": [
+        {
+          "field": "model_url",
+          "kind": "model"
+        }
       ],
       "response": {
         "status": 202,
@@ -624,6 +634,18 @@
         }
       ],
       "body_description": "Image to 3D request. Send `image_url` or `input_task_id`. If you send both, `input_task_id` is used; if you send neither, the request returns `400`.",
+      "billing": "may-charge",
+      "hint": "For one image of an object; for several views of the same object use multi-image-to-3d create. To build on a text-to-image or image-to-image result, pass its task id as --input-task-id instead of downloading the image.",
+      "media": [
+        {
+          "field": "image_url",
+          "kind": "image"
+        },
+        {
+          "field": "texture_image_url",
+          "kind": "image"
+        }
+      ],
       "response": {
         "status": 202,
         "kind": "object",
@@ -760,6 +782,14 @@
         }
       ],
       "body_description": "Image to Image request. Send `reference_image_urls` or `input_task_id`; sending neither returns `400` (`Either reference_image_urls or input_task_id must be provided`). If you send both, `input_task_id` is used and `reference_image_urls` is ignored.",
+      "billing": "may-charge",
+      "hint": "Edits or combines reference images. To turn the result into a model, pass this task's id as --input-task-id to image-to-3d create.",
+      "media": [
+        {
+          "field": "reference_image_urls",
+          "kind": "image"
+        }
+      ],
       "response": {
         "status": 202,
         "kind": "object",
@@ -1107,6 +1137,22 @@
         }
       ],
       "body_description": "Multi-Image to 3D request. Send `image_urls` or `input_task_id`. If you send both, `input_task_id` is used; if you send neither, the request returns `400`. Send at most one of `texture_prompt`, `texture_image_url`, and `texture_image_urls`.",
+      "billing": "may-charge",
+      "hint": "For several views of the same object; for a single image use image-to-3d create.",
+      "media": [
+        {
+          "field": "image_urls",
+          "kind": "image"
+        },
+        {
+          "field": "texture_image_url",
+          "kind": "image"
+        },
+        {
+          "field": "texture_image_urls",
+          "kind": "image"
+        }
+      ],
       "response": {
         "status": 202,
         "kind": "object",
@@ -1211,6 +1257,14 @@
           "intended_print_height_mm",
           "intended_print_longest_side_mm"
         ]
+      ],
+      "billing": "none",
+      "hint": "Free and read-only: run it before print repair create, and read the verdict in output.printability of the task.",
+      "media": [
+        {
+          "field": "model_url",
+          "kind": "model"
+        }
       ],
       "response": {
         "status": 202,
@@ -1329,6 +1383,14 @@
           "model_url"
         ]
       ],
+      "billing": "may-charge",
+      "hint": "Needs a model with color, such as a textured generation: pass its task id as --input-task-id.",
+      "media": [
+        {
+          "field": "model_url",
+          "kind": "model"
+        }
+      ],
       "response": {
         "status": 202,
         "kind": "object",
@@ -1433,6 +1495,14 @@
           "intended_print_height_mm",
           "intended_print_longest_side_mm"
         ]
+      ],
+      "billing": "may-charge",
+      "hint": "Run print analyze create first to see what needs fixing. The repaired model keeps its size.",
+      "media": [
+        {
+          "field": "model_url",
+          "kind": "model"
+        }
       ],
       "response": {
         "status": 202,
@@ -1605,6 +1675,8 @@
         }
       ],
       "body_description": "Auto Split request.",
+      "billing": "may-charge",
+      "hint": "Works on a model Meshy generated: pass the generation's task id as --input-task-id.",
       "response": {
         "status": 202,
         "kind": "object",
@@ -1827,6 +1899,14 @@
         }
       ],
       "body_description": "Relief request. `base_thickness_mm` must be `0.1` to `10`, or omitted or `0` with `remove_base` `true`; anything else returns `400`.",
+      "billing": "may-charge",
+      "hint": "Turns one photo into a relief model and its depth map; --wait -o <dir> saves both.",
+      "media": [
+        {
+          "field": "image_url",
+          "kind": "image"
+        }
+      ],
       "response": {
         "status": 202,
         "kind": "object",
@@ -1949,6 +2029,14 @@
           "model_url"
         ]
       ],
+      "billing": "may-charge",
+      "hint": "Lowers the face count or changes the topology, for example before rigging create or uv-unwrap create; pass the result on with --input-task-id. For a real-world size, run resize create on the result.",
+      "media": [
+        {
+          "field": "model_url",
+          "kind": "model"
+        }
+      ],
       "response": {
         "status": 202,
         "kind": "object",
@@ -2051,6 +2139,14 @@
           "input_task_id",
           "model_url"
         ]
+      ],
+      "billing": "may-charge",
+      "hint": "Scales a model to a real-world size and sets its origin, for example after remesh create.",
+      "media": [
+        {
+          "field": "model_url",
+          "kind": "model"
+        }
       ],
       "response": {
         "status": 202,
@@ -2243,6 +2339,22 @@
           "multiview_image_urls"
         ]
       ],
+      "billing": "may-charge",
+      "hint": "Gives an existing model new textures: pass a Meshy task's id as --input-task-id, or the model itself as --model-url.",
+      "media": [
+        {
+          "field": "model_url",
+          "kind": "model"
+        },
+        {
+          "field": "multiview_image_urls",
+          "kind": "image"
+        },
+        {
+          "field": "texture_image_url",
+          "kind": "image"
+        }
+      ],
       "response": {
         "status": 202,
         "kind": "object",
@@ -2286,6 +2398,8 @@
           }
         }
       ],
+      "billing": "may-charge",
+      "hint": "Optional: says whether the model of a task can be rigged and animated, and as which kind of character, before you run rigging create.",
       "response": {
         "status": 202,
         "kind": "object",
@@ -2398,6 +2512,14 @@
           "input_task_id",
           "model_url"
         ]
+      ],
+      "billing": "may-charge",
+      "hint": "Rigs one character. When the model is denser than --model-url allows, run remesh create first and pass its task id as --input-task-id. Animate the result with animations create --rig-task-id.",
+      "media": [
+        {
+          "field": "model_url",
+          "kind": "model"
+        }
       ],
       "response": {
         "status": 202,
@@ -2949,6 +3071,14 @@
         }
       ],
       "body_description": "One body for three kinds of task. `mode` and `should_texture` pick one:\n\n- One call: omit `mode`. `prompt` is required. `should_texture` (default `true`) picks a\n  textured model, which needs `texture_model`, or the mesh only (`false`).\n- Preview: `mode: preview`. `prompt` is required.\n- Refine: `mode: refine`. `preview_task_id` is required.\n\nA textured one-call request without `texture_model` returns `400` (`parameter_missing`).\n`should_texture` and `texture_model` sent with `mode` are ignored. On a refine or one-call\ntask, sending both `texture_prompt` and `texture_image_url` returns `400`.\n\nEach field says which kinds of task use it. A field another kind doesn't use is\nignored, except where its description says it returns `400`. A one-call request\nwith a field Text to 3D doesn't define returns `400` (`parameter_unknown`). With\n`mode`, such a field is ignored.",
+      "billing": "may-charge",
+      "hint": "Leave out --mode for one call that returns a finished model; --mode makes a preview and a refine in two steps. Add --wait -o <dir> to get the files in the same run.",
+      "media": [
+        {
+          "field": "texture_image_url",
+          "kind": "image"
+        }
+      ],
       "response": {
         "status": 202,
         "kind": "object",
@@ -3073,6 +3203,8 @@
         }
       ],
       "body_description": "Text to Image request.",
+      "billing": "may-charge",
+      "hint": "To turn the image into a model, pass this task's id as --input-task-id to image-to-3d create.",
       "response": {
         "status": 202,
         "kind": "object",
@@ -3144,6 +3276,8 @@
           }
         }
       ],
+      "billing": "may-charge",
+      "hint": "Makes a clip for a rigged character: pass this task's id as --motion-task-id to animations create.",
       "response": {
         "status": 202,
         "kind": "object",
@@ -3311,6 +3445,14 @@
           "input_task_id",
           "model_url"
         ]
+      ],
+      "billing": "may-charge",
+      "hint": "Run remesh create first when the mesh is too dense, and convert create when the model's format is one --model-url does not take.",
+      "media": [
+        {
+          "field": "model_url",
+          "kind": "model"
+        }
       ],
       "response": {
         "status": 202,

@@ -14,7 +14,7 @@ import (
 // path is listed under commands in overlay/cli.yaml, so a generated command
 // cannot take it.
 func builtins() []*cobra.Command {
-	return []*cobra.Command{newSchemaCommand(), newAPICommand(), newOperationsCommand(), newAuthCommand()}
+	return []*cobra.Command{newSchemaCommand(), newAPICommand(), newOperationsCommand(), newAuthCommand(), newDownloadCommand()}
 }
 
 func newSchemaCommand() *cobra.Command {
@@ -23,8 +23,9 @@ func newSchemaCommand() *cobra.Command {
 		Short: "Show what an API command sends and returns",
 		Long: "Without a command, list every API command. With one (\"rigging create\" or\n" +
 			"\"rigging.create\"), show its flags with their full descriptions and JSON\n" +
-			"Schemas, its arguments, the groups of flags it refuses together, the\n" +
-			"OAuth scopes it needs and the shape of its response.",
+			"Schemas (and which take a local file), its arguments, the groups of flags\n" +
+			"it refuses together, the OAuth scopes it needs, whether it may spend\n" +
+			"credits, advice on using it and the shape of its response.",
 		Example: "  meshy schema\n  meshy schema rigging create\n  meshy schema tasks.get",
 		RunE:    RunE(runSchema),
 	}
@@ -64,6 +65,8 @@ type schemaListEntry struct {
 	Method  string `json:"method"`
 	Path    string `json:"path"`
 	Summary string `json:"summary"`
+	// Billing is set on creates.
+	Billing string `json:"billing,omitempty"`
 }
 
 func schemaList(cat *catalog.Catalog) schemaListView {
@@ -76,6 +79,7 @@ func schemaList(cat *catalog.Catalog) schemaListView {
 			Method:  c.Method,
 			Path:    c.HTTPPath,
 			Summary: c.Summary,
+			Billing: c.Billing,
 		})
 	}
 	return v
@@ -88,7 +92,9 @@ type schemaView struct {
 	Method             string              `json:"method"`
 	Path               string              `json:"path"`
 	Summary            string              `json:"summary"`
+	Hint               string              `json:"hint,omitempty"`
 	Description        string              `json:"description"`
+	Billing            string              `json:"billing,omitempty"`
 	RequestDescription string              `json:"request_description,omitempty"`
 	Scopes             []string            `json:"scopes"`
 	Arguments          []schemaParam       `json:"arguments"`
@@ -107,6 +113,8 @@ type schemaParam struct {
 	Required    bool           `json:"required"`
 	Description string         `json:"description"`
 	Schema      map[string]any `json:"schema"`
+	// Media is image or model for a flag that also takes a local file path.
+	Media string `json:"media,omitempty"`
 }
 
 func schemaOf(c *catalog.Command) schemaView {
@@ -117,7 +125,9 @@ func schemaOf(c *catalog.Command) schemaView {
 		Method:             c.Method,
 		Path:               c.HTTPPath,
 		Summary:            c.Summary,
+		Hint:               c.Hint,
 		Description:        c.Description,
+		Billing:            c.Billing,
 		RequestDescription: c.BodyDescription,
 		Scopes:             nonNilStrings(c.Scopes),
 		Arguments:          []schemaParam{},
@@ -128,10 +138,10 @@ func schemaOf(c *catalog.Command) schemaView {
 		Response:           c.Response,
 	}
 	for _, a := range c.Args {
-		v.Arguments = append(v.Arguments, schemaParam{"<" + a.Name + ">", a.Field, a.In, true, a.Description, a.Schema})
+		v.Arguments = append(v.Arguments, schemaParam{"<" + a.Name + ">", a.Field, a.In, true, a.Description, a.Schema, ""})
 	}
 	for _, p := range c.Params {
-		v.Flags = append(v.Flags, schemaParam{"--" + p.Name, p.Field, p.In, p.Required, p.Description, p.Schema})
+		v.Flags = append(v.Flags, schemaParam{"--" + p.Name, p.Field, p.In, p.Required, p.Description, p.Schema, c.MediaKind(p.Field)})
 	}
 	for _, group := range c.Exclusive {
 		flags := make([]string, 0, len(group))

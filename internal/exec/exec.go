@@ -91,6 +91,11 @@ type Options struct {
 	DryRun bool
 	// OperationID is --operation-id on a create.
 	OperationID string
+	// BeforeSubmit, when set, runs once a create is known to be a new
+	// submission (its --operation-id is not in the journal), before the
+	// credential is refreshed or the operation recorded. Its error stops the
+	// create: nothing is sent or recorded.
+	BeforeSubmit func() error
 }
 
 // Plan is the result of --dry-run: the request as it would be sent, without
@@ -140,7 +145,7 @@ func (x *Executor) Run(ctx context.Context, c *catalog.Command, req catalog.Requ
 	var more []output.Warning
 	switch call.Method {
 	case http.MethodPost:
-		result, more, err = x.create(ctx, c, call, cred, o.OperationID)
+		result, more, err = x.create(ctx, c, call, cred, o.OperationID, o.BeforeSubmit)
 	case http.MethodGet:
 		result, more, err = x.read(ctx, c, call, cred)
 	default:

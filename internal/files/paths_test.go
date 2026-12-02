@@ -1,0 +1,96 @@
+package files
+
+import (
+	"runtime"
+	"testing"
+)
+
+func TestLooksLikeFile(t *testing.T) {
+	cases := map[string]bool{
+		"car.glb":                      true,
+		"out/hero.fbx":                 true,
+		`C:\Users\me\模型 文件\car.glb`:    true,
+		`D:\renders\thumb.jpeg`:        true,
+		"out":                          false,
+		"out dir/模型":                   false,
+		`C:\Users\me\Desktop\out dir`:  false,
+		`C:\Users\me\Desktop\out.glb\`: false,
+		"out.glb/":                     false,
+		"v1.0":                         false,
+		"./":                           false,
+	}
+	for p, want := range cases {
+		if got := LooksLikeFile(p); got != want {
+			t.Errorf("LooksLikeFile(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
+
+func TestShellWord(t *testing.T) {
+	type pair struct{ in, posix, windows string }
+	cases := []pair{
+		{"/tmp/out", "/tmp/out", "/tmp/out"},
+		{"model_urls.glb", "model_urls.glb", "model_urls.glb"},
+		{"/tmp/out dir/模型", "'/tmp/out dir/模型'", "'/tmp/out dir/模型'"},
+		{`C:\Users\me\out`, `'C:\Users\me\out'`, `C:\Users\me\out`},
+		{`C:\Users\me\out dir`, `'C:\Users\me\out dir'`, `'C:\Users\me\out dir'`},
+		{`C:\$Recycle\a,b`, `'C:\$Recycle\a,b'`, `'C:\$Recycle\a,b'`},
+		{"it's", `'it'\''s'`, `'it''s'`},
+		{"C:\\Client\u2019s files", "'C:\\Client\u2019s files'", "'C:\\Client\u2019\u2019s files'"},
+		{`say "hi"`, `'say "hi"'`, `'say "hi"'`},
+	}
+	for _, c := range cases {
+		want := c.posix
+		if runtime.GOOS == "windows" {
+			want = c.windows
+		}
+		if got := ShellWord(c.in); got != want {
+			t.Errorf("ShellWord(%q) = %s, want %s", c.in, got, want)
+		}
+	}
+}
+
+func TestInside(t *testing.T) {
+	type c struct {
+		root, path string
+		want       bool
+	}
+	cases := []c{
+		{"/ws", "/ws", true},
+		{"/ws", "/ws/a/b.glb", true},
+		{"/ws", "/ws2/b.glb", false},
+		{"/ws", "/ws/../etc", false},
+		{"/ws", "/", false},
+		{"/ws", "/ws/..b/c", true},
+	}
+	if runtime.GOOS == "windows" {
+		cases = []c{
+			{`C:\ws`, `C:\ws\模型\a.glb`, true},
+			{`C:\ws`, `D:\ws\a.glb`, false},
+			{`C:\ws`, `C:\ws2\a.glb`, false},
+			{`C:\ws`, `C:\`, false},
+		}
+	}
+	for _, c := range cases {
+		if got := inside(c.root, c.path); got != c.want {
+			t.Errorf("inside(%q, %q) = %v, want %v", c.root, c.path, got, c.want)
+		}
+	}
+}
+
+func TestSafeName(t *testing.T) {
+	cases := map[string]string{
+		"front":        "front",
+		"../etc/x":     "_etc_x",
+		"con":          "_con",
+		"NUL.txt":      "_NUL.txt",
+		"模型":           "_",
+		"...":          "fallback",
+		"walk ing.glb": "walk_ing.glb",
+	}
+	for in, want := range cases {
+		if got := safeName(in, "fallback"); got != want {
+			t.Errorf("safeName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
