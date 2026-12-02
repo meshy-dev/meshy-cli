@@ -943,8 +943,9 @@ func TestDownloadRefusesACorrectedNameSpelledAnotherWay(t *testing.T) {
 	}
 }
 
-// A transfer that fails while the sidecar's own path is taken keeps the
-// sidecar's choose_path, with the transfer's error and status.
+// A transfer that fails while another process has put a directory at the
+// sidecar's path keeps the sidecar's choose_path, with the transfer's error
+// and status: the same download would stop at that directory again.
 func TestPartialFailureKeepsTheSidecarsRecovery(t *testing.T) {
 	h := newFileHost(t)
 	h.set("/o/model.glb", served{body: glbBody})
@@ -953,15 +954,24 @@ func TestPartialFailureKeepsTheSidecarsRecovery(t *testing.T) {
 	if _, _, err := Download(t.Context(), Request{Task: h.task(glbOnly), Output: dir}); err != nil {
 		t.Fatal(err)
 	}
-	old := writeSidecarFile
-	t.Cleanup(func() { writeSidecarFile = old })
-	writeSidecarFile = func(path string, _ []byte, _ bool) (bool, error) {
-		return false, &output.Error{Code: output.CodeLocalIO, Message: path + " is taken", Recovery: &output.Recovery{Action: "choose_path"}}
-	}
+	sidecar := filepath.Join(dir, "meta.json")
 	h.set("/o/preview.png", served{status: http.StatusServiceUnavailable})
+	h.before = func() {
+		// While the second file is on its way, the sidecar's path is taken.
+		if _, err := os.Stat(sidecar); err == nil {
+			os.Remove(sidecar)
+			os.Mkdir(sidecar, 0o755)
+		}
+	}
 	_, _, err := Download(t.Context(), Request{Task: h.task(glbOnly), Output: dir, Rerun: "again"})
 	e, ok := errors.AsType[*output.Error](err)
 	if !ok || e.HTTPStatus != 503 || e.Recovery == nil || e.Recovery.Action != "choose_path" {
 		t.Fatalf("error %#v, want the 503 with choose_path", err)
+	}
+	if !slices.ContainsFunc(e.Warnings, func(w output.Warning) bool { return w.Code == "sidecar_not_written" }) {
+		t.Errorf("warnings = %v, want sidecar_not_written", e.Warnings)
+	}
+	if fi, err := os.Stat(sidecar); err != nil || !fi.IsDir() {
+		t.Error("the directory at the sidecar's path was replaced")
 	}
 }
