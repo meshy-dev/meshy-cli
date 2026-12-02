@@ -47,6 +47,9 @@ type outcome struct {
 	ErrorCode any
 	Result    any
 	Warnings  []any
+	// message is error.message: shown when the outcomes differ, never
+	// compared.
+	message any
 }
 
 func outcomeOf(t *testing.T, code int, stdout []byte) outcome {
@@ -58,7 +61,7 @@ func outcomeOf(t *testing.T, code int, stdout []byte) outcome {
 	o := outcome{Code: code, Result: env["result"]}
 	o.OK, _ = env["ok"].(bool)
 	if e, ok := env["error"].(map[string]any); ok {
-		o.ErrorCode = e["code"]
+		o.ErrorCode, o.message = e["code"], e["message"]
 	}
 	ws, _ := env["warnings"].([]any)
 	o.Warnings = []any{}
@@ -112,9 +115,11 @@ func runGo(t *testing.T, dir string, args ...string) outcome {
 // sameOutcome reports where got (this CLI) and want (0.8.8) differ.
 func sameOutcome(t *testing.T, name string, got, want outcome) {
 	t.Helper()
+	gm, wm := got.message, want.message
+	got.message, want.message = nil, nil
 	if !reflect.DeepEqual(got, want) {
 		g, _ := json.MarshalIndent(got, "", "  ")
 		w, _ := json.MarshalIndent(want, "", "  ")
-		t.Errorf("%s: this CLI and 0.8.8 differ\nthis CLI: %s\n0.8.8:    %s", name, g, w)
+		t.Errorf("%s: this CLI and 0.8.8 differ\nthis CLI: %s\n  message: %v\n0.8.8:    %s\n  message: %v", name, g, gm, w, wm)
 	}
 }

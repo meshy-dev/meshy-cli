@@ -344,6 +344,15 @@ func TestPreparePrintMatches088(t *testing.T) {
 			want := runTS(t, tsDir, nil, args...)
 			got := runGo(t, goDir, args...)
 			want.Result, got.Result = relative(want.Result, tsDir), relative(got.Result, goDir)
+			if runtime.GOOS == "windows" && c.name == "in place" && !want.OK && want.ErrorCode == "local_io" {
+				// 0.8.8 cannot replace its input on Windows; this CLI
+				// can. TestPrepareInPlace checks what it writes.
+				t.Logf("0.8.8 failed: %v", want.message)
+				if !got.OK {
+					t.Errorf("in place: exit %d, %v", got.Code, got.message)
+				}
+				return
+			}
 			sameOutcome(t, c.name, got, want)
 			tsFiles, goFiles := snapshot(t, tsDir), snapshot(t, goDir)
 			var names []string

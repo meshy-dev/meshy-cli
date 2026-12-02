@@ -121,7 +121,10 @@ func slicerTree(t *testing.T, dir string) (env map[string]string, undetected []s
 		writeSlicerFile(t, filepath.Join(pf86, "OrcaSlicer", "orca-slicer.exe"), "", 0o644)
 		writeSlicerFile(t, filepath.Join(pf, "Creality Print 5.1", "CrealityPrint.exe"), "", 0o644)
 		mkdirSlicer(t, filepath.Join(pf, "Creality Print 10.0"))
-		env = map[string]string{"ProgramFiles": pf, "ProgramFiles(x86)": pf86}
+		// Windows sets a 64-bit process's ProgramFiles from ProgramW6432 as
+		// it starts, so 0.8.8's node sees pf only when both name it. This
+		// CLI reads ProgramFiles alone, here from the map.
+		env = map[string]string{"ProgramFiles": pf, "ProgramW6432": pf, "ProgramFiles(x86)": pf86}
 		undetected = []string{"bambu-studio", "elegoo-slicer", "anycubic-slicer-next", "prusa-slicer", "ultimaker-cura"}
 	default:
 		t.Skipf("no fake slicer install for %s", runtime.GOOS)

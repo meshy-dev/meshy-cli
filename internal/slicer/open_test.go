@@ -29,7 +29,8 @@ func (p *fakeProcess) WaitExit(timeout time.Duration) *int {
 	return p.exit
 }
 
-func (p *fakeProcess) Release() { p.released = true }
+// Release forgets the process id, as os.Process.Release does.
+func (p *fakeProcess) Release() { p.released, p.pid = true, -1 }
 
 // spawnCall is one call of a recording Spawner.
 type spawnCall struct {

@@ -165,6 +165,8 @@ func Open(file, nameOrID string, o OpenOptions) (*Launch, error) {
 		}
 	}
 
+	// Read before Release, which forgets the process id.
+	pid := child.PID()
 	var launcher *Launcher
 	if platform == "darwin" {
 		// open exits once the application has been asked to open the file,
@@ -190,7 +192,7 @@ func Open(file, nameOrID string, o OpenOptions) (*Launch, error) {
 		LaunchRequested: true,
 		Slicer:          detected,
 		File:            absFile,
-		PID:             child.PID(),
+		PID:             pid,
 		Argv:            argv,
 		Platform:        platform,
 		Launcher:        launcher,
