@@ -225,6 +225,12 @@ func TestAuthLogoutRevokesOnTheServer(t *testing.T) {
 			if f, _ := e.store(t).Read(); f != nil && len(f.Profiles) > 0 {
 				t.Errorf("profiles left after the logout: %v", f.ProfileNames())
 			}
+			if !slices.Contains(c.args, "--all") {
+				// The last profile is gone: an empty list, not null.
+				if left, ok := res["profiles"].([]any); !ok || len(left) != 0 {
+					t.Errorf("profiles = %#v; want []", res["profiles"])
+				}
+			}
 		})
 	}
 }
@@ -557,6 +563,13 @@ func TestAuthLogoutFailingHereKeepsTheRevokeWarning(t *testing.T) {
 	r, env := e.run(t, "auth", "logout")
 	warnings, _ := env["warnings"].([]any)
 	if r.code != output.ExitLocalIO || len(warnings) != 1 || warnings[0].(map[string]any)["code"] != "revoke_failed" {
-		t.Errorf("exit %d, envelope %v; want local_io with the revoke_failed warning", r.code, env)
+		t.Fatalf("exit %d, envelope %v; want local_io with the revoke_failed warning", r.code, env)
+	}
+	// The login is still here, and the warning does not say otherwise.
+	if msg, _ := warnings[0].(map[string]any)["message"].(string); strings.Contains(msg, "removed") {
+		t.Errorf("the warning claims a removal that failed: %q", msg)
+	}
+	if f, err := e.store(t).Read(); err != nil || f == nil || f.Profiles["default"] == nil {
+		t.Errorf("after the failed logout: %v, %v; want the profile kept", f, err)
 	}
 }
