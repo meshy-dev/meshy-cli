@@ -36,7 +36,9 @@ jobs:
         run: go run ./cmd/dist -out dist
 
       - name: The Linux binary reports the package version
-        run: test "$(dist/npm/linux-x64/bin/meshy --version)" = "$(node -p "require('./package.json').version")"
+        run: |
+          got="$(dist/npm/linux-x64/bin/meshy --version)"
+          test "$got" = "$(node -p "require('./package.json').version")"
 
       - name: Pack the npm packages
         run: |

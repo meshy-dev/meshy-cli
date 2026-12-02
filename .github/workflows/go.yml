@@ -136,7 +136,9 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: The launcher takes the ${{ matrix.execve && 'execve' || 'child process' }} path
+      # Whether the launcher can use execve here; the signal step below shows
+      # it does.
+      - name: Node ${{ matrix.node }} on this OS offers the ${{ matrix.execve && 'execve' || 'child process' }} path
         run: |
           execve="$(node -p 'process.platform !== "win32" && typeof process.execve === "function"')"
           test "$execve" = "${{ matrix.execve }}" || { echo "::error::Node $(node -v) execve=$execve"; exit 1; }
@@ -157,16 +159,21 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           if command -v meshy; then echo "::error::meshy is already on PATH"; exit 1; fi
-          test "$(npm exec --yes --package=meshy-cli@next -- meshy --version)" = "$VERSION"
-          test "$(npm exec --yes --package=@meshy-ai/cli@next -- meshy --version)" = "$VERSION"
+          # Assigned first, so a failing command fails the step.
+          got="$(npm exec --yes --package=meshy-cli@next -- meshy --version)"
+          test "$got" = "$VERSION"
+          got="$(npm exec --yes --package=@meshy-ai/cli@next -- meshy --version)"
+          test "$got" = "$VERSION"
 
       - name: npm install -g meshy-cli@next
         run: npm install -g meshy-cli@next
 
       - name: Both commands run the binary of this version
         run: |
-          test "$(meshy --version)" = "$VERSION"
-          test "$(meshy-cli --version)" = "$VERSION"
+          got="$(meshy --version)"
+          test "$got" = "$VERSION"
+          got="$(meshy-cli --version)"
+          test "$got" = "$VERSION"
 
       - name: npm installed this platform's package and no other
         run: |
@@ -199,9 +206,14 @@ jobs:
       # The binary takes a second interrupt as "stop at once", so a terminal's
       # Ctrl-C, which reaches the whole process group, must not be passed on
       # again by the launcher; a terminate signal sent to the launcher alone
-      # must reach the binary. Either way the command ends interrupted.
+      # must reach the binary. Either way the command ends interrupted. Where
+      # the launcher should have become the binary (execve), an interrupt sent
+      # to its process id alone must end the command too: a launcher that
+      # spawned a child instead ignores it, and the check times out.
       - name: Signals end the command as interrupted
         if: runner.os != 'Windows'
+        env:
+          EXECVE: ${{ matrix.execve }}
         run: |
           export MESHY_CONFIG_DIR="$RUNNER_TEMP/meshy-config"
           node - <<'JS'
@@ -230,7 +242,15 @@ jobs:
             const exited = new Promise((resolve) => child.on('close', (code, sig) => resolve({ code, sig })));
             await inFlight;
             signal(child.pid);
-            const { code, sig } = await exited;
+            const timeout = new Promise((resolve) => setTimeout(resolve, 15000, { timedOut: true }));
+            const { code, sig, timedOut } = await Promise.race([exited, timeout]);
+            if (timedOut) {
+              process.kill(-child.pid, 'SIGKILL');
+              console.error(`::error::${name}: still running 15s after the signal`);
+              process.exitCode = 1;
+              server.close();
+              return;
+            }
             let errorCode;
             try { errorCode = JSON.parse(out).error.code; } catch {}
             if (code !== 130 || errorCode !== 'interrupted') {
@@ -244,6 +264,9 @@ jobs:
           (async () => {
             await check('SIGTERM to the launcher', (pid) => process.kill(pid, 'SIGTERM'));
             await check('SIGINT to the process group', (pid) => process.kill(-pid, 'SIGINT'));
+            if (process.env.EXECVE === 'true') {
+              await check('SIGINT to the launcher process alone', (pid) => process.kill(pid, 'SIGINT'));
+            }
             process.exit();
           })();
           JS
