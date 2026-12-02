@@ -43,10 +43,16 @@ test("shouldShowV1Notice: a dispatched command outside LOCAL_COMMANDS; not LOCAL
   );
 });
 
-test("printV1Notice writes both lines, plain, to a stream that is not a terminal", async () => {
+test("printV1Notice writes plain lines to a stream that is not a terminal, even with FORCE_COLOR; a terminal gets a yellow prefix", async (t) => {
+  const saved = process.env["FORCE_COLOR"];
+  t.after(() => (saved === undefined ? delete process.env["FORCE_COLOR"] : (process.env["FORCE_COLOR"] = saved)));
+  process.env["FORCE_COLOR"] = "1";
   let written = "";
   await printV1Notice({ isTTY: false, write: (s: string, cb: () => void) => ((written += s), cb()) });
   assert.equal(written, `notice: ${LINE_1}\nnotice: ${lineTwo("meshy-cli")}\n`);
+  let tty = "";
+  await printV1Notice({ isTTY: true, write: (s: string, cb: () => void) => ((tty += s), cb()) });
+  assert.ok(tty.startsWith("\x1b[33mnotice:\x1b[0m "), JSON.stringify(tty));
 });
 
 test("an API command ends stderr with the notice in CI with --no-update-check; stdout is the same envelope as with the opt-out", async () => {
@@ -97,6 +103,10 @@ test("the command Commander runs decides, not a global option's value that names
     const usage = await runCli(["balance", "--bogus"], { env: api.env() });
     assert.equal(usage.code, 2, usage.stderr);
     assert.ok(usage.stderr.endsWith(V1_NOTICE), `an unknown option on an API command: ${usage.stderr}`);
+    const incomplete = await runCli(["auth"], { env: api.env() });
+    assert.equal(incomplete.code, 1, incomplete.stderr);
+    assert.match(incomplete.stderr, /^Usage: \S+ auth /, "the usage Commander prints stays");
+    assert.ok(incomplete.stderr.endsWith(V1_NOTICE), `an API command missing its subcommand: ${incomplete.stderr}`);
   } finally {
     await api.close();
   }
@@ -136,7 +146,7 @@ test("installed as @meshy-ai/cli, the notice's upgrade command names @meshy-ai/c
 });
 
 test("local commands, --version, help and a bare meshy print no notice", async () => {
-  for (const args of [["--format", "json", "resources"], ["--version"], ["balance", "--help"], ["help"], []]) {
+  for (const args of [["--format", "json", "resources"], ["--version"], ["balance", "--help"], ["auth", "--help"], ["help", "auth"], ["help"], []]) {
     const r = await runCli(args);
     assert.ok(!r.stderr.includes("notice:") && !r.stdout.includes("notice:"), `${args.join(" ")}: ${r.stderr}`);
   }

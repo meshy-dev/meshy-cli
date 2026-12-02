@@ -13,7 +13,7 @@
  * MESHY_CLI_NO_V1_NOTICE turns it off.
  */
 
-import { painterFor } from "./color.js";
+import { painterFor, plain } from "./color.js";
 import { PACKAGE_NAME } from "./version.js";
 
 /** Any non-empty value turns the notice off. */
@@ -55,7 +55,9 @@ type NoticeStream = {
  * ignored; the listener stays, as the process exits right after.
  */
 export function printV1Notice(stream: NoticeStream = process.stderr): Promise<void> {
-  const paint = painterFor(stream);
+  // Plain text whenever stderr is not a terminal, FORCE_COLOR included: scripts
+  // and logs that read these lines get no escape codes.
+  const paint = stream.isTTY ? painterFor(stream) : plain;
   const text = v1NoticeLines()
     .map((line) => `${paint("notice:", "yellow")} ${line}\n`)
     .join("");

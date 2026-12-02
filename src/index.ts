@@ -52,8 +52,16 @@ async function main(): Promise<number> {
     const code = process.exitCode ?? 0;
     exitCode = typeof code === "number" ? code : 1;
   } catch (err) {
-    if (isCommanderInformational(err)) return err.exitCode;
-    exitCode = await reportFailure(program, argv, err);
+    if (!isCommanderInformational(err)) {
+      exitCode = await reportFailure(program, argv, err);
+    } else if (err.exitCode === 0) {
+      // --help, help <cmd> and --version: no notice.
+      return 0;
+    } else {
+      // Usage Commander prints because a command was left incomplete
+      // (`meshy auth`): a failed run of that command, so it gets the notice (D-098).
+      exitCode = err.exitCode;
+    }
   }
   // Last on stderr, after the result and any update hint, failed runs included (D-098).
   if (shouldShowV1Notice(dispatched, LOCAL_COMMANDS)) await printV1Notice();
