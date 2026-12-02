@@ -440,7 +440,7 @@ func revokeProfiles(ctx context.Context, inv *Invocation, store *auth.Store, bas
 			return nil, nil, ctx.Err()
 		case err != nil:
 			e := output.Classify(err)
-			msg := fmt.Sprintf("revoking the login of profile '%s' on the server failed (%s); it is removed from this machine but stays valid on the server until it expires, or until you revoke it in your Meshy account on the site it came from",
+			msg := fmt.Sprintf("revoking the login of profile '%s' on the server failed (%s); it stays valid on the server until it expires, or until you revoke it in your Meshy account on the site it came from",
 				name, e.Message)
 			if e.Recovery != nil && e.Recovery.Action == "login" && e.Hint != "" {
 				// How to reach that site again (a login whose site cannot

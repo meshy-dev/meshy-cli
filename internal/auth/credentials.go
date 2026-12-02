@@ -168,7 +168,7 @@ type File struct {
 
 // ProfileNames are the names of the stored profiles, sorted.
 func (f *File) ProfileNames() []string {
-	if f == nil {
+	if f == nil || len(f.Profiles) == 0 {
 		return []string{}
 	}
 	return slices.Sorted(maps.Keys(f.Profiles))
