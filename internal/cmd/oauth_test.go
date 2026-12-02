@@ -217,6 +217,13 @@ func TestAuthLogoutRevokesOnTheServer(t *testing.T) {
 			if r.code != 0 || revocations != c.wantRevocations || !slices.Equal(res["revoked"].([]any), c.wantRevoked) || (len(warnings) > 0) != c.wantWarning {
 				t.Errorf("exit %d, %d revocations, envelope %v", r.code, revocations, env)
 			}
+			// A failed revocation may still have reached the server: the
+			// warning does not say the login is still valid there.
+			for _, w := range warnings {
+				if msg, _ := w.(map[string]any)["message"].(string); !strings.Contains(msg, "may stay valid on the server") {
+					t.Errorf("warning %q; want it to say the login may stay valid", msg)
+				}
+			}
 			for _, l := range srv.Logins() {
 				if l.Revoked != (c.revokeStatus == 0) {
 					t.Errorf("login %s revoked = %v", l.RefreshToken, l.Revoked)
