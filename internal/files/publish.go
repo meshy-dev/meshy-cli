@@ -18,13 +18,17 @@ import (
 // only its owner may change it (the sidecar decides what a later download
 // may replace), and a user who keeps files private has a umask that says
 // so.
-func createTemp(target string) (*os.File, error) {
+func createTemp(target string) (*os.File, error) { return createTempMode(target, 0o644) }
+
+// createTempMode is createTemp for a file created with mode perm, less the
+// umask.
+func createTempMode(target string, perm fs.FileMode) (*os.File, error) {
 	dir := filepath.Dir(target)
 	for range 100 {
 		var b [6]byte
 		_, _ = rand.Read(b[:])
 		name := filepath.Join(dir, "."+filepath.Base(target)+"."+hex.EncodeToString(b[:])+".tmp")
-		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
+		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm)
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}
@@ -113,22 +117,17 @@ func refuseExisting(target string) *output.Error {
 
 // writeFile publishes b at target, as publish does.
 func writeFile(target string, b []byte, replace bool) (inPlace bool, err error) {
-	return writeFileMode(target, b, 0, replace)
+	return writeFileMode(target, b, 0o644, replace)
 }
 
-// writeFileMode is writeFile with the file's mode set to perm, unless it is
-// 0, before anything is written to it.
+// writeFileMode is writeFile for a file created with mode perm, less the
+// umask.
 func writeFileMode(target string, b []byte, perm fs.FileMode, replace bool) (inPlace bool, err error) {
-	f, err := createTemp(target)
+	f, err := createTempMode(target, perm)
 	if err != nil {
 		return false, err
 	}
-	if perm != 0 {
-		err = f.Chmod(perm)
-	}
-	if err == nil {
-		_, err = f.Write(b)
-	}
+	_, err = f.Write(b)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
