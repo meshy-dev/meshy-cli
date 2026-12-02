@@ -212,3 +212,67 @@ func TestJournalConflictResolvesNothingToSend(t *testing.T) {
 		t.Errorf("error %v, %d requests, %d resolutions for sending; want operation_conflict, 1 and 1", err, len(f.requests()), creds.resolves)
 	}
 }
+
+// storedLoginOnce is a stored OAuth login whose refresh fails the first
+// time (failFirst) and whose refreshed credential names the account
+// (backfill: the stored one carried only the login id).
+type storedLoginOnce struct {
+	mu                  sync.Mutex
+	failFirst, backfill bool
+	resolves            int
+}
+
+func (s *storedLoginOnce) Peek(context.Context, credential.Query) (credential.Credential, error) {
+	return credential.Credential{Secret: "at_1", Kind: credential.OAuth, Source: "file", Profile: "default", LoginID: "login-1"}, nil
+}
+
+func (s *storedLoginOnce) Resolve(context.Context, credential.Query) (credential.Credential, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.resolves++
+	if s.failFirst && s.resolves == 1 {
+		return credential.Credential{}, &output.Error{Code: output.CodeServer, Message: "refreshing the login: HTTP 503", Retryable: true}
+	}
+	c := credential.Credential{Secret: "at_2", Kind: credential.OAuth, Source: "file", Profile: "default", LoginID: "login-1"}
+	if s.backfill {
+		c.Subject = "user-1"
+	}
+	return c, nil
+}
+
+// A credential that cannot be had before a create is sent leaves nothing
+// in the journal: the same --operation-id goes out once it works, and once.
+// A refresh that fills in the account is the same login: the create goes.
+func TestCreateCredentialBeforeTheJournalRecord(t *testing.T) {
+	cases := map[string]struct{ failFirst, backfill bool }{
+		"a refresh that fails once":           {failFirst: true},
+		"a refresh that fills in the account": {backfill: true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			login := &storedLoginOnce{failFirst: c.failFirst, backfill: c.backfill}
+			f := newFake(t, func(w http.ResponseWriter, r *http.Request, n int) {
+				w.WriteHeader(http.StatusAccepted)
+				io.WriteString(w, rigTask)
+			})
+			x, _ := f.executor(t, nil)
+			x.Credentials = login
+			run := func() error {
+				_, _, err := x.Run(t.Context(), command(t, "rigging", "create"), rigRequest("https://example.com/a.glb"), Options{OperationID: "op-7"})
+				return err
+			}
+			if login.failFirst {
+				if err := run(); err == nil || len(journal(t, x)) != 0 {
+					t.Fatalf("first run: %v, journal %v; want the refresh failure and no record", err, journal(t, x))
+				}
+			}
+			if err := run(); err != nil {
+				t.Fatal(err)
+			}
+			recs := journal(t, x)
+			if len(f.requests()) != 1 || len(recs) != 1 || recs[0].State != operations.Accepted || bearers(f)[0] != "at_2" {
+				t.Errorf("%d requests with %v, journal %+v; want one create, sent with at_2 and accepted", len(f.requests()), bearers(f), recs)
+			}
+		})
+	}
+}

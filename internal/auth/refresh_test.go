@@ -176,8 +176,11 @@ func TestInvalidGrantMarksTheLoginAndIsNotSentAgain(t *testing.T) {
 	for attempt := 1; attempt <= 2; attempt++ {
 		_, err := fx.resolve(t.Context())
 		e, ok := errors.AsType[*output.Error](err)
-		if !ok || e.Code != output.CodeAuth || e.ExitCode() != 3 || e.Recovery == nil || e.Recovery.Command != "meshy auth login" {
-			t.Fatalf("attempt %d: %v; want auth with recovery meshy auth login", attempt, err)
+		// A non-production site: the way back names the site to set first,
+		// and no command runs as it is.
+		if !ok || e.Code != output.CodeAuth || e.ExitCode() != 3 || e.Recovery == nil || e.Recovery.Action != "login" || e.Recovery.Command != "" ||
+			!strings.HasPrefix(e.Hint, "Set MESHY_BASE_URL_V2 to the site this login came from, then run: meshy auth login") {
+			t.Fatalf("attempt %d: %v (hint %q); want auth with a login recovery naming the site to set", attempt, err, e.Hint)
 		}
 		mark, _ := e.Details.(map[string]any)["needs_login"].(*NeedsLogin)
 		if mark == nil || mark.Reason != "invalid_grant" || mark.At != fx.clock.Now().UnixMilli() {

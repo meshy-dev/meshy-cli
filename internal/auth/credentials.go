@@ -612,7 +612,9 @@ func removeFrom(f *File, name string) {
 // the rest removed, and their names returned. old is nil when there was no
 // file; unreadable says the read failed, and the file is then deleted only
 // if it still cannot be read. Everything is decided and done under the
-// file's lock, the pre-0.8 file's removal included.
+// file's lock, the pre-0.8 file's removal included. That keeping covers
+// the v2 file, which 0.8 and later share; a pre-0.8 file is deleted as it
+// is, with whatever a pre-0.8 release wrote to it meanwhile.
 func (s *Store) DeleteLogins(ctx context.Context, old *File, unreadable bool) (deleted bool, kept []string, err error) {
 	type outcome struct {
 		deleted bool

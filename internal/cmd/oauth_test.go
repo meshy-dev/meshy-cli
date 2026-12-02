@@ -429,8 +429,9 @@ func TestRecoveryFromAMarkedLogin(t *testing.T) {
 	}{
 		"a China-site login":           {"cn-work", "cn", "", "meshy auth login --profile cn-work --region cn", "Run: meshy auth login --profile cn-work --region cn"},
 		"a global login, China active": {"global-work", "", "", "meshy auth login --profile global-work --region global", "Run: meshy auth login --profile global-work --region global"},
-		"a base that would override the region": {"global-work", "", "https://api.meshy.cn/openapi/v2",
-			"meshy auth login --profile global-work --region global", "Unset MESHY_BASE_URL_V2, then run: meshy auth login --profile global-work --region global"},
+		"a base that would override the region: no command": {"global-work", "", "https://api.meshy.cn/openapi/v2",
+			"", "Unset MESHY_BASE_URL_V2, then run: meshy auth login --profile global-work --region global"},
+		"a name to quote: no command": {"global work", "", "", "", "Run: meshy auth login --profile global work --region global, with the profile name quoted"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -451,7 +452,8 @@ func TestRecoveryFromAMarkedLogin(t *testing.T) {
 			recovery, _ := errBody["recovery"].(map[string]any)
 			details, _ := errBody["details"].(map[string]any)
 			hint, _ := errBody["hint"].(string)
-			if r.code != output.ExitAuth || recovery["command"] != c.wantCommand || !strings.HasPrefix(hint, c.wantHint) || details["oauth_error"] != "invalid_grant" {
+			command, _ := recovery["command"].(string)
+			if r.code != output.ExitAuth || recovery["action"] != "login" || command != c.wantCommand || !strings.HasPrefix(hint, c.wantHint) || details["oauth_error"] != "invalid_grant" {
 				t.Errorf("exit %d, error %v", r.code, errBody)
 			}
 		})
@@ -509,5 +511,26 @@ func TestCreateWaitAfterTheLoginWasRemoved(t *testing.T) {
 	defer mu.Unlock()
 	if r.code != output.ExitAuth || field(env, "result.task_id") != taskID || gets != 0 {
 		t.Errorf("exit %d, %d task reads, envelope %v; want exit 3 with the task and no read", r.code, gets, env)
+	}
+}
+
+// A login whose site cannot be told is not revoked anywhere: the logout
+// says where it can be ended, and how to use it again.
+func TestAuthLogoutOfALoginOfUnknownOrigin(t *testing.T) {
+	e, srv := oauthEnv(t)
+	e["MESHY_CREDENTIALS_PATH"] = filepath.Join(t.TempDir(), "shared.json")
+	if _, err := e.store(t).SaveProfile(t.Context(), "default", auth.Profile{Kind: auth.KindOAuth,
+		AccessToken: "opaque-access-token", RefreshToken: "rt_opaque", LoginID: "l"}); err != nil {
+		t.Fatal(err)
+	}
+	r, env := e.run(t, "auth", "logout")
+	warnings, _ := env["warnings"].([]any)
+	var msg string
+	if len(warnings) == 1 {
+		msg, _ = warnings[0].(map[string]any)["message"].(string)
+	}
+	if _, _, _, revocations, _ := srv.Counts(); r.code != 0 || revocations != 0 || result(env)["status"] != "removed" ||
+		!strings.Contains(msg, "on the site it came from") || !strings.Contains(msg, "To use it again: Set MESHY_BASE_URL_V2") {
+		t.Errorf("exit %d, %d revocations, envelope %v", r.code, revocations, env)
 	}
 }

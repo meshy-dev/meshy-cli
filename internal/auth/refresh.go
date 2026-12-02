@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -121,30 +122,39 @@ func (r *Resolver) prodFile(siteBase string) bool {
 	return !IsNonProdBaseURL(siteBase) && strings.TrimSpace(r.Getenv(CredentialsPathEnv)) == ""
 }
 
-// relogin is how to sign in again as the stored login p (profile name):
-// the command, which writes the same profile, and the hint to show. On the
-// production file the command names the login's region, since a new
-// login's region otherwise follows the active profile; an explicit
-// MESHY_BASE_URL_V2 would override it and is to be unset first. Elsewhere
-// the site is MESHY_BASE_URL_V2's, which has to be the login's own.
+// relogin is how to sign in again as the stored login p (profile name): the
+// hint to show and, when it can be run as it is, the command, which writes
+// the same profile on the login's own site. That is so on the default
+// production file, where the command names the login's region (a new
+// login's region otherwise follows the active profile), for a profile name
+// that needs no quoting. With MESHY_BASE_URL_V2 set there, which would
+// override the region, or on any other file, where the site is
+// MESHY_BASE_URL_V2's and has to be the login's own, the hint says what to
+// set first and there is no command.
 func (r *Resolver) relogin(siteBase, name string, p *Profile) (command, hint string) {
-	command = "meshy auth login"
+	login := "meshy auth login"
 	if name != DefaultProfile {
-		command += " --profile " + name
+		login += " --profile " + name
 	}
 	if !r.prodFile(siteBase) {
-		return command, fmt.Sprintf("Run: %s with %s set to the site this login came from  (or export MESHY_API_KEY)", command, BaseURLEnv)
+		return "", fmt.Sprintf("Set %s to the site this login came from, then run: %s  (or export MESHY_API_KEY)", BaseURLEnv, login)
 	}
 	region := RegionGlobal
 	if p.Region == string(RegionCN) {
 		region = RegionCN
 	}
-	command += " --region " + string(region)
+	login += " --region " + string(region)
 	if strings.TrimSpace(r.Getenv(BaseURLEnv)) != "" {
-		return command, fmt.Sprintf("Unset %s, then run: %s  (or export MESHY_API_KEY)", BaseURLEnv, command)
+		return "", fmt.Sprintf("Unset %s, then run: %s  (or export MESHY_API_KEY)", BaseURLEnv, login)
 	}
-	return command, "Run: " + command + "  (or export MESHY_API_KEY)"
+	if !plainName.MatchString(name) {
+		return "", fmt.Sprintf("Run: %s, with the profile name quoted for your shell  (or export MESHY_API_KEY)", login)
+	}
+	return login, "Run: " + login + "  (or export MESHY_API_KEY)"
 }
+
+// plainName is a profile name a command line carries as it is, in any shell.
+var plainName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // refresh renews the access token of the stored OAuth login name, which the
 // run read as snap, and returns the credential to send.

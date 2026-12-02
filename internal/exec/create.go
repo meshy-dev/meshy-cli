@@ -70,17 +70,38 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 		}
 	}
 	// cred is what the run would send, not yet refreshed when the source is
-	// a credential.Peeker. The journal decides first, matching cred: an
-	// --operation-id it holds is replayed or refused from its record with
-	// nothing sent, not even a token refresh. Only a new record goes on to
-	// resolve the credential it is sent with (refreshed when due), which
-	// must be the same login, and so the same identity, as the record's.
-	rec, existing, err := store.Begin(id, identity(cred))
-	if err != nil {
+	// a credential.Peeker. The journal decides an --operation-id first,
+	// matching cred, as Begin would: one it holds is replayed or refused
+	// from its record (a request that differs, an id sharing its file, a
+	// record it cannot read) with nothing sent, not even a token refresh.
+	// Only a new operation resolves the credential it is sent with,
+	// refreshed when due, before anything is written: a credential that
+	// fails, for a moment or for good, leaves no record, and the same
+	// --operation-id can be submitted once it works. Begin binds the record
+	// to that credential.
+	localIO := func(err error) error {
 		if e, ok := errors.AsType[*output.Error](err); ok && e.Code == output.CodeLocalIO {
 			e.Message += "; nothing was submitted"
 		}
-		return nil, nil, err
+		return err
+	}
+	if operationID != "" {
+		old, err := store.Find(id, identity(cred))
+		if err != nil {
+			return nil, nil, localIO(err)
+		}
+		if old != nil {
+			return replay(old)
+		}
+	}
+	if _, peeked := x.Credentials.(credential.Peeker); peeked {
+		if cred, err = x.Credential(ctx); err != nil {
+			return nil, nil, err
+		}
+	}
+	rec, existing, err := store.Begin(id, identity(cred))
+	if err != nil {
+		return nil, nil, localIO(err)
 	}
 	if existing {
 		return replay(rec)
@@ -134,18 +155,6 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 		e := SendFailure(call, cause)
 		e.Message += "; the request was not sent, nothing was submitted"
 		return definite(operations.NotSubmitted, 0, e)
-	}
-	if _, peeked := x.Credentials.(credential.Peeker); peeked {
-		send, err := x.Credential(ctx)
-		if err == nil && identity(send).CredentialFingerprint != identity(cred).CredentialFingerprint {
-			err = output.Errorf(output.CodeAuth, "the stored login changed before %s was sent", c.Name())
-		}
-		if err != nil {
-			e := *output.Classify(err)
-			e.Message += "; nothing was submitted"
-			return nil, nil, definite(operations.NotSubmitted, 0, &e)
-		}
-		cred = send
 	}
 	resp, err := x.Do(ctx, cred, call)
 	if err != nil {

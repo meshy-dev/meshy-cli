@@ -339,7 +339,8 @@ func newAuthLogoutCommand() *cobra.Command {
 			"is still removed here, with a revoke_failed warning: it then stays valid on the server\n" +
 			"until it expires. An API key stays valid: revoke it in your Meshy account.\n\n" +
 			"A login another process saves while the logout runs is kept: status replaced (for the\n" +
-			"profile), or the names in kept (with --all).",
+			"profile), or the names in kept (with --all). This covers the credentials file 0.8 and later\n" +
+			"share; a pre-0.8 credentials.json is deleted as it is.",
 		Args: cobra.NoArgs,
 	}
 	c.Flags().BoolVar(&all, "all", false, "delete the whole credentials file for this environment")
@@ -362,7 +363,7 @@ func newAuthLogoutCommand() *cobra.Command {
 			}
 			if readErr != nil {
 				warnings = append(warnings, output.Warning{Code: "revoke_skipped", Message: fmt.Sprintf(
-					"the credentials file could not be read (%s): it is deleted, but no login in it was revoked on the server", output.Classify(readErr).Message)})
+					"the credentials file could not be read (%s), so no login in it was revoked on the server", output.Classify(readErr).Message)})
 			}
 			deleted, kept, err := store.DeleteLogins(ctx, f, readErr != nil)
 			if err != nil {
@@ -424,9 +425,15 @@ func revokeProfiles(ctx context.Context, inv *Invocation, store *auth.Store, bas
 		case ctx.Err() != nil:
 			return nil, nil, ctx.Err()
 		case err != nil:
-			warnings = append(warnings, output.Warning{Code: "revoke_failed", Message: fmt.Sprintf(
-				"revoking the login of profile '%s' on the server failed (%s); it is removed from this machine but stays valid on the server until it expires, or until you revoke it in your Meshy account",
-				name, output.Classify(err).Message)})
+			e := output.Classify(err)
+			msg := fmt.Sprintf("revoking the login of profile '%s' on the server failed (%s); it is removed from this machine but stays valid on the server until it expires, or until you revoke it in your Meshy account on the site it came from",
+				name, e.Message)
+			if e.Recovery != nil && e.Recovery.Action == "login" && e.Hint != "" {
+				// How to reach that site again (a login whose site cannot
+				// be told).
+				msg += ". To use it again: " + e.Hint
+			}
+			warnings = append(warnings, output.Warning{Code: "revoke_failed", Message: msg})
 		case ok:
 			revoked = append(revoked, name)
 		}

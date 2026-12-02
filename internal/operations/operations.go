@@ -132,16 +132,9 @@ func (s *Store) Begin(id string, ident Identity) (rec *Record, existing bool, er
 		if err != nil {
 			return err
 		}
-		if old != nil && old.OperationID != id {
-			return &output.Error{
-				Code: output.CodeOperationConflict,
-				Message: fmt.Sprintf("operation id %s is stored in the same journal file as operation %s; nothing was submitted. Use another --operation-id",
-					id, old.OperationID),
-			}
-		}
 		if old != nil {
 			rec, existing = old, true
-			return conflictWith(old, id, ident)
+			return sameOperation(old, id, ident)
 		}
 		ts := s.timestamp()
 		rec = &Record{
@@ -172,6 +165,42 @@ func (s *Store) Begin(id string, ident Identity) (rec *Record, existing bool, er
 		return nil
 	})
 	return rec, existing, err
+}
+
+// Find decides operation id as Begin does, and writes nothing: the record
+// of the same request, an error for a record of another one (or another id
+// stored in the same journal file) or one it cannot read, and neither when
+// there is no record.
+func (s *Store) Find(id string, ident Identity) (*Record, error) {
+	if ok, err := s.present(); err != nil || !ok {
+		return nil, err
+	}
+	var rec *Record
+	err := s.reading(func() error {
+		old, err := readFile(s.path(id))
+		if err != nil || old == nil {
+			return err
+		}
+		if err := sameOperation(old, id, ident); err != nil {
+			return err
+		}
+		rec = old
+		return nil
+	})
+	return rec, err
+}
+
+// sameOperation checks that record old, read for operation id, is that
+// operation's for the request ident describes.
+func sameOperation(old *Record, id string, ident Identity) error {
+	if old.OperationID != id {
+		return &output.Error{
+			Code: output.CodeOperationConflict,
+			Message: fmt.Sprintf("operation id %s is stored in the same journal file as operation %s; nothing was submitted. Use another --operation-id",
+				id, old.OperationID),
+		}
+	}
+	return conflictWith(old, id, ident)
 }
 
 func conflictWith(old *Record, id string, ident Identity) error {
