@@ -20,7 +20,7 @@
       "automatic": false,
       "command": "meshy tasks list"
     },
-    "hint": "Look for a task created around 2026-11-30T12:00:00.000Z in `meshy tasks list`, which lists the newest first, 10 to a page: page on with --page-num 2, 3, … until the tasks are older than that. If it is there, `meshy operations resolve op-create-5xx-unknown --task-id <task-id>` binds it (a replay of this --operation-id returns it). A miss alone does not prove the request created nothing: the server may still be finishing it. Use `meshy operations resolve op-create-5xx-unknown --not-created` only once several minutes have passed since it was sent and the list still shows no such task. Until then leave the operation as it is, and do not create again.",
+    "hint": "Look for a task created around 2026-11-30T12:00:00.000Z in `meshy tasks list`, which lists the newest first, 10 to a page: page on with --page-num 2, 3, … until the tasks are older than that. If it is there, `meshy operations resolve op-create-5xx-unknown --task-id <task-id>` binds it (a replay of this --operation-id returns it). A miss right away does not prove the request created nothing: the server may still be finishing it. Release the id with `meshy operations resolve op-create-5xx-unknown --not-created` only if, several minutes after it was sent, a fresh look paged back the same way still shows no such task. While you cannot tell, leave the operation as it is and do not create again.",
     "details": {
       "code": "internal_error",
       "doc_url": null,

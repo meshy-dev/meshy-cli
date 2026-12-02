@@ -21,9 +21,9 @@ func newOperationsCommand() *cobra.Command {
 			"(a POST through meshy api is not).\n" +
 			"When its outcome is unknown (submission_unknown, exit 10), find the task with the list command the\n" +
 			"error's recovery names (meshy tasks list, or the stage's list for creative-lab), run with the same\n" +
-			"--profile or --api-key-file as the create and paged back (--page-num) past the time it was sent, then\n" +
-			"record what you found with meshy operations resolve. Not finding it right away does not prove the\n" +
-			"create made nothing: the server may still be finishing it.\n" +
+			"--profile or --api-key-file as the create, and record what you found with meshy operations resolve;\n" +
+			"its --help says when a task that is not in the list may be released. Until you are sure, leave the\n" +
+			"operation as it is and do not create again.\n" +
 			"Local only: no credential, no request.",
 	}
 	group.AddCommand(newOperationsListCommand(), newOperationsShowCommand(), newOperationsResolveCommand())
@@ -102,10 +102,10 @@ func newOperationsResolveCommand() *cobra.Command {
 		Long: "Close out a started or unknown create after looking for its task in the list the error named,\n" +
 			"read with the create's own credential:\n" +
 			"--task-id when the task is there (a replay of the --operation-id then returns it without\n" +
-			"creating again). --not-created only once several minutes have passed since the create was sent\n" +
-			"and the list, paged back (--page-num) past that time, still shows no such task (the same\n" +
-			"--operation-id then submits again): until then the server may still be creating it. While you\n" +
-			"cannot tell, leave the operation as it is.",
+			"creating again). --not-created only if, several minutes after the create was sent, a fresh look\n" +
+			"at the list, paged back (--page-num) past that time, still shows no such task (the same\n" +
+			"--operation-id then submits again): a miss right away proves nothing, since the server may still\n" +
+			"be creating it. While you cannot tell, leave the operation as it is and do not create again.",
 		Args: cobra.ExactArgs(1),
 	}
 	cmd.Flags().StringVar(&taskID, "task-id", "", "the server created this task for the operation")

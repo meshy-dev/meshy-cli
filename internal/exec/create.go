@@ -266,9 +266,10 @@ func resolveHint(list, id, startedAt string) string {
 	return fmt.Sprintf("Look for a task created around %s in `%s`, which lists the newest first, 10 to a page: "+
 		"page on with --page-num 2, 3, … until the tasks are older than that. If it is there, "+
 		"`meshy operations resolve %s --task-id <task-id>` binds it (a replay of this --operation-id returns it). "+
-		"A miss alone does not prove the request created nothing: the server may still be finishing it. "+
-		"Use `meshy operations resolve %s --not-created` only once several minutes have passed since it was sent "+
-		"and the list still shows no such task. Until then leave the operation as it is, and do not create again.", startedAt, list, id, id)
+		"A miss right away does not prove the request created nothing: the server may still be finishing it. "+
+		"Release the id with `meshy operations resolve %s --not-created` only if, several minutes after it was sent, "+
+		"a fresh look paged back the same way still shows no such task. "+
+		"While you cannot tell, leave the operation as it is and do not create again.", startedAt, list, id, id)
 }
 
 func journalWarning(err error) output.Warning {
