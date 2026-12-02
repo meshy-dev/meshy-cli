@@ -167,16 +167,17 @@ func (s *Store) Begin(id string, ident Identity) (rec *Record, existing bool, er
 	return rec, existing, err
 }
 
-// Find decides operation id as Begin does, and writes nothing: the record
-// of the same request, an error for a record of another one (or another id
-// stored in the same journal file) or one it cannot read, and neither when
-// there is no record.
+// Find decides operation id as Begin does, under the journal lock, and
+// writes nothing: the record of the same request, an error for a record of
+// another one (or another id stored in the same journal file) or one it
+// cannot read, and neither when there is no record. The lock keeps it from
+// reading a record another process is still writing.
 func (s *Store) Find(id string, ident Identity) (*Record, error) {
 	if ok, err := s.present(); err != nil || !ok {
 		return nil, err
 	}
 	var rec *Record
-	err := s.reading(func() error {
+	err := s.locked(func() error {
 		old, err := readFile(s.path(id))
 		if err != nil || old == nil {
 			return err

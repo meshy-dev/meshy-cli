@@ -484,3 +484,43 @@ func TestReadingWithoutWriteAccess(t *testing.T) {
 		t.Errorf("show of an unreachable journal: %v", err)
 	}
 }
+
+// Find reads under the journal lock: a record another process is still
+// writing (its file created, its content not yet in) is read once that
+// process is done, not reported as broken.
+func TestFindWaitsForARecordBeingWritten(t *testing.T) {
+	s := newStore(t)
+	if _, _, err := s.Begin("op-1", ident); err != nil {
+		t.Fatal(err)
+	}
+	full, err := os.ReadFile(s.path("op-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(s.Root, "locks", "operations.lock")
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.path("op-1"), full[:5], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	type found struct {
+		rec *Record
+		err error
+	}
+	done := make(chan found, 1)
+	go func() {
+		rec, err := s.Find("op-1", ident)
+		done <- found{rec, err}
+	}()
+	time.Sleep(4 * lockPoll) // the writer is still at it
+	if err := os.WriteFile(s.path("op-1"), full, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.err != nil || got.rec == nil || got.rec.OperationID != "op-1" {
+		t.Errorf("Find = %+v, %v; want the record once written", got.rec, got.err)
+	}
+}

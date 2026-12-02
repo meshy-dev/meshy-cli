@@ -136,19 +136,23 @@ func (r *Resolver) relogin(siteBase, name string, p *Profile) (command, hint str
 	if name != DefaultProfile {
 		login += " --profile " + name
 	}
+	quote := ""
+	if !plainName.MatchString(name) {
+		quote = ", with the profile name quoted for your shell"
+	}
 	if !r.prodFile(siteBase) {
-		return "", fmt.Sprintf("Set %s to the site this login came from, then run: %s  (or export MESHY_API_KEY)", BaseURLEnv, login)
+		return "", fmt.Sprintf("Set %s to the site this login came from, then run: %s%s  (or export MESHY_API_KEY)", BaseURLEnv, login, quote)
 	}
 	region := RegionGlobal
 	if p.Region == string(RegionCN) {
 		region = RegionCN
 	}
 	login += " --region " + string(region)
-	if strings.TrimSpace(r.Getenv(BaseURLEnv)) != "" {
-		return "", fmt.Sprintf("Unset %s, then run: %s  (or export MESHY_API_KEY)", BaseURLEnv, login)
-	}
-	if !plainName.MatchString(name) {
-		return "", fmt.Sprintf("Run: %s, with the profile name quoted for your shell  (or export MESHY_API_KEY)", login)
+	switch {
+	case strings.TrimSpace(r.Getenv(BaseURLEnv)) != "":
+		return "", fmt.Sprintf("Unset %s, then run: %s%s  (or export MESHY_API_KEY)", BaseURLEnv, login, quote)
+	case quote != "":
+		return "", fmt.Sprintf("Run: %s%s  (or export MESHY_API_KEY)", login, quote)
 	}
 	return login, "Run: " + login + "  (or export MESHY_API_KEY)"
 }

@@ -271,8 +271,53 @@ func TestCreateCredentialBeforeTheJournalRecord(t *testing.T) {
 			}
 			recs := journal(t, x)
 			if len(f.requests()) != 1 || len(recs) != 1 || recs[0].State != operations.Accepted || bearers(f)[0] != "at_2" {
-				t.Errorf("%d requests with %v, journal %+v; want one create, sent with at_2 and accepted", len(f.requests()), bearers(f), recs)
+				t.Fatalf("%d requests with %v, journal %+v; want one create, sent with at_2 and accepted", len(f.requests()), bearers(f), recs)
+			}
+			// The record binds the credential sent, not the one read first.
+			origin := credential.Origin(f.srv.URL + "/openapi/v2")
+			sent, _ := login.Resolve(t.Context(), credential.Query{})
+			sentID, _ := sent.Identity(origin)
+			peeked, _ := login.Peek(t.Context(), credential.Query{})
+			peekedID, _ := peeked.Identity(origin)
+			if recs[0].CredentialFingerprint != sentID || (c.backfill && sentID == peekedID) {
+				t.Errorf("the record binds %s; want the sent credential's %s", recs[0].CredentialFingerprint, sentID)
 			}
 		})
+	}
+}
+
+// swappedKey is an API key from --api-key-file whose file another key
+// replaced after the run first read it.
+type swappedKey struct {
+	mu       sync.Mutex
+	resolves int
+}
+
+func (s *swappedKey) Peek(context.Context, credential.Query) (credential.Credential, error) {
+	return credential.Credential{Secret: "msy_first_account", Kind: credential.APIKey, Source: "env-file"}, nil
+}
+
+func (s *swappedKey) Resolve(context.Context, credential.Query) (credential.Credential, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.resolves++
+	return credential.Credential{Secret: "msy_other_account", Kind: credential.APIKey, Source: "env-file"}, nil
+}
+
+// A create sends with the static key it matched the journal with: a key
+// swapped in meanwhile is another account's, which must not pay for it.
+func TestCreateKeepsTheKeyItReadFirst(t *testing.T) {
+	f := newFake(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, rigTask)
+	})
+	x, _ := f.executor(t, nil)
+	key := &swappedKey{}
+	x.Credentials = key
+	if _, _, err := x.Run(t.Context(), command(t, "rigging", "create"), rigRequest("https://example.com/a.glb"), Options{OperationID: "op-9"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := bearers(f); len(got) != 1 || got[0] != "msy_first_account" || key.resolves != 0 {
+		t.Errorf("sent with %v after %d resolutions for sending; want msy_first_account and none", got, key.resolves)
 	}
 }

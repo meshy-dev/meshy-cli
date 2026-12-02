@@ -94,7 +94,9 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 			return replay(old)
 		}
 	}
-	if _, peeked := x.Credentials.(credential.Peeker); peeked {
+	// Only an OAuth login can have changed for sending (a refresh); a static
+	// key keeps the value read first, which the journal was matched with.
+	if _, peeked := x.Credentials.(credential.Peeker); peeked && cred.Kind == credential.OAuth {
 		if cred, err = x.Credential(ctx); err != nil {
 			return nil, nil, err
 		}

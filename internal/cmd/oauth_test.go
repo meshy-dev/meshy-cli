@@ -432,6 +432,8 @@ func TestRecoveryFromAMarkedLogin(t *testing.T) {
 		"a base that would override the region: no command": {"global-work", "", "https://api.meshy.cn/openapi/v2",
 			"", "Unset MESHY_BASE_URL_V2, then run: meshy auth login --profile global-work --region global"},
 		"a name to quote: no command": {"global work", "", "", "", "Run: meshy auth login --profile global work --region global, with the profile name quoted"},
+		"a name to quote and a base to unset": {"global work", "", "https://api.meshy.cn/openapi/v2", "",
+			"Unset MESHY_BASE_URL_V2, then run: meshy auth login --profile global work --region global, with the profile name quoted"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
