@@ -429,7 +429,7 @@ func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *
 	if pin != nil && p.Kind == KindAPIKey && secrets.APIKey != pin.Token {
 		return nil, loginGone(name)
 	}
-	if refresh && p.Kind == KindOAuth && refreshDue(p, r.now()) {
+	if refresh && p.Kind == KindOAuth && refreshDue(p, secrets.AccessToken, r.now()) {
 		return r.refresh(ctx, baseURL, store, name, p, secrets)
 	}
 	c := credentialOf(name, p, secrets)

@@ -39,7 +39,10 @@ func newAuthCommand() *cobra.Command {
 		Short: "Manage stored credentials (login, status, logout)",
 		Long: "Manage the logins stored in the credentials file (~/.config/meshy/credentials.v2.json,\n" +
 			"credentials.v2.dev.json for a non-production MESHY_BASE_URL_V2). The 0.8 releases\n" +
-			"read and write the same file, so a login made by either works for both.",
+			"read and write the same file, so a login made by either works for both. To use one\n" +
+			"OAuth login from both at the same time, use 0.8.8 or later: earlier 0.8 releases refresh\n" +
+			"it on every command, and 0.8.0 sends its refresh outside the lock both share, which can\n" +
+			"end the login.",
 	}
 	c.AddCommand(newAuthLoginCommand(), newAuthStatusCommand(), newAuthLogoutCommand())
 	return c

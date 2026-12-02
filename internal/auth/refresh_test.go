@@ -634,3 +634,40 @@ func TestARefreshFailingPastExpiryReturnsItsError(t *testing.T) {
 		t.Errorf("%v, %v; want the refresh's retryable server error", cred, err)
 	}
 }
+
+// A profile 0.8.7 or earlier wrote carries no issued_at: its token's own
+// issue and expiry times give the lifetime, and it is refreshed once a
+// third of that is gone, as any other. Without them, 30 minutes ahead.
+func TestRefreshTimingWithoutIssuedAt(t *testing.T) {
+	cases := map[string]struct {
+		jwtTimes    bool
+		elapsed     time.Duration
+		wantRefresh bool
+	}{
+		"the token's times, 4 of 15 minutes gone": {true, 4 * time.Minute, false},
+		"the token's times, 6 of 15 minutes gone": {true, 6 * time.Minute, true},
+		"no times at all, 1 of 15 minutes gone":   {false, time.Minute, true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			fx := newOAuthFixture(t)
+			issued := fx.clock.Now()
+			access := fx.srv.Mint("at_old")
+			if c.jwtTimes {
+				access = oauthtest.MintAt(fx.srv.URL, "at_old", issued, issued.Add(15*time.Minute))
+			}
+			if _, err := fx.store.SaveProfile(t.Context(), DefaultProfile, Profile{Kind: KindOAuth, AccessToken: access,
+				RefreshToken: fx.login.RefreshToken, LoginID: "login-1", UserID: "user-1",
+				ExpiresAt: issued.Add(15 * time.Minute).UnixMilli()}); err != nil {
+				t.Fatal(err)
+			}
+			fx.clock.Advance(c.elapsed)
+			if _, err := fx.resolve(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if refreshes, _, _, _, _ := fx.srv.Counts(); (refreshes == 1) != c.wantRefresh {
+				t.Errorf("%d refresh requests; want a refresh: %v", refreshes, c.wantRefresh)
+			}
+		})
+	}
+}

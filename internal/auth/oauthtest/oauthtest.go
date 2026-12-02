@@ -166,6 +166,14 @@ func MintFor(iss, name string) string {
 	return enc([]byte(`{"alg":"RS256","typ":"at+jwt"}`)) + "." + enc(claims) + ".sig"
 }
 
+// MintAt is an access token of iss, named name, issued at iat and expiring
+// at exp, as the server's JWTs carry them.
+func MintAt(iss, name string, iat, exp time.Time) string {
+	enc := base64.RawURLEncoding.EncodeToString
+	claims, _ := json.Marshal(map[string]any{"iss": iss, "jti": name, "iat": iat.Unix(), "exp": exp.Unix()})
+	return enc([]byte(`{"alg":"RS256","typ":"at+jwt"}`)) + "." + enc(claims) + ".sig"
+}
+
 // Name is the jti of a token Mint made, or the token itself.
 func Name(token string) string {
 	parts := strings.Split(token, ".")

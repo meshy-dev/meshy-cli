@@ -36,19 +36,29 @@ const refreshBudget = 2 * oauthTimeout
 // refreshSkew is how far ahead of expiry p is refreshed: maxRefreshSkew, or
 // two thirds of a shorter-lived token's lifetime, so a token is refreshed
 // once a third of its life is gone and not by every command. A 15-minute
-// token is refreshed with 10 minutes left. Without issued_at the lifetime is
-// unknown and maxRefreshSkew applies. These are the 0.8.8 rules.
-func refreshSkew(p *Profile) time.Duration {
-	if p.ExpiresAt == 0 || p.IssuedAt == 0 || p.ExpiresAt <= p.IssuedAt {
+// token is refreshed with 10 minutes left. These are the 0.8.8 rules. The
+// lifetime is expires_at - issued_at; a profile without issued_at (0.8.7
+// and earlier write none) takes it from its access token's own iat and exp
+// when the token is a JWT, and else is unknown, and maxRefreshSkew applies.
+func refreshSkew(p *Profile, accessToken string) time.Duration {
+	lifetime := time.Duration(p.ExpiresAt-p.IssuedAt) * time.Millisecond
+	if p.ExpiresAt == 0 || p.IssuedAt == 0 {
+		c := claimsOf(accessToken)
+		lifetime = time.Duration(c.Exp-c.Iat) * time.Second
+		if c.Iat == 0 || c.Exp == 0 {
+			lifetime = 0
+		}
+	}
+	if lifetime <= 0 {
 		return maxRefreshSkew
 	}
-	return min(maxRefreshSkew, time.Duration((p.ExpiresAt-p.IssuedAt)*2/3)*time.Millisecond)
+	return min(maxRefreshSkew, lifetime*2/3)
 }
 
-// refreshDue reports whether p's access token is to be refreshed at now.
-// A token without a known expiry is.
-func refreshDue(p *Profile, now time.Time) bool {
-	return time.UnixMilli(p.ExpiresAt).Sub(now) < refreshSkew(p)
+// refreshDue reports whether p's access token (accessToken, opened) is to
+// be refreshed at now. A token without a known expiry is.
+func refreshDue(p *Profile, accessToken string, now time.Time) bool {
+	return time.UnixMilli(p.ExpiresAt).Sub(now) < refreshSkew(p, accessToken)
 }
 
 // usable reports whether p's access token is unexpired at now (or of
@@ -63,25 +73,40 @@ func sameLogin(a, b *Profile) bool {
 	return a.Kind == b.Kind && a.LoginID == b.LoginID && a.UserID == b.UserID
 }
 
-// issuerOf is the origin that issued an access token: the iss claim of a
-// JWT, read without checking its signature (the token comes from this
-// CLI's own store, sealed), or "" when the token names none.
-func issuerOf(accessToken string) string {
+// jwtClaims are the claims of an access token the CLI reads.
+type jwtClaims struct {
+	Iss      string `json:"iss"`
+	Iat, Exp int64
+}
+
+// claimsOf reads the claims of a JWT access token without checking its
+// signature (the token comes from this CLI's own store, sealed); a token
+// that is not a JWT has none.
+func claimsOf(accessToken string) jwtClaims {
+	var c jwtClaims
 	parts := strings.Split(accessToken, ".")
 	if len(parts) != 3 {
-		return ""
+		return c
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
 	if err != nil {
-		return ""
+		return c
 	}
-	var claims struct {
-		Iss string `json:"iss"`
+	var raw struct {
+		Iss string  `json:"iss"`
+		Iat float64 `json:"iat"`
+		Exp float64 `json:"exp"`
 	}
-	if json.Unmarshal(payload, &claims) != nil {
-		return ""
+	if json.Unmarshal(payload, &raw) != nil {
+		return c
 	}
-	u, err := url.Parse(claims.Iss)
+	return jwtClaims{Iss: raw.Iss, Iat: int64(raw.Iat), Exp: int64(raw.Exp)}
+}
+
+// issuerOf is the origin that issued an access token, its iss claim, or ""
+// when it names none.
+func issuerOf(accessToken string) string {
+	u, err := url.Parse(claimsOf(accessToken).Iss)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
 		return ""
 	}
@@ -208,7 +233,7 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 		if err != nil {
 			return err
 		}
-		if !refreshDue(cur, r.now()) {
+		if !refreshDue(cur, secrets.AccessToken, r.now()) {
 			r.log().Debug("oauth token already refreshed by another process", "profile", name)
 			out = credentialOf(name, cur, secrets)
 			return errNoChange
