@@ -13,17 +13,18 @@ import (
 )
 
 // createTemp creates an empty temporary file beside target, so publishing it
-// is a rename or a link within one file system. Its mode is 0666 less the
-// umask, as a file any program saves: a model has to be readable by the
-// slicer or engine that opens it, and a user who keeps files private has a
-// umask that says so.
+// is a rename or a link within one file system. Its mode is 0644 less the
+// umask: a model has to be readable by the slicer or engine that opens it,
+// only its owner may change it (the sidecar decides what a later download
+// may replace), and a user who keeps files private has a umask that says
+// so.
 func createTemp(target string) (*os.File, error) {
 	dir := filepath.Dir(target)
 	for range 100 {
 		var b [6]byte
 		_, _ = rand.Read(b[:])
 		name := filepath.Join(dir, "."+filepath.Base(target)+"."+hex.EncodeToString(b[:])+".tmp")
-		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
+		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}
@@ -74,7 +75,7 @@ func publish(tmp, target string, replace bool) (inPlace bool, err error) {
 	case errors.Is(err, fs.ErrExist):
 		return false, refuseExisting(target)
 	}
-	dst, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	dst, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, fs.ErrExist) {
 		return false, refuseExisting(target)
 	}

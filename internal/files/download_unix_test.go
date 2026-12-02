@@ -14,20 +14,22 @@ import (
 )
 
 // Saved files and the sidecar take the user's umask, as any saved file
-// does: the sidecar holds signed links.
+// does (the sidecar holds signed links), but never more than 0644: only the
+// owner may change what a later download may replace.
 func TestDownloadKeepsTheUmask(t *testing.T) {
-	old := syscall.Umask(0o077)
-	t.Cleanup(func() { syscall.Umask(old) })
-	h := newFileHost(t)
-	h.set("/o/model.glb", served{body: glbBody})
-	dir := outDir(t)
-	d, _, err := Download(t.Context(), Request{Task: h.task(`{"id":"t","output":{"model_urls":{"glb":"https://f.test/o/model.glb"}}}`), Output: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range []string{d.Files[0].Path, *d.MetadataPath} {
-		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
-			t.Errorf("%s: mode %v (%v), want 0600 under umask 077", filepath.Base(p), fi.Mode().Perm(), err)
+	for umask, want := range map[int]os.FileMode{0o077: 0o600, 0o002: 0o644, 0o022: 0o644} {
+		old := syscall.Umask(umask)
+		h := newFileHost(t)
+		h.set("/o/model.glb", served{body: glbBody})
+		d, _, err := Download(t.Context(), Request{Task: h.task(`{"id":"t","output":{"model_urls":{"glb":"https://f.test/o/model.glb"}}}`), Output: outDir(t)})
+		syscall.Umask(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{d.Files[0].Path, *d.MetadataPath} {
+			if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != want {
+				t.Errorf("umask %03o: %s has mode %v (%v), want %v", umask, filepath.Base(p), fi.Mode().Perm(), err, want)
+			}
 		}
 	}
 }

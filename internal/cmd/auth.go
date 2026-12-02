@@ -339,8 +339,8 @@ func newAuthLogoutCommand() *cobra.Command {
 		Long: "Remove the profile --profile names, or the active one, from the credentials file of\n" +
 			"the current environment; --all deletes the whole file. An OAuth login is revoked on\n" +
 			"the server first. When that fails (no network, the site does not offer it) the login\n" +
-			"is still removed here, with a revoke_failed warning: it then stays valid on the server\n" +
-			"until it expires. An API key stays valid: revoke it in your Meshy account.\n\n" +
+			"is still removed here, with a revoke_failed warning: it may then stay valid on the\n" +
+			"server until it expires. An API key stays valid: revoke it in your Meshy account.\n\n" +
 			"A login another process saves while the logout runs is kept: status replaced (for the\n" +
 			"profile), or the names in kept (with --all). This covers the credentials file 0.8 and later\n" +
 			"share; a pre-0.8 credentials.json is deleted as it is.",
@@ -440,7 +440,7 @@ func revokeProfiles(ctx context.Context, inv *Invocation, store *auth.Store, bas
 			return nil, nil, ctx.Err()
 		case err != nil:
 			e := output.Classify(err)
-			msg := fmt.Sprintf("revoking the login of profile '%s' on the server failed (%s); it is removed from this machine but stays valid on the server until it expires, or until you revoke it in your Meshy account on the site it came from",
+			msg := fmt.Sprintf("revoking the login of profile '%s' on the server failed (%s); it may stay valid on the server until it expires, or until you revoke it in your Meshy account on the site it came from",
 				name, e.Message)
 			if e.Recovery != nil && e.Recovery.Action == "login" && e.Hint != "" {
 				// How to reach that site again (a login whose site cannot

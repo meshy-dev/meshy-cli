@@ -191,31 +191,39 @@ func TestTasksWaitSaveFailureAndItsRecovery(t *testing.T) {
 
 // splitCommand splits a command line the way the shell ShellWord writes for
 // would: single quotes take everything literally; inside them a POSIX shell
-// writes a quote as '\” and PowerShell as ”.
+// writes a quote as '\” and PowerShell doubles it (PowerShell also takes
+// the typographic single quotes for quotes).
 func splitCommand(t *testing.T, s string) []string {
 	t.Helper()
+	isQuote := func(r rune) bool {
+		if filepath.Separator == '\\' {
+			return r == '\'' || r == '\u2018' || r == '\u2019' || r == '\u201a' || r == '\u201b'
+		}
+		return r == '\''
+	}
+	rs := []rune(s)
 	var words []string
 	var cur strings.Builder
 	quoted, started := false, false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
 		switch {
-		case c == ' ' && !quoted:
+		case r == ' ' && !quoted:
 			if started {
 				words = append(words, cur.String())
 				cur.Reset()
 				started = false
 			}
-		case c == '\'' && quoted && filepath.Separator == '\\' && i+1 < len(s) && s[i+1] == '\'':
-			cur.WriteByte('\'')
+		case isQuote(r) && quoted && filepath.Separator == '\\' && i+1 < len(rs) && rs[i+1] == r:
+			cur.WriteRune(r)
 			i++
-		case c == '\'' && quoted && filepath.Separator == '/' && strings.HasPrefix(s[i:], `'\''`):
+		case r == '\'' && quoted && filepath.Separator == '/' && strings.HasPrefix(string(rs[i:]), `'\''`):
 			cur.WriteByte('\'')
 			i += 3
-		case c == '\'':
+		case isQuote(r):
 			quoted, started = !quoted, true
 		default:
-			cur.WriteByte(c)
+			cur.WriteRune(r)
 			started = true
 		}
 	}
@@ -407,7 +415,7 @@ func TestRecoveryKeepsTheCredentialAndTheDirectory(t *testing.T) {
 	a := taskAPI(t, &task)
 	env := a.env(t)
 	delete(env, "MESHY_API_KEY")
-	keyFile := filepath.Join(t.TempDir(), "my keys", "meshy.env")
+	keyFile := filepath.Join(t.TempDir(), "Client\u2019s keys", "meshy.env")
 	os.MkdirAll(filepath.Dir(keyFile), 0o755)
 	os.WriteFile(keyFile, []byte("MESHY_API_KEY=msy_test_key\n"), 0o600)
 	dir := filepath.Join(t.TempDir(), "job.v1") + "/"
@@ -538,5 +546,58 @@ func TestWaitTimeoutResumesTheSave(t *testing.T) {
 	r = runEnv(t, env, append(words[1:], "--format", "json")...)
 	if got := savedNames(t, r.envelope(t)); r.code != 0 || !slices.Equal(got, []string{"model.glb", "thumbnail.png"}) {
 		t.Fatalf("%s: exit %d, saved %q", command, r.code, got)
+	}
+}
+
+// The output check runs for every new submission, whatever the journal held
+// for the id before, and a refused one sends nothing and leaves the id free.
+func TestCreatePreflightFollowsTheSubmission(t *testing.T) {
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"type":"invalid_request","code":"parameter_invalid_value","message":"no","doc_url":null}`)
+	})
+	env := a.env(t)
+	taken := filepath.Join(t.TempDir(), "taken.glb")
+	os.WriteFile(taken, nil, 0o644)
+	create := func(out string) run {
+		return runEnv(t, env, "rigging", "create", "--model-url", "https://h.test/m.glb", "--operation-id", "op-1", "--wait", "-o", out, "--format", "json")
+	}
+	posts := func() int {
+		n := 0
+		for _, r := range a.requests() {
+			if strings.HasPrefix(r, "POST ") {
+				n++
+			}
+		}
+		return n
+	}
+	if r := create(taken); r.code != 11 || posts() != 0 {
+		t.Fatalf("a taken path: exit %d after %d creates\n%s", r.code, posts(), r.stdout)
+	}
+	if r := runEnv(t, env, "operations", "show", "op-1", "--format", "json"); r.code != 5 {
+		t.Fatalf("the refused create left a journal record: exit %d\n%s", r.code, r.stdout)
+	}
+	if r := create(filepath.Join(t.TempDir(), "free.glb")); r.code != 4 || posts() != 1 {
+		t.Fatalf("the id is free again: exit %d after %d creates\n%s", r.code, posts(), r.stdout)
+	}
+	if r := runEnv(t, env, "operations", "resolve", "op-1", "--not-created", "--format", "json"); r.code != 0 {
+		t.Fatalf("resolve: exit %d\n%s", r.code, r.stdout)
+	}
+	if r := create(taken); r.code != 11 || posts() != 1 {
+		t.Errorf("after the record was released: exit %d after %d creates", r.code, posts())
+	}
+}
+
+// A login due for a refresh is not refreshed for a create whose output path
+// is refused: the refusal comes first and sends nothing at all.
+func TestCreateRefusedBeforeARefresh(t *testing.T) {
+	e, srv := oauthEnv(t)
+	dueLogin(t, e, srv)
+	taken := filepath.Join(t.TempDir(), "taken.glb")
+	os.WriteFile(taken, nil, 0o644)
+	r, _ := e.run(t, "rigging", "create", "--model-url", "https://h.test/m.glb", "--wait", "-o", taken)
+	refreshes, _, _, _, calls := srv.Counts()
+	if r.code != 11 || refreshes != 0 || calls != 0 {
+		t.Errorf("exit %d after %d refreshes and %d API calls; want 11 after none\n%s", r.code, refreshes, calls, r.stdout)
 	}
 }
