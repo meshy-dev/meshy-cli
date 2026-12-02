@@ -957,7 +957,8 @@ func TestPartialFailureKeepsTheSidecarsRecovery(t *testing.T) {
 	sidecar := filepath.Join(dir, "meta.json")
 	h.set("/o/preview.png", served{status: http.StatusServiceUnavailable})
 	h.before = func() {
-		// While the second file is on its way, the sidecar's path is taken.
+		// Once the paths were checked and before this run's first file is
+		// answered, the sidecar's path is taken.
 		if _, err := os.Stat(sidecar); err == nil {
 			os.Remove(sidecar)
 			os.Mkdir(sidecar, 0o755)
@@ -965,8 +966,8 @@ func TestPartialFailureKeepsTheSidecarsRecovery(t *testing.T) {
 	}
 	_, _, err := Download(t.Context(), Request{Task: h.task(glbOnly), Output: dir, Rerun: "again"})
 	e, ok := errors.AsType[*output.Error](err)
-	if !ok || e.Code != output.CodeNetwork || e.HTTPStatus != 503 || e.Recovery == nil || e.Recovery.Action != "choose_path" {
-		t.Fatalf("error %#v, want network, HTTP 503 and choose_path", err)
+	if !ok || e.Code != output.CodeNetwork || e.HTTPStatus != 503 || e.Recovery == nil || e.Recovery.Action != "choose_path" || e.Recovery.Command != "" {
+		t.Fatalf("error %#v, want network, HTTP 503 and choose_path with no command", err)
 	}
 	if !slices.ContainsFunc(e.Warnings, func(w output.Warning) bool { return w.Code == "sidecar_not_written" }) {
 		t.Errorf("warnings = %v, want sidecar_not_written", e.Warnings)
@@ -978,7 +979,7 @@ func TestPartialFailureKeepsTheSidecarsRecovery(t *testing.T) {
 
 // A sidecar write that fails without a recovery of its own (the disk is
 // full) leaves the rerun in place when every file this run saved is listed
-// already: the same download works once the disk has room.
+// already: the sidecar write itself can be retried where it is.
 func TestPartialFailureWithAPlainSidecarError(t *testing.T) {
 	h := newFileHost(t)
 	h.set("/o/model.glb", served{body: glbBody})
@@ -995,7 +996,7 @@ func TestPartialFailureWithAPlainSidecarError(t *testing.T) {
 	h.set("/o/preview.png", served{status: http.StatusServiceUnavailable})
 	_, _, err := Download(t.Context(), Request{Task: h.task(glbOnly), Output: dir, Rerun: "again"})
 	e, ok := errors.AsType[*output.Error](err)
-	if !ok || e.Code != output.CodeNetwork || e.HTTPStatus != 503 || e.Recovery == nil || e.Recovery.Command != "again" {
+	if !ok || e.Code != output.CodeNetwork || e.HTTPStatus != 503 || e.Recovery == nil || e.Recovery.Action != "download" || e.Recovery.Command != "again" {
 		t.Fatalf("error %#v, want network, HTTP 503 and the rerun", err)
 	}
 }
