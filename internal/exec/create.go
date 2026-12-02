@@ -38,7 +38,9 @@ type createdTask struct {
 
 // create sends a POST exactly once: it journals the request, sends it, and
 // records what came back. The POST is never sent again, by this run or by
-// a later run with the same --operation-id. When the outcome cannot be
+// a later run with the same --operation-id, except as Do sends any call
+// again once after a 401 with a login another process refreshed meanwhile:
+// the API refuses a 401 before it creates anything. When the outcome cannot be
 // known (no response once the request was written, a 5xx, a 3xx, or a 2xx
 // without a task id) the error is submission_unknown, exit 10.
 func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cred credential.Credential, operationID string) (any, []output.Warning, error) {
@@ -56,22 +58,52 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 		id = newOperationID()
 	}
 	origin := credential.Origin(base)
-	fingerprint, verified := cred.Identity(origin)
-	ident := operations.Identity{
-		Resource:              c.Name(),
-		Endpoint:              c.HTTPPath,
-		APIOrigin:             origin,
-		CredentialFingerprint: fingerprint,
-		CredentialVerified:    verified,
-		PayloadFingerprint:    payloadFingerprint(call),
+	identity := func(cred credential.Credential) operations.Identity {
+		fingerprint, verified := cred.Identity(origin)
+		return operations.Identity{
+			Resource:              c.Name(),
+			Endpoint:              c.HTTPPath,
+			APIOrigin:             origin,
+			CredentialFingerprint: fingerprint,
+			CredentialVerified:    verified,
+			PayloadFingerprint:    payloadFingerprint(call),
+		}
 	}
-
-	rec, existing, err := store.Begin(id, ident)
-	if err != nil {
+	// cred is what the run would send, not yet refreshed when the source is
+	// a credential.Peeker. The journal decides an --operation-id first,
+	// matching cred, as Begin would: one it holds is replayed or refused
+	// from its record (a request that differs, an id sharing its file, a
+	// record it cannot read) with nothing sent, not even a token refresh.
+	// Only a new operation resolves the credential it is sent with,
+	// refreshed when due, before anything is written: a credential that
+	// fails, for a moment or for good, leaves no record, and the same
+	// --operation-id can be submitted once it works. Begin binds the record
+	// to that credential.
+	localIO := func(err error) error {
 		if e, ok := errors.AsType[*output.Error](err); ok && e.Code == output.CodeLocalIO {
 			e.Message += "; nothing was submitted"
 		}
-		return nil, nil, err
+		return err
+	}
+	if operationID != "" {
+		old, err := store.Find(id, identity(cred))
+		if err != nil {
+			return nil, nil, localIO(err)
+		}
+		if old != nil {
+			return replay(old)
+		}
+	}
+	// Only an OAuth login can have changed for sending (a refresh); a static
+	// key keeps the value read first, which the journal was matched with.
+	if _, peeked := x.Credentials.(credential.Peeker); peeked && cred.Kind == credential.OAuth {
+		if cred, err = x.Credential(ctx); err != nil {
+			return nil, nil, err
+		}
+	}
+	rec, existing, err := store.Begin(id, identity(cred))
+	if err != nil {
+		return nil, nil, localIO(err)
 	}
 	if existing {
 		return replay(rec)

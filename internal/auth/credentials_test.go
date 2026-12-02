@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -466,6 +467,80 @@ func writeFile(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A logout of the whole file removes only the logins it read (and so could
+// revoke); a login saved after that read stays, however the read went.
+func TestDeleteLoginsKeepsWhatItDidNotRead(t *testing.T) {
+	const corrupt = `{"profiles":`
+	legacyKey := `{"auth_version":1,"active_profile":"default","profiles":{"default":{"kind":"api_key","api_key":"msy_legacy_key_0000000"}}}`
+	cases := map[string]struct {
+		before      func(t *testing.T, s *Store) // the file as the logout reads it
+		after       func(t *testing.T, s *Store) // what another process does next
+		wantDeleted bool
+		wantKept    []string
+	}{
+		"no file, then a new login": {
+			func(*testing.T, *Store) {},
+			func(t *testing.T, s *Store) { save(t, s, "new", "msy_new_key_000000000") },
+			false, []string{"new"},
+		},
+		"unreadable, then a new login in its place": {
+			func(t *testing.T, s *Store) { writeFile(t, s.Path, corrupt) },
+			func(t *testing.T, s *Store) {
+				if err := os.Remove(s.Path); err != nil {
+					t.Fatal(err)
+				}
+				save(t, s, "new", "msy_new_key_000000000")
+			},
+			false, []string{"new"},
+		},
+		"unreadable, and still": {
+			func(t *testing.T, s *Store) { writeFile(t, s.Path, corrupt) },
+			func(*testing.T, *Store) {},
+			true, nil,
+		},
+		"read from the pre-0.8 file": {
+			func(t *testing.T, s *Store) { writeFile(t, legacyPath(s.Path), legacyKey) },
+			func(*testing.T, *Store) {},
+			true, nil,
+		},
+		"a pre-0.8 key the first write moved over, and a new login": {
+			func(t *testing.T, s *Store) { writeFile(t, legacyPath(s.Path), legacyKey) },
+			func(t *testing.T, s *Store) { save(t, s, "fresh", "msy_fresh_key_00000000") },
+			false, []string{"fresh"},
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			getenv, _ := testEnv(t)
+			s := testStore(t, getenv, "")
+			c.before(t, s)
+			read, readErr := s.Read()
+			c.after(t, s)
+			deleted, kept, err := s.DeleteLogins(t.Context(), read, readErr != nil)
+			if err != nil || deleted != c.wantDeleted || !slices.Equal(kept, c.wantKept) {
+				t.Fatalf("DeleteLogins = %v, %v, %v; want deleted %v, kept %v", deleted, kept, err, c.wantDeleted, c.wantKept)
+			}
+			f, err := s.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := f.ProfileNames(); !slices.Equal(got, append([]string{}, c.wantKept...)) {
+				t.Errorf("profiles left %v, want %v", got, c.wantKept)
+			}
+			if _, err := os.Stat(legacyPath(s.Path)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the pre-0.8 file is still there (err %v)", err)
+			}
+		})
+	}
+}
+
+func save(t *testing.T, s *Store, name, key string) {
+	t.Helper()
+	if _, err := s.SaveProfile(t.Context(), name, Profile{Kind: KindAPIKey, APIKey: key}); err != nil {
 		t.Fatal(err)
 	}
 }
