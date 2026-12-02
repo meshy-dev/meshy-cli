@@ -14,8 +14,8 @@ import (
 // sent but indented by two spaces, and returns the file's real path and
 // size. It never overwrites, and the file must land inside workspace (when
 // set) or else inside the directory target names; missing directories on
-// the way are created. Only the owner may read the file: the body can hold
-// signed download links.
+// the way are created. The file is created with mode 0600, less the umask,
+// as 0.8.8 created it: the body can hold signed download links.
 func SaveJSON(target, workspace string, body []byte, label string) (string, int, error) {
 	abs, err := Abs(target)
 	if err != nil {
