@@ -179,7 +179,7 @@ func TestInvalidGrantMarksTheLoginAndIsNotSentAgain(t *testing.T) {
 		// A non-production site: the way back names the site to set first,
 		// and no command runs as it is.
 		if !ok || e.Code != output.CodeAuth || e.ExitCode() != 3 || e.Recovery == nil || e.Recovery.Action != "login" || e.Recovery.Command != "" ||
-			!strings.HasPrefix(e.Hint, "Set MESHY_BASE_URL_V2 to the site this login came from, then run: meshy auth login") {
+			!strings.HasPrefix(e.Hint, "With MESHY_BASE_URL_V2 pointing at the site this login came from, run: meshy auth login") {
 			t.Fatalf("attempt %d: %v (hint %q); want auth with a login recovery naming the site to set", attempt, err, e.Hint)
 		}
 		mark, _ := e.Details.(map[string]any)["needs_login"].(*NeedsLogin)

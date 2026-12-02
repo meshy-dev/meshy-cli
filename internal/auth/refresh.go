@@ -141,7 +141,7 @@ func (r *Resolver) relogin(siteBase, name string, p *Profile) (command, hint str
 		quote = ", with the profile name quoted for your shell"
 	}
 	if !r.prodFile(siteBase) {
-		return "", fmt.Sprintf("Set %s to the site this login came from, then run: %s%s  (or export MESHY_API_KEY)", BaseURLEnv, login, quote)
+		return "", fmt.Sprintf("With %s pointing at the site this login came from, run: %s%s  (or export MESHY_API_KEY)", BaseURLEnv, login, quote)
 	}
 	region := RegionGlobal
 	if p.Region == string(RegionCN) {

@@ -531,7 +531,7 @@ func TestAuthLogoutOfALoginOfUnknownOrigin(t *testing.T) {
 		msg, _ = warnings[0].(map[string]any)["message"].(string)
 	}
 	if _, _, _, revocations, _ := srv.Counts(); r.code != 0 || revocations != 0 || result(env)["status"] != "removed" ||
-		!strings.Contains(msg, "on the site it came from") || !strings.Contains(msg, "To use it again: Set MESHY_BASE_URL_V2") {
+		!strings.Contains(msg, "on the site it came from") || !strings.Contains(msg, "To use it again: With MESHY_BASE_URL_V2 pointing at the site this login came from") {
 		t.Errorf("exit %d, %d revocations, envelope %v", r.code, revocations, env)
 	}
 }
