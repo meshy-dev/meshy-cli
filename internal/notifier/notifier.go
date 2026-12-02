@@ -34,21 +34,25 @@ const (
 	registry = "https://registry.npmjs.org"
 	ttl      = 24 * time.Hour
 	timeout  = 10 * time.Second
-	file     = "update-state.json"
 )
 
 // ciVars are environment variables a CI system sets: no person is watching.
 var ciVars = []string{"CI", "GITHUB_ACTIONS", "BUILD_NUMBER", "RUN_ID"}
 
-// packages are the npm packages the CLI ships as: meshy-cli and its alias
-// @meshy-ai/cli carry the same binary, and npm will not relink a bin that
-// the other one owns, so the upgrade names the one installed.
-var packages = map[string]bool{"meshy-cli": true, "@meshy-ai/cli": true}
+// packages are the npm packages the CLI ships as, each with its cache file:
+// meshy-cli and its alias @meshy-ai/cli carry the same binary, and npm will
+// not relink a bin that the other one owns, so the upgrade names the one
+// installed. A release may reach one package before the other, so each
+// keeps the version and the time of its own last check.
+var packages = map[string]string{
+	"meshy-cli":     "update-state-meshy-cli.json",
+	"@meshy-ai/cli": "update-state-meshy-ai-cli.json",
+}
 
 // Package is the npm package this binary was run from, or "" when it was
 // not run by the npm launcher.
 func Package(getenv func(string) string) string {
-	if pkg := getenv(PackageEnv); packages[pkg] {
+	if pkg := getenv(PackageEnv); packages[pkg] != "" {
 		return pkg
 	}
 	return ""
@@ -68,7 +72,7 @@ func Off(getenv func(string) string) bool {
 	return false
 }
 
-// state is the cache file in the configuration directory, so that
+// state is a package's cache file in the configuration directory, so that
 // MESHY_CONFIG_DIR isolates it as it does the credentials.
 type state struct {
 	// Latest is the version the latest dist-tag named at the last answer.
@@ -78,9 +82,9 @@ type state struct {
 	CheckedAt int64 `json:"checked_at"`
 }
 
-func read(dir string) state {
+func read(dir, pkg string) state {
 	var s state
-	if b, err := os.ReadFile(filepath.Join(dir, file)); err == nil {
+	if b, err := os.ReadFile(filepath.Join(dir, packages[pkg])); err == nil {
 		_ = json.Unmarshal(b, &s) // a damaged file reads as empty: asked again
 	}
 	return s
@@ -89,17 +93,17 @@ func read(dir string) state {
 // Notice is the line to show, from the cache alone, or "" when no newer
 // release is known.
 func Notice(dir, pkg, current string) string {
-	latest := read(dir).Latest
+	latest := read(dir, pkg).Latest
 	if !newer(latest, current) {
 		return ""
 	}
 	return fmt.Sprintf("%s %s available (current %s), run: npm install -g %s@latest", pkg, latest, current, pkg)
 }
 
-// Stale reports whether the cache is due for a refresh: missing, older
+// Stale reports whether pkg's cache is due for a refresh: missing, older
 // than a day, or dated in the future.
-func Stale(dir string, now time.Time) bool {
-	at := read(dir).CheckedAt
+func Stale(dir, pkg string, now time.Time) bool {
+	at := read(dir, pkg).CheckedAt
 	checked := time.UnixMilli(at)
 	return at == 0 || checked.After(now) || now.Sub(checked) >= ttl
 }
@@ -132,15 +136,15 @@ func newer(latest, current string) bool {
 // no answer, keeping the version known before, so an offline machine asks
 // once a day rather than on every command.
 func Refresh(ctx context.Context, getenv func(string) string, dir, pkg string) error {
-	if !packages[pkg] {
+	if packages[pkg] == "" {
 		return fmt.Errorf("not a package of this CLI: %q", pkg)
 	}
-	s := read(dir)
+	s := read(dir, pkg)
 	if v, err := fetch(ctx, getenv, pkg); err == nil {
 		s.Latest = v
 	}
 	s.CheckedAt = time.Now().UnixMilli()
-	return write(dir, s)
+	return write(dir, packages[pkg], s)
 }
 
 func fetch(ctx context.Context, getenv func(string) string, pkg string) (string, error) {
@@ -176,7 +180,7 @@ func fetch(ctx context.Context, getenv func(string) string, pkg string) (string,
 }
 
 // write replaces the cache file whole: a reader never sees half of it.
-func write(dir string, s state) error {
+func write(dir, file string, s state) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

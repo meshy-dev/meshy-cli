@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,15 +18,20 @@ import (
 // replace it.
 var startRefresh = notifier.Start
 
-// localCommands start no update check: they send no request, or, like
-// doctor --check-api, only read what a diagnosis needs (0.8 skipped doctor
-// too).
+// localCommands start no update check: they call no API command. A group
+// name covers every command in it. schema and operations work on this
+// machine alone; auth stores, shows and removes logins (signing in and a
+// revocation reach the sign-in server, never the API); doctor, even with
+// --check-api, only reads what a diagnosis needs, and inspect, mesh and
+// slicer work on local files (0.8 skipped those four too).
 var localCommands = map[string]bool{
-	"schema":          true,
-	"operations list": true,
-	"operations show": true,
-	"auth status":     true,
-	"doctor":          true,
+	"schema":     true,
+	"operations": true,
+	"auth":       true,
+	"doctor":     true,
+	"inspect":    true,
+	"mesh":       true,
+	"slicer":     true,
 }
 
 // noticeUpdate follows a run's envelope, for a person at a terminal (stdin,
@@ -35,12 +41,12 @@ var localCommands = map[string]bool{
 // background. Nothing happens when any stream is not a terminal (an agent
 // or a script), for a binary npm did not launch, with --no-update-check or
 // its environment variable, in CI, or after help and --version, which
-// print no envelope; and no refresh starts from a command that sends no
-// request.
+// print no envelope; and a refresh only follows a command that calls the
+// API.
 func (inv *Invocation) noticeUpdate(found *cobra.Command, failed bool) {
 	pkg := notifier.Package(inv.Getenv)
 	if pkg == "" || !(inv.stdinIsTerminal && inv.stdoutIsTerminal && inv.stderrIsTerminal) ||
-		inv.Globals.NoUpdateCheck || slices.Contains(inv.args, "--no-update-check") ||
+		inv.Globals.NoUpdateCheck || slices.ContainsFunc(inv.args, optsOut) ||
 		notifier.Off(inv.Getenv) || !(inv.started || failed) {
 		return
 	}
@@ -51,16 +57,32 @@ func (inv *Invocation) noticeUpdate(found *cobra.Command, failed bool) {
 	if line := notifier.Notice(dir, pkg, version.Version); line != "" {
 		fmt.Fprintln(inv.Stderr, line)
 	}
-	if inv.started && !sendsNothing(found) && notifier.Stale(dir, time.Now()) {
+	if inv.started && !sendsNothing(found) && notifier.Stale(dir, pkg, time.Now()) {
 		if err := startRefresh(pkg); err != nil {
 			inv.Log.Debug("update check not started", "error", err)
 		}
 	}
 }
 
+// optsOut reports whether an argument turns the notice off. Flag parsing
+// stops at a bad flag, and the run then fails before the flags after it are
+// read; one of them may still be --no-update-check (or =true).
+func optsOut(arg string) bool {
+	v, ok := strings.CutPrefix(arg, "--no-update-check")
+	if !ok {
+		return false
+	}
+	if v == "" {
+		return true
+	}
+	on, err := strconv.ParseBool(strings.TrimPrefix(v, "="))
+	return strings.HasPrefix(v, "=") && err == nil && on
+}
+
 // sendsNothing reports whether c is a local command or was given --dry-run.
 func sendsNothing(c *cobra.Command) bool {
-	if localCommands[strings.TrimPrefix(c.CommandPath(), rootName+" ")] {
+	path := strings.Fields(strings.TrimPrefix(c.CommandPath(), rootName))
+	if len(path) > 0 && localCommands[path[0]] {
 		return true
 	}
 	f := c.Flags().Lookup(flagDryRun)

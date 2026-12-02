@@ -1,25 +1,105 @@
 package notifier
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
 
-// TestMain makes a refresh child started from this test binary exit at
-// once, so that a Start that runs it anyway shows as a failed test rather
-// than a test binary that runs itself again.
+// parentEnv makes this test binary, copied as meshy, start the refresh of
+// the package it names and exit (TestStartOutlivesItsParent).
+const parentEnv = "MESHY_NOTIFIER_TEST_PARENT"
+
+// TestMain runs this test binary as the two processes Start involves, never
+// the tests: a refresh child, which refreshes the cache and notes whether
+// it is detached, and the parent of TestStartOutlivesItsParent. A refresh
+// child started some other way does the same and exits, so even a Start
+// that ran it would not make the test binary run itself again.
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == RefreshCommand {
+	if len(os.Args) > 2 && os.Args[1] == RefreshCommand {
+		if dir := os.Getenv("MESHY_CONFIG_DIR"); dir != "" {
+			_ = os.WriteFile(filepath.Join(dir, "detached"), fmt.Appendf(nil, "%v", childDetached()), 0o600)
+			_ = Refresh(context.Background(), os.Getenv, dir, os.Args[2])
+		}
+		os.Exit(0)
+	}
+	if pkg := os.Getenv(parentEnv); pkg != "" {
+		prepareParent()
+		if err := Start(pkg); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
+}
+
+// Start's child outlives the process that started it and is detached from
+// it: the parent, this test binary copied as meshy, exits while the child's
+// request to the registry is still unanswered, and the child then caches
+// the answer. The child holds none of the parent's streams, or the parent's
+// run would not end; it leads a session of its own (Unix) or has no console
+// although its parent has one (Windows).
+func TestStartOutlivesItsParent(t *testing.T) {
+	answer := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-answer
+		io.WriteString(w, `{"version":"7.7.7"}`)
+	}))
+	defer srv.Close()
+	defer close(answer)
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "meshy"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	meshy := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(meshy, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	parent := exec.CommandContext(t.Context(), meshy)
+	parent.Env = append(os.Environ(), parentEnv+"=@meshy-ai/cli", "MESHY_CONFIG_DIR="+dir, RegistryEnv+"="+srv.URL)
+	var out bytes.Buffer
+	parent.Stdout, parent.Stderr = &out, &out
+	ran := make(chan error, 1)
+	go func() { ran <- parent.Run() }()
+	select {
+	case err := <-ran:
+		if err != nil {
+			t.Fatalf("parent: %v\n%s", err, out.String())
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("the parent's run did not end while its child waited: the child holds its streams")
+	}
+
+	answer <- struct{}{}
+	for deadline := time.Now().Add(time.Minute); read(dir, "@meshy-ai/cli").Latest != "7.7.7"; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the child cached no answer after its parent exited")
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "detached")); string(got) != "true" {
+		t.Errorf("child detached: %q, want true", got)
+	}
 }
 
 // Start runs only the meshy binary: run from any other, the child would be
@@ -54,9 +134,15 @@ func TestNewer(t *testing.T) {
 	}
 }
 
-func writeState(t *testing.T, dir, body string) {
+// The cache files of the two packages.
+const (
+	mainFile  = "update-state-meshy-cli.json"
+	aliasFile = "update-state-meshy-ai-cli.json"
+)
+
+func writeState(t *testing.T, dir, file, body string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, "update-state.json"), []byte(body), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -66,16 +152,22 @@ func TestNotice(t *testing.T) {
 	if got := Notice(dir, "meshy-cli", "1.0.0"); got != "" {
 		t.Errorf("no cache: %q", got)
 	}
-	writeState(t, dir, `{"latest_version":"1.2.0","checked_at":1}`)
+	writeState(t, dir, mainFile, `{"latest_version":"1.2.0","checked_at":1}`)
 	want := "meshy-cli 1.2.0 available (current 1.0.0), run: npm install -g meshy-cli@latest"
 	if got := Notice(dir, "meshy-cli", "1.0.0"); got != want {
 		t.Errorf("Notice = %q, want %q", got, want)
 	}
-	if got := Notice(dir, "@meshy-ai/cli", "1.0.0"); got != "@meshy-ai/cli 1.2.0 available (current 1.0.0), run: npm install -g @meshy-ai/cli@latest" {
-		t.Errorf("Notice = %q", got)
-	}
 	if got := Notice(dir, "meshy-cli", "1.2.0"); got != "" {
 		t.Errorf("up to date: %q", got)
+	}
+	// The alias knows only what its own registry entry said: a release
+	// may reach meshy-cli first.
+	if got := Notice(dir, "@meshy-ai/cli", "1.0.0"); got != "" {
+		t.Errorf("the alias read meshy-cli's cache: %q", got)
+	}
+	writeState(t, dir, aliasFile, `{"latest_version":"1.1.0","checked_at":1}`)
+	if got := Notice(dir, "@meshy-ai/cli", "1.0.0"); got != "@meshy-ai/cli 1.1.0 available (current 1.0.0), run: npm install -g @meshy-ai/cli@latest" {
+		t.Errorf("Notice = %q", got)
 	}
 }
 
@@ -93,10 +185,14 @@ func TestStale(t *testing.T) {
 	} {
 		dir := t.TempDir()
 		if c.body != "" {
-			writeState(t, dir, c.body)
+			writeState(t, dir, mainFile, c.body)
 		}
-		if got := Stale(dir, now); got != c.want {
+		if got := Stale(dir, "meshy-cli", now); got != c.want {
 			t.Errorf("%s: Stale = %v, want %v", name, got, c.want)
+		}
+		// The alias's check is its own.
+		if got := Stale(dir, "@meshy-ai/cli", now); !got {
+			t.Errorf("%s: the alias is not due although it never checked", name)
 		}
 	}
 }
@@ -122,19 +218,25 @@ func TestRefresh(t *testing.T) {
 	if err := Refresh(t.Context(), getenv, dir, "@meshy-ai/cli"); err != nil {
 		t.Fatal(err)
 	}
-	s := read(dir)
+	s := read(dir, "@meshy-ai/cli")
 	if s.Latest != "1.2.3" || s.CheckedAt < before {
 		t.Errorf("cache %+v", s)
+	}
+	if _, err := os.Stat(filepath.Join(dir, aliasFile)); err != nil {
+		t.Errorf("the alias's cache: %v", err)
 	}
 
 	// No answer: the attempt is recorded, the known version kept.
 	status = http.StatusInternalServerError
-	writeState(t, dir, `{"latest_version":"1.2.0","checked_at":1}`)
+	writeState(t, dir, mainFile, `{"latest_version":"1.2.0","checked_at":1}`)
 	if err := Refresh(t.Context(), getenv, dir, "meshy-cli"); err != nil {
 		t.Fatal(err)
 	}
-	if s := read(dir); s.Latest != "1.2.0" || s.CheckedAt < before {
+	if s := read(dir, "meshy-cli"); s.Latest != "1.2.0" || s.CheckedAt < before {
 		t.Errorf("after a 500: cache %+v", s)
+	}
+	if s := read(dir, "@meshy-ai/cli"); s.Latest != "1.2.3" {
+		t.Errorf("meshy-cli's refresh changed the alias's cache: %+v", s)
 	}
 	want := []string{"/@meshy-ai%2Fcli/latest", "/meshy-cli/latest"}
 	if len(paths) != 2 || paths[0] != want[0] || paths[1] != want[1] {
@@ -146,15 +248,15 @@ func TestRefresh(t *testing.T) {
 	if err := Refresh(t.Context(), getenv, other, "left-pad"); err == nil {
 		t.Error("Refresh of another package: no error")
 	}
-	if _, err := os.Stat(filepath.Join(other, "update-state.json")); !os.IsNotExist(err) {
-		t.Errorf("cache written for another package: %v", err)
+	if entries, _ := os.ReadDir(other); len(entries) != 0 {
+		t.Errorf("cache written for another package: %d files", len(entries))
 	}
 	if len(paths) != 2 {
 		t.Errorf("asked %v", paths)
 	}
 	entries, _ := os.ReadDir(dir)
-	if len(entries) != 1 {
-		t.Errorf("left %d files in the configuration directory, want the cache alone", len(entries))
+	if len(entries) != 2 {
+		t.Errorf("left %d files in the configuration directory, want the two caches alone", len(entries))
 	}
 }
 

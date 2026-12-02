@@ -27,7 +27,7 @@ func noticeEnv(t *testing.T, checked time.Duration) map[string]string {
 	t.Cleanup(func() { version.Version = saved })
 	dir := t.TempDir()
 	body := fmt.Sprintf(`{"latest_version":"1.2.0","checked_at":%d}`, time.Now().Add(-checked).UnixMilli())
-	if err := os.WriteFile(filepath.Join(dir, "update-state.json"), []byte(body), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "update-state-meshy-cli.json"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return map[string]string{
@@ -71,12 +71,17 @@ func TestUpdateNotice(t *testing.T) {
 		"stdin piped":                        {checked: stale, piped: "stdin", args: []string{"balance", "get"}},
 		"stdout piped":                       {checked: stale, piped: "stdout", args: []string{"balance", "get"}},
 		"stderr piped":                       {checked: stale, piped: "stderr", args: []string{"balance", "get"}},
-		"a command that sends nothing":       {checked: stale, args: []string{"schema"}, notice: true},
+		"schema":                             {checked: stale, args: []string{"schema"}, notice: true},
+		"operations resolve":                 {checked: stale, args: []string{"operations", "resolve", "op_x", "--not-created"}, notice: true},
+		"auth login --with-key":              {checked: stale, args: []string{"auth", "login", "--with-key", "msy_test_key"}, notice: true},
+		"auth status":                        {checked: stale, args: []string{"auth", "status"}, notice: true},
 		"--dry-run":                          {checked: stale, args: []string{"balance", "get", "--dry-run"}, notice: true},
 		"an unknown flag":                    {checked: stale, args: []string{"balance", "get", "--nope"}, notice: true},
 		"--no-update-check":                  {checked: stale, args: []string{"balance", "get", "--no-update-check"}},
 		"--no-update-check=true":             {checked: stale, args: []string{"balance", "get", "--no-update-check=true"}},
 		"--no-update-check after a bad flag": {checked: stale, args: []string{"balance", "get", "--nope", "--no-update-check"}},
+		"=true after a bad flag":             {checked: stale, args: []string{"balance", "get", "--nope", "--no-update-check=true"}},
+		"=false after a bad flag":            {checked: stale, args: []string{"balance", "get", "--nope", "--no-update-check=false"}, notice: true},
 		"MESHY_CLI_NO_UPDATE_NOTIFIER":       {checked: stale, env: map[string]string{"MESHY_CLI_NO_UPDATE_NOTIFIER": "1"}, args: []string{"balance", "get"}},
 		"CI":                                 {checked: stale, env: map[string]string{"CI": "true"}, args: []string{"balance", "get"}},
 		"not run by the npm launcher":        {checked: stale, env: map[string]string{"MESHY_CLI_NPM_PACKAGE": ""}, args: []string{"balance", "get"}},
@@ -125,7 +130,7 @@ func TestUpdateRefreshCommand(t *testing.T) {
 	if len(asked) != 1 || asked[0] != "/meshy-cli/latest" {
 		t.Errorf("asked %v", asked)
 	}
-	b, _ := os.ReadFile(filepath.Join(env["MESHY_CONFIG_DIR"], "update-state.json"))
+	b, _ := os.ReadFile(filepath.Join(env["MESHY_CONFIG_DIR"], "update-state-meshy-cli.json"))
 	if !strings.Contains(string(b), `"latest_version":"1.3.0"`) {
 		t.Errorf("cache %s", b)
 	}
