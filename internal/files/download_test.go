@@ -942,3 +942,26 @@ func TestDownloadRefusesACorrectedNameSpelledAnotherWay(t *testing.T) {
 		t.Fatalf("error %#v", err)
 	}
 }
+
+// A transfer that fails while the sidecar's own path is taken keeps the
+// sidecar's choose_path, with the transfer's error and status.
+func TestPartialFailureKeepsTheSidecarsRecovery(t *testing.T) {
+	h := newFileHost(t)
+	h.set("/o/model.glb", served{body: glbBody})
+	h.set("/o/preview.png", served{contentType: "image/png", body: pngBytes(t)})
+	dir := outDir(t)
+	if _, _, err := Download(t.Context(), Request{Task: h.task(glbOnly), Output: dir}); err != nil {
+		t.Fatal(err)
+	}
+	old := writeSidecarFile
+	t.Cleanup(func() { writeSidecarFile = old })
+	writeSidecarFile = func(path string, _ []byte, _ bool) (bool, error) {
+		return false, &output.Error{Code: output.CodeLocalIO, Message: path + " is taken", Recovery: &output.Recovery{Action: "choose_path"}}
+	}
+	h.set("/o/preview.png", served{status: http.StatusServiceUnavailable})
+	_, _, err := Download(t.Context(), Request{Task: h.task(glbOnly), Output: dir, Rerun: "again"})
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok || e.HTTPStatus != 503 || e.Recovery == nil || e.Recovery.Action != "choose_path" {
+		t.Fatalf("error %#v, want the 503 with choose_path", err)
+	}
+}

@@ -191,6 +191,11 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 			more, err := p.writeSidecar(r.Task, d.Files)
 			warnings = append(warnings, more...)
 			if err != nil {
+				// A sidecar refused because its path is taken says so;
+				// the same download would stop there again.
+				if se, ok := errors.AsType[*output.Error](err); ok && se.Recovery != nil {
+					e.Recovery = se.Recovery
+				}
 				unrecorded(&e, err)
 			} else {
 				d.MetadataPath = &p.sidecar
