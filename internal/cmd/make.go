@@ -156,7 +156,8 @@ func newMakeCommand() *cobra.Command {
 			"runs one textured image-to-3d task. Each step is created once and waited for; -o saves the last\n" +
 			"task's files. To compose anything else, use the API commands (meshy schema lists them).\n\n" +
 			"Billing: may spend credits; --dry-run shows each request and the estimate and sends nothing,\n" +
-			"and --max-credits refuses a run whose estimate is higher. A create is never sent again.\n\n" +
+			"and --max-credits refuses a run whose estimate is higher. A create whose outcome is unknown,\n" +
+			"or that may have taken effect, is never sent again.\n\n" +
 			"When a step fails or the wait ends early, the tasks already created keep running and stay\n" +
 			"in the result (executed), with resume: the create that continues the chain once its input\n" +
 			"task SUCCEEDED. Running make again starts a new chain and pays again.\n\n" +
@@ -323,6 +324,15 @@ func runMake(ctx context.Context, inv *Invocation, cat *catalog.Catalog, x *exec
 		}
 		e.Result = res
 		e.Warnings = append(warnings, e.Warnings...)
+		if inv.Format == output.Pretty && res.Resume != nil {
+			// Pretty prints no result: the command that continues the chain
+			// is a hint line of its own, after the error's own hint.
+			more := fmt.Sprintf("once task %s SUCCEEDED, continue with: %s", res.TaskID, *res.Resume)
+			if e.Hint != "" {
+				more = e.Hint + "\nhint: " + more
+			}
+			e.Hint = more
+		}
 		return nil, nil, e
 	}
 
@@ -339,9 +349,10 @@ func runMake(ctx context.Context, inv *Invocation, cat *catalog.Catalog, x *exec
 		var o exec.Options
 		if i == 0 && save != nil {
 			// A path that would be refused once the tasks are paid for is
-			// refused before the first create.
+			// refused before the first create. Every route ends in a task
+			// asked for GLB only.
 			out := save.output
-			o.BeforeSubmit = func() error { return files.Preflight(out, inv.Globals.Workspace) }
+			o.BeforeSubmit = func() error { return files.PreflightModel(out, inv.Globals.Workspace, "glb") }
 		}
 		r, more, err := x.Run(ctx, c, req, o)
 		warnings = append(warnings, more...)
@@ -368,9 +379,13 @@ func runMake(ctx context.Context, inv *Invocation, cat *catalog.Catalog, x *exec
 				res.Executed = append(res.Executed, makeExecuted{Step: i + 1, Command: s.command(), Action: s.action,
 					OperationID: sub.OperationID, State: sub.State, TaskID: sub.TaskID})
 				res.PendingSteps = res.PendingSteps[1:]
-				res.Resume, res.Submission, res.Task, res.Wait, res.Downloads, res.TaskID, res.Next = nil, &sub, nil, nil, nil, "", nil
+				res.Resume = nil
+				// The last task make created stays the one reported until
+				// this step has a task id of its own.
 				if sub.TaskID != nil {
-					res.TaskID, res.Next = *sub.TaskID, nextFor(*sub.TaskID)
+					res.TaskID, res.Submission, res.Task, res.Wait, res.Downloads, res.Next = *sub.TaskID, &sub, nil, nil, nil, nextFor(*sub.TaskID)
+				} else if i == 0 {
+					res.Submission = &sub
 				}
 			}
 			return fail(err)

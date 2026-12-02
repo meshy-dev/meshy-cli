@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +30,9 @@ type makeServer struct {
 	mu      sync.Mutex
 	creates map[string]reply  // preview, refine, image → the create's reply
 	tasks   map[string]string // task id → the task GET returns
+	// goneAfter is a task id: once a GET of it is answered, the server
+	// takes no new connection, so the next create is never sent.
+	goneAfter string
 }
 
 func newMakeServer(t *testing.T) *makeServer {
@@ -51,11 +55,16 @@ func newMakeServer(t *testing.T) *makeServer {
 		case r.Method == http.MethodPost && r.URL.Path == "/openapi/v2/image-to-3d":
 			step, id = "image", imageTaskID
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/openapi/v2/tasks/"):
-			task, ok := s.tasks[strings.TrimPrefix(r.URL.Path, "/openapi/v2/tasks/")]
+			id := strings.TrimPrefix(r.URL.Path, "/openapi/v2/tasks/")
+			task, ok := s.tasks[id]
 			if !ok {
 				w.WriteHeader(http.StatusNotFound)
 				io.WriteString(w, `{"type":"not_found","code":"task_not_found","message":"no such task","doc_url":null}`)
 				return
+			}
+			if id == s.goneAfter {
+				w.Header().Set("Connection", "close")
+				s.api.srv.Listener.Close()
 			}
 			io.WriteString(w, task)
 			return
@@ -262,6 +271,8 @@ func TestMakeRefusesBeforeSending(t *testing.T) {
 	env := s.env(t)
 	taken := filepath.Join(t.TempDir(), "taken.glb")
 	os.WriteFile(taken, nil, 0o644)
+	holdsModel := t.TempDir()
+	os.WriteFile(filepath.Join(holdsModel, "model.glb"), nil, 0o644)
 	cases := map[string]struct {
 		args []string
 		code int
@@ -275,7 +286,20 @@ func TestMakeRefusesBeforeSending(t *testing.T) {
 		"an empty prompt":                    {[]string{"  "}, 2, "needs a prompt"},
 		"a negative --timeout":               {[]string{"a fox", "--timeout", "-1"}, 2, "--timeout"},
 		"-o naming a file that exists":       {[]string{"a fox", "-o", taken}, 11, "nothing was submitted"},
+		"-o naming another model format":     {[]string{"a fox", "-o", filepath.Join(t.TempDir(), "fox.fbx")}, 2, "the model comes as .glb"},
+		"-o a directory holding model.glb":   {[]string{"a fox", "-o", holdsModel + string(filepath.Separator)}, 11, "model.glb already exists"},
 		"no argument":                        {nil, 2, "accepts 1 arg"},
+	}
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		// Permission bits stop neither Windows nor root.
+		readOnly := t.TempDir()
+		os.Chmod(readOnly, 0o555)
+		t.Cleanup(func() { os.Chmod(readOnly, 0o755) })
+		cases["-o a directory that takes no file"] = struct {
+			args []string
+			code int
+			want string
+		}{[]string{"a fox", "-o", filepath.Join(readOnly, "out") + string(filepath.Separator)}, 11, "nothing was submitted"}
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -309,30 +333,39 @@ func TestMakeStopsWhereTheChainBreaks(t *testing.T) {
 		creates         int
 		executed        []string // action:state:status
 		pending         []string
-		taskID          any
+		taskID, status  any // the task reported at the top
 		resume          any
+		gone            bool // the server goes away once the preview SUCCEEDED
 	}{
 		"the preview FAILED": {
 			preview: "FAILED", code: 1, errCode: "task_failed", creates: 1,
-			executed: []string{"preview:accepted:FAILED"}, pending: []string{"refine"}, taskID: previewTaskID, resume: nil,
+			executed: []string{"preview:accepted:FAILED"}, pending: []string{"refine"}, taskID: previewTaskID, status: "FAILED", resume: nil,
+		},
+		"the preview was CANCELED": {
+			preview: "CANCELED", code: 1, errCode: "task_failed", creates: 1,
+			executed: []string{"preview:accepted:CANCELED"}, pending: []string{"refine"}, taskID: previewTaskID, status: "CANCELED", resume: nil,
 		},
 		"the preview is still running at --timeout": {
 			preview: "IN_PROGRESS", args: []string{"--timeout", "0"}, code: 8, errCode: "timed_out", creates: 1,
-			executed: []string{"preview:accepted:IN_PROGRESS"}, pending: []string{"refine"}, taskID: previewTaskID, resume: refineCommand,
+			executed: []string{"preview:accepted:IN_PROGRESS"}, pending: []string{"refine"}, taskID: previewTaskID, status: "IN_PROGRESS", resume: refineCommand,
 		},
 		"the refine is refused": {
 			preview: "SUCCEEDED", code: 9, errCode: "credit", creates: 2,
 			refineCreate: &reply{status: 402, body: `{"type":"insufficient_credits","code":"insufficient_credits","message":"no credits","doc_url":null}`},
-			executed:     []string{"preview:accepted:SUCCEEDED", "refine:rejected:"}, pending: []string{"refine"}, taskID: previewTaskID, resume: refineCommand,
+			executed:     []string{"preview:accepted:SUCCEEDED", "refine:rejected:"}, pending: []string{"refine"}, taskID: previewTaskID, status: "SUCCEEDED", resume: refineCommand,
+		},
+		"the refine was never sent": {
+			preview: "SUCCEEDED", gone: true, code: 7, errCode: "network", creates: 1,
+			executed: []string{"preview:accepted:SUCCEEDED"}, pending: []string{"refine"}, taskID: previewTaskID, status: "SUCCEEDED", resume: refineCommand,
 		},
 		"the refine's outcome is unknown": {
 			preview: "SUCCEEDED", code: 10, errCode: "submission_unknown", creates: 2,
 			refineCreate: &reply{status: 502, body: `bad gateway`},
-			executed:     []string{"preview:accepted:SUCCEEDED", "refine:unknown:"}, pending: nil, taskID: nil, resume: nil,
+			executed:     []string{"preview:accepted:SUCCEEDED", "refine:unknown:"}, pending: nil, taskID: previewTaskID, status: "SUCCEEDED", resume: nil,
 		},
 		"the refine FAILED": {
 			preview: "SUCCEEDED", refine: "FAILED", code: 1, errCode: "task_failed", creates: 2,
-			executed: []string{"preview:accepted:SUCCEEDED", "refine:accepted:FAILED"}, pending: nil, taskID: refineTaskID, resume: nil,
+			executed: []string{"preview:accepted:SUCCEEDED", "refine:accepted:FAILED"}, pending: nil, taskID: refineTaskID, status: "FAILED", resume: nil,
 		},
 	}
 	for name, c := range cases {
@@ -344,6 +377,9 @@ func TestMakeStopsWhereTheChainBreaks(t *testing.T) {
 			}
 			if c.refineCreate != nil {
 				s.creates["refine"] = *c.refineCreate
+			}
+			if c.gone {
+				s.goneAfter = previewTaskID
 			}
 			r := runEnv(t, s.env(t), append([]string{"make", "a low-poly fox", "--format", "json"}, c.args...)...)
 			env := r.envelope(t)
@@ -369,8 +405,13 @@ func TestMakeStopsWhereTheChainBreaks(t *testing.T) {
 			if !slices.Equal(pending, c.pending) {
 				t.Errorf("pending_steps %q, want %q", pending, c.pending)
 			}
-			if field(env, "result.task_id") != c.taskID || field(env, "result.resume") != c.resume {
-				t.Errorf("task_id %v, resume %v; want %v, %v", field(env, "result.task_id"), field(env, "result.resume"), c.taskID, c.resume)
+			if field(env, "result.task_id") != c.taskID || field(env, "result.task.status") != c.status || field(env, "result.resume") != c.resume {
+				t.Errorf("task_id %v, task.status %v, resume %v; want %v, %v, %v",
+					field(env, "result.task_id"), field(env, "result.task.status"), field(env, "result.resume"), c.taskID, c.status, c.resume)
+			}
+			// The task reported is the one the submission made.
+			if c.taskID != nil && field(env, "result.submission.task_id") != c.taskID {
+				t.Errorf("submission %v", field(env, "result.submission"))
 			}
 		})
 	}
@@ -425,5 +466,40 @@ func TestMakePrettyShowsTheSteps(t *testing.T) {
 		if !strings.Contains(r.stderr, want) || strings.Contains(r.stdout, want) {
 			t.Errorf("stderr %q, stdout %q; want %q on stderr only", r.stderr, r.stdout, want)
 		}
+	}
+}
+
+// Pretty prints no result, so a run that stops where it can continue says
+// how in a hint line of its own, after the error's own hint.
+func TestMakePrettyShowsResume(t *testing.T) {
+	const creditHintStart = "Out of credits, or this request needs a paid plan"
+	resume := "once task " + previewTaskID + " SUCCEEDED, continue with: meshy text-to-3d create --mode refine --preview-task-id " + previewTaskID
+	for name, c := range map[string]struct {
+		preview string
+		refine  *reply
+		code    int
+		want    []string
+	}{
+		"the preview is still running": {"IN_PROGRESS", nil, 8, []string{
+			"error: task " + previewTaskID + " did not reach a final status", "\nhint: " + resume}},
+		"the refine is refused": {"SUCCEEDED", &reply{status: 402, body: `{"type":"insufficient_credits","code":"insufficient_credits","message":"no credits","doc_url":null}`}, 9, []string{
+			"\nhint: " + creditHintStart, "insufficient_credits\nhint: " + resume}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newMakeServer(t)
+			s.set(previewTaskID, "text-to-3d-preview", c.preview)
+			if c.refine != nil {
+				s.creates["refine"] = *c.refine
+			}
+			r := runEnv(t, s.env(t), "make", "a low-poly fox", "--timeout", "0", "--format", "pretty")
+			if r.code != c.code {
+				t.Fatalf("exit %d\n%s%s", r.code, r.stdout, r.stderr)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(r.stderr, w) {
+					t.Errorf("stderr %q; want %q", r.stderr, w)
+				}
+			}
+		})
 	}
 }

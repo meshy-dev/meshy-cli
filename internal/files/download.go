@@ -669,6 +669,60 @@ func Preflight(outputPath, workspace string) error {
 	return nil
 }
 
+// PreflightModel is Preflight for a create whose task will return its
+// model in one known format: a file path must end in that format, a
+// directory must not hold the model's file already, and the directory (or
+// the nearest one above it that exists) must take a new file.
+func PreflightModel(outputPath, workspace, format string) error {
+	if err := Preflight(outputPath, workspace); err != nil {
+		return err
+	}
+	out, err := filepath.Abs(outputPath)
+	if err != nil {
+		return pathError("resolve", outputPath, err)
+	}
+	dir := out
+	if LooksLikeFile(outputPath) {
+		if ext := extOf(out); !sameFormat(ext, format) {
+			return output.Errorf(output.CodeUsage, "-o %s: the model comes as .%s; give a path ending in .%s, or a directory (nothing was submitted)",
+				outputPath, format, format)
+		}
+		dir = filepath.Dir(out)
+	} else {
+		// The name Assets gives model_urls.<format>.
+		model := filepath.Join(dir, "model."+format)
+		if _, err := os.Lstat(model); err == nil {
+			return &output.Error{
+				Code:     output.CodeLocalIO,
+				Message:  fmt.Sprintf("-o %s: %s already exists, and a new task's files replace nothing; choose another path (nothing was submitted)", outputPath, model),
+				Recovery: &output.Recovery{Action: "choose_path"},
+			}
+		}
+	}
+	for {
+		if _, err := os.Stat(dir); err == nil {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	// Permission bits do not tell on every system (ACLs, read-only
+	// mounts): a file is created and removed.
+	f, err := os.CreateTemp(dir, ".meshy-preflight-*")
+	if err != nil {
+		e := pathError("write in", dir, err)
+		e.Message += " (nothing was submitted)"
+		e.Recovery = &output.Recovery{Action: "choose_path"}
+		return e
+	}
+	name := f.Name()
+	f.Close()
+	return os.Remove(name)
+}
+
 // Listed is one file of meshy download --list.
 type Listed struct {
 	Asset

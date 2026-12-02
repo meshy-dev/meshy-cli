@@ -27,10 +27,13 @@ func TestReliefWarnings(t *testing.T) {
 		"color with one that carries it":     {[]string{"--color-mapping", "--target-formats", "stl", "--target-formats", "glb"}, nil},
 		"color with the default formats":     {[]string{"--color-mapping"}, nil},
 		"formats without color":              {[]string{"--target-formats", "stl"}, nil},
+		"color, depth map only":              {[]string{"--color-mapping", "--target-formats", "stl", "--should-generate-model=false"}, nil},
 		"no base and no depth":               {[]string{"--remove-base", "--carving-depth-mm", "0"}, []string{"empty_model"}},
 		"no base and a depth of 0.0":         {[]string{"--remove-base", "--carving-depth-mm", "0.0"}, []string{"empty_model"}},
 		"no base, no depth, depth map only":  {[]string{"--remove-base", "--carving-depth-mm", "0", "--should-generate-model=false"}, nil},
 		"no base with a depth":               {[]string{"--remove-base", "--carving-depth-mm", "0.5"}, nil},
+		"no depth, the base kept":            {[]string{"--carving-depth-mm", "0"}, nil},
+		"no depth, --remove-base=false":      {[]string{"--remove-base=false", "--carving-depth-mm", "0"}, nil},
 		"both": {
 			[]string{"--remove-base", "--carving-depth-mm", "0", "--color-mapping", "--target-formats", "stl"},
 			[]string{"color_not_in_formats", "empty_model"},
@@ -79,5 +82,12 @@ func TestReliefWarningOnARefusedCreate(t *testing.T) {
 	}
 	if msg := field(env, "warnings").([]any)[0]; !strings.Contains(field(msg, "message").(string), "(stl) carries color") {
 		t.Errorf("message %v", msg)
+	}
+}
+
+// An empty target_formats gets the default GLB, which carries color.
+func TestReliefWarningsEmptyFormats(t *testing.T) {
+	if got := reliefWarnings(map[string]any{"color_mapping": true, "target_formats": []any{}}); got != nil {
+		t.Errorf("warnings %v", got)
 	}
 }

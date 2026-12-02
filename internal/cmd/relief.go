@@ -26,8 +26,11 @@ var colorFormats = []string{"glb", "obj", "fbx", "usdz"}
 
 func reliefWarnings(body map[string]any) []output.Warning {
 	var warnings []output.Warning
-	if body["color_mapping"] == true {
-		if formats, ok := body["target_formats"].([]any); ok && !slices.ContainsFunc(formats, func(f any) bool {
+	// should_generate_model false asks for the depth map alone: no model,
+	// no texture. An empty target_formats gets the default GLB.
+	model := body["should_generate_model"] != false
+	if model && body["color_mapping"] == true {
+		if formats, ok := body["target_formats"].([]any); ok && len(formats) > 0 && !slices.ContainsFunc(formats, func(f any) bool {
 			s, _ := f.(string)
 			return slices.Contains(colorFormats, s)
 		}) {
@@ -42,7 +45,7 @@ func reliefWarnings(body map[string]any) []output.Warning {
 			})
 		}
 	}
-	if body["should_generate_model"] != false && body["remove_base"] == true && isZero(body["carving_depth_mm"]) {
+	if model && body["remove_base"] == true && isZero(body["carving_depth_mm"]) {
 		warnings = append(warnings, output.Warning{
 			Code:    "empty_model",
 			Message: "--carving-depth-mm 0 with --remove-base builds a model with no geometry, and the task is still charged",
