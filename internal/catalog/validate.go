@@ -55,7 +55,7 @@ type Problem struct {
 }
 
 // Validate checks req against the command before anything is sent. It
-// refuses a request with a missing required parameter, a value of the wrong
+// refuses a request with a missing or empty required parameter, a value of the wrong
 // JSON type, or two parameters of an exclusive group; the error is an
 // *output.Error with code usage whose details list every problem. A value
 // outside the known values of an enum is not refused: it comes back as a
@@ -77,6 +77,10 @@ func (c *Command) Validate(req Request) ([]output.Warning, error) {
 			if p.Required {
 				problems = append(problems, Problem{Param: label, Message: "missing; it is required"})
 			}
+			continue
+		}
+		if p.Required && v == "" {
+			problems = append(problems, Problem{Param: label, Message: "empty; it is required"})
 			continue
 		}
 		for _, msg := range checkType(p.Schema, v, "") {

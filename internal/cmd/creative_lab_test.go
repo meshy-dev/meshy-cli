@@ -251,21 +251,26 @@ func TestCreativeLabHelp(t *testing.T) {
 // of file fields (what the task echoes of the request) is not a file.
 func TestCreativeLabAssets(t *testing.T) {
 	for name, c := range map[string]struct {
-		objZip bool
-		task   string
-		want   map[string]string // key → file name
+		objZip   bool
+		task     string
+		want     map[string]string // key → file name
+		objNeeds []string          // the files model_urls.obj needs beside it
 	}{
 		"prototype": {task: `{"id":"t","name":"n","image_url":"https://f/in.png","image_urls":["https://f/concept.png"]}`,
 			want: map[string]string{"image_urls.0": "image_0"}},
-		"keycap build": {task: `{"model_urls":{"glb":"https://f/k.glb","obj_zip":"https://f/k.zip"},"process_image_urls":["https://f/p.png"]}`,
-			want: map[string]string{"model_urls.glb": "model.glb", "model_urls.obj_zip": "model.obj.zip", "process_image_urls.0": "process_image_urls_0"}},
+		"keycap build": {task: `{"model_urls":{"glb":"https://f/k.glb","obj_zip":"https://f/k.zip"},"process_image_urls":{"head_design":"https://f/p.png"}}`,
+			want: map[string]string{"model_urls.glb": "model.glb", "model_urls.obj_zip": "model.obj.zip", "process_image_urls.head_design": "process_image_urls_head_design"}},
 		"lamp build, stl": {task: `{"model_urls":{"lamp_stl":"https://f/l.stl","base_stl":"https://f/b.stl"}}`,
 			want: map[string]string{"model_urls.lamp_stl": "lamp.stl", "model_urls.base_stl": "base.stl"}},
 		"fidget-pixel build": {task: `{"model_urls":{"3mf":"https://f/b.3mf"}}`,
 			want: map[string]string{"model_urls.3mf": "model.3mf"}},
-		"figure build": {task: `{"model_urls":{"glb":"https://f/m.glb"},"texture_image_url":"https://f/ref.png",` +
+		"figure build": {task: `{"model_urls":{"glb":"https://f/m.glb","obj":"https://f/m.obj","mtl":"https://f/m.mtl"},` +
+			`"texture_urls":[{"base_color":"https://f/texture_0.png"}],"texture_image_url":"https://f/ref.png",` +
 			`"thumbnail_url":"https://f/th.png","alpha_thumbnail_url":"https://f/a.png","thumbnail_urls":{"front":"https://f/fr.png"}}`,
-			want: map[string]string{"model_urls.glb": "model.glb", "thumbnail_url": "thumbnail.png", "alpha_thumbnail_url": "thumbnail_alpha.png", "thumbnail_urls.front": "thumbnail_front.png"}},
+			want: map[string]string{"model_urls.glb": "model.glb", "model_urls.obj": "model.obj", "model_urls.mtl": "model.mtl",
+				"texture_urls.0.base_color": "texture_0.png",
+				"thumbnail_url":             "thumbnail.png", "alpha_thumbnail_url": "thumbnail_alpha.png", "thumbnail_urls.front": "thumbnail_front.png"},
+			objNeeds: []string{"model_urls.mtl", "texture_urls.0.base_color"}},
 		"keychain build": {objZip: true, task: `{"model_urls":{"glb":"https://f/m.glb","obj":"https://f/m.zip"}}`,
 			want: map[string]string{"model_urls.glb": "model.glb", "model_urls.obj": "model.obj.zip"}},
 	} {
@@ -276,6 +281,9 @@ func TestCreativeLabAssets(t *testing.T) {
 		got := map[string]string{}
 		for _, a := range assets {
 			got[a.Key] = a.Name
+			if a.Key == "model_urls.obj" && c.objNeeds != nil && !slices.Equal(a.Needs, c.objNeeds) {
+				t.Errorf("%s: model_urls.obj needs %v, want %v", name, a.Needs, c.objNeeds)
+			}
 		}
 		if len(got) != len(c.want) {
 			t.Errorf("%s: files %v, want %v", name, got, c.want)
@@ -307,7 +315,7 @@ func TestCreativeLabPrototypeGetSavesTheImage(t *testing.T) {
 }
 
 // list reads the stage's collection with the paging flags; a create
-// missing a required flag sends nothing.
+// missing a required flag, or giving it empty, sends nothing.
 func TestCreativeLabListAndRequiredFlags(t *testing.T) {
 	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/openapi/creative-lab/keycap/v1/prototype" {
@@ -332,11 +340,23 @@ func TestCreativeLabListAndRequiredFlags(t *testing.T) {
 		{"keycap", "build", "create", "--input-task-id", "p"},
 		{"fidget-pixel", "prototype", "create", "--image-url", "https://example.com/a.png"},
 		{"figure", "build", "create"},
+		{"figure", "prototype", "create"},
+		{"fidget-collapsible", "create"},
+		{"figure", "prototype", "create", "--image-url="},
+		{"figure", "build", "create", "--input-task-id", ""},
+		{"keycap", "build", "create", "--input-task-id", "p", "--candidate-id", ""},
+		{"fidget-pixel", "prototype", "create", "--image-url", "https://example.com/a.png", "--type="},
 	} {
-		before := len(a.requests())
-		r := runEnv(t, env, append(append([]string{"creative-lab"}, args...), "--format", "json")...)
-		if r.code == 0 || len(a.requests()) != before {
-			t.Errorf("%v: exit %d with %d requests sent", args, r.code, len(a.requests())-before)
+		for _, dry := range []bool{false, true} {
+			words := append(append([]string{"creative-lab"}, args...), "--format", "json")
+			if dry {
+				words = append(words, "--dry-run")
+			}
+			before := len(a.requests())
+			r := runEnv(t, env, words...)
+			if r.code != 2 || len(a.requests()) != before {
+				t.Errorf("%v (dry run %v): exit %d with %d requests sent, want exit 2 and none", args, dry, r.code, len(a.requests())-before)
+			}
 		}
 	}
 }
