@@ -4,8 +4,9 @@ package auth
 // refreshes and revokes at the endpoints the API's authorization server
 // metadata (RFC 8414) names, and at no other route: a site whose metadata
 // does not name them offers no sign-in to this CLI, which then points at an
-// API key. Every request is a form (application/x-www-form-urlencoded), as
-// RFC 6749 writes them, and is answered in the RFC 6749 error body.
+// API key. The device, token and revocation requests are forms
+// (application/x-www-form-urlencoded), as RFC 6749 writes them, and are
+// answered in the RFC 6749 error body.
 
 import (
 	"context"

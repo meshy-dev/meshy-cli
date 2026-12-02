@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -263,7 +262,7 @@ func TestCLIProcess(t *testing.T) {
 	if args == "" {
 		return
 	}
-	os.Exit(Execute(context.Background(), Options{Args: strings.Fields(args), Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv}))
+	os.Exit(Execute(t.Context(), Options{Args: strings.Fields(args), Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv}))
 }
 
 // cli is the CLI in a process of its own, in environment e.
@@ -394,7 +393,7 @@ func TestAuthLogoutKeepsALoginSavedMeanwhile(t *testing.T) {
 				s.OnRevoke = func() {
 					once.Do(func() {
 						l := srv.Issue()
-						if _, err := e.store(t).SaveProfile(context.Background(), c.saveAs, auth.Profile{Kind: auth.KindOAuth,
+						if _, err := e.store(t).SaveProfile(t.Context(), c.saveAs, auth.Profile{Kind: auth.KindOAuth,
 							AccessToken: l.AccessToken, RefreshToken: l.RefreshToken, LoginID: "login-new"}); err != nil {
 							t.Error(err)
 						}
@@ -490,7 +489,7 @@ func TestCreateWaitAfterTheLoginWasRemoved(t *testing.T) {
 	var mu sync.Mutex
 	api := http.NewServeMux()
 	api.HandleFunc("POST /openapi/v2/rigging", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := e.store(t).Delete(context.Background()); err != nil {
+		if _, err := e.store(t).Delete(t.Context()); err != nil {
 			t.Error(err)
 		}
 		w.WriteHeader(http.StatusAccepted)

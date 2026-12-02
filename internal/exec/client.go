@@ -79,8 +79,9 @@ func (x *Executor) URL(c Call) (string, error) {
 // The one exception, as in the 0.x releases: an OAuth login answered with
 // a 401 is looked up again, and when another process has refreshed it
 // since this run read it, the call is sent again once with the new token,
-// which the rest of the run then uses. A 401 is answered before the request
-// is acted on, so sending it again cannot repeat a side effect.
+// which the rest of the run then uses. The v2 API authenticates a request
+// before it acts on it, so a 401 means nothing was done and sending it
+// again does not repeat a side effect.
 func (x *Executor) Do(ctx context.Context, cred credential.Credential, c Call) (*Response, error) {
 	cred = x.current(cred)
 	resp, err := x.send(ctx, cred, c)

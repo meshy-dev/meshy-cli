@@ -168,7 +168,8 @@ var plainName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 // sent either when the file could not be written afterwards. The token
 // request is not canceled with the command, only bounded by refreshBudget,
 // and its result is written even when the command is canceled meanwhile,
-// so a Ctrl-C cannot lose a rotated refresh token.
+// so a Ctrl-C does not lose a rotated refresh token (a second one, which
+// stops the process at once, or a kill still can).
 //
 // A refresh token the server refuses as invalid_grant is not sent again:
 // the profile is marked as needing a new login and its tokens are dropped,
