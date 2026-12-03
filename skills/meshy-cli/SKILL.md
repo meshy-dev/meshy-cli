@@ -37,7 +37,8 @@ of a FAILED task is `ok:true`). Fields the server did not send are `null` —
 never treat a `null` `face_count` or `consumed_credits` as 0. `error.code` and
 the exit code (below) are stable; `error.recovery.command`, when present, is a
 command you can run verbatim, once a `<dir>`/`<file>` placeholder in it (download
-recoveries) is replaced with a real path.
+recoveries) is replaced with a real path. The exception is exit 10: its
+`… list   # …` only names the resource to check (see Exit 10 below).
 
 ## One model, one command
 
@@ -72,9 +73,10 @@ meshy <resource> list [--page-size <n>]
   Events (one line per event, last line `event:"outcome"`, which carries the `-o`
   download manifest).
 - **Never re-run a create after exit 10** (`submission_unknown`): the request was
-  sent and the server may have created the task. Run the `error.recovery.command`
-  (`… list`) with the create's credential and reconcile first (see Exit 10 under
-  "When something fails"). Pass `--operation-id <your-id>` to a create so a
+  sent and the server may have created the task. Reconcile first by the Exit 10 steps
+  under "When something fails". `error.recovery.command` (`meshy <resource> list   # …`)
+  only names the resource: do not run it as is or append flags to it, since everything
+  after its `#` is a comment. Pass `--operation-id <your-id>` to a create so a
   repeat of the same request replays the recorded outcome instead of billing again;
   a different key/account, payload or image under the same id is refused (exit 2).
   An OAuth profile without an account id or login id (saved before `login_id` existed)
@@ -291,19 +293,22 @@ Exit codes: `0` ok · `1` task FAILED/CANCELED while waiting, or unclassified ·
   - `list` is newest first, 10 per page: page on with `--page 2`, `--page 3`, … until
     the tasks are older than the operation's `started_at`
     (`meshy operations show <operation-id>`) or the list runs out. Compare
-    `result.items[].created_at` (epoch ms, `--format json`) with `started_at`.
+    `result.items[].created_at` (epoch ms, `--format json`) with `started_at`. A larger
+    `--page-size` covers the range in fewer requests.
   - Found → `meshy operations resolve <operation-id> --task-id <task-id>`.
   - Not found → not proof yet: the server may still be creating it. Check again a few
     minutes after `started_at`, paging the same way. Only if that check also gets past
     `started_at`, or to the end of the list (empty included), without finding it,
     `meshy operations resolve <operation-id> --not-created` (the same `--operation-id`
     then submits once). A failed `list`, pages you could not reach, a task that may
-    have been deleted since (deleted tasks do not show in `list`), or any doubt →
-    leave it unresolved, tell the user, and do not create again.
+    have been deleted since (deleted tasks do not show in `list`), tasks deleted while
+    you paged (later pages shift and can skip it), or any doubt → leave it unresolved,
+    tell the user, and do not create again.
   - A replay that says the operation is `started` is the same case (the earlier process
     was killed mid-request).
 - A `FAILED` task → relay `result.task.task_error.message` verbatim; do not guess a cause.
-- Any error may carry `error.recovery.command` — prefer it over improvising.
+- Any error may carry `error.recovery.command` — prefer it over improvising, except
+  after exit 10 (follow the Exit 10 steps above).
 
 ## Docs
 
