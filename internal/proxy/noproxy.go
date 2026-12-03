@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"cmp"
+	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
@@ -34,8 +35,16 @@ func (n noProxy) covers(u *url.URL) bool {
 		return true
 	}
 	// undici reads the host as a WHATWG URL writes it: an IPv6 address in
-	// brackets, the port as a number.
-	if err == nil && ip.Is6() {
+	// brackets, an IPv4-mapped one in hex (::ffff:a01:203, where netip
+	// writes ::ffff:10.1.2.3), the port as a number. A WHATWG URL has no
+	// IPv6 zone, so 0.8 never sent such a request.
+	switch {
+	case err == nil && ip.Zone() != "":
+		return false
+	case err == nil && ip.Is4In6():
+		b := ip.As16()
+		host = fmt.Sprintf("[::ffff:%x:%x]", uint16(b[12])<<8|uint16(b[13]), uint16(b[14])<<8|uint16(b[15]))
+	case err == nil && ip.Is6():
 		host = "[" + ip.String() + "]"
 	}
 	p, err := strconv.Atoi(port)

@@ -184,6 +184,13 @@ func TestNoProxy(t *testing.T) {
 		{"intranet.example *", []string{"https://intranet.example/"}, []string{"https://api.meshy.ai/"}},
 		{"intranet.example 10.0.0.0/8", []string{"https://intranet.example/"}, []string{"http://10.1.2.3/"}},
 		{"[intranet.example]", nil, []string{"https://intranet.example/"}},
+		// 0.8 compares a bracketed IPv4-mapped entry with the URL's host in
+		// WHATWG's hex form; Go reads a bracketed entry without a port as a
+		// domain.
+		{"[::ffff:a01:203]", []string{"http://[::ffff:10.1.2.3]/", "http://[::ffff:a01:203]/"}, []string{"http://10.1.2.3/"}},
+		{"[::ffff:10.1.2.3]", nil, []string{"http://[::ffff:10.1.2.3]/", "http://[::ffff:a01:203]/"}},
+		// A WHATWG URL has no IPv6 zone; Go reads the entry as a domain.
+		{"[fe80::1%en0]", nil, []string{"http://[fe80::1%25en0]/"}},
 		// 0.8 compares ports as numbers, Go as text.
 		{"example.com:08443", []string{"https://example.com:8443/", "https://a.example.com:08443/"}, []string{"https://example.com:8444/", "https://example.com/"}},
 		{"example.com:8443", []string{"https://example.com:08443/"}, []string{"https://example.com:08444/"}},
