@@ -1720,7 +1720,8 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   an agent uses: one command, one URL to open in its browser panel.
   `--no-open` skips the default browser (`MESHY_CLI_NO_BROWSER` does as well).
 - Reviewer check: a new route must not widen what the server reads beyond the
-  one model and its own referenced files.
+  one model and, for a `.gltf`, the files of the listed types inside its
+  folder.
 
 ## D-095 The refresh window follows the token's lifetime
 
