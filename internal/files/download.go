@@ -73,8 +73,11 @@ type Request struct {
 	// Rerun is the command that runs this download again, for the error's
 	// recovery.
 	Rerun string
-	// Client fetches the files; nil uses one without any credential.
+	// Client fetches the files; nil uses one without any credential that
+	// goes through the proxy Getenv names.
 	Client *http.Client
+	// Getenv is the run's environment; nil is the process's.
+	Getenv func(string) string
 	// Assets lists the task's files; nil is Assets, for a v2 task.
 	Assets func(task json.RawMessage) ([]Asset, error)
 }
@@ -149,7 +152,7 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 	d := &Downloads{State: StateCompleted, Files: []File{}, Skipped: p.skipped}
 	client := r.Client
 	if client == nil {
-		client = assetClient()
+		client = assetClient(r.Getenv)
 	}
 	var failure error
 	for _, j := range p.jobs {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/meshy-dev/meshy-cli/internal/credential"
+	"github.com/meshy-dev/meshy-cli/internal/proxy"
 	"github.com/meshy-dev/meshy-cli/internal/version"
 )
 
@@ -66,6 +67,9 @@ func (x *Executor) open(ctx context.Context, cred credential.Credential, c Call)
 		x.Log.Debug("http", "method", c.Method, "url", target, "error", err)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if pe := proxy.Failure(err); pe != nil {
+			err = pe
 		}
 		return nil, SendFailure(c, err)
 	}

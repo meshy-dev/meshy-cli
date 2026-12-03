@@ -103,11 +103,21 @@ type Resolver struct {
 	APIKeyFile string
 	Keyring    *Keyring
 	// HTTPClient sends the OAuth requests (login, refresh, revocation);
-	// nil is a client that follows no redirect.
+	// nil is a client that follows no redirect and goes through the proxy
+	// Getenv names.
 	HTTPClient *http.Client
 	// Now and Sleep replace the clock when set (tests).
 	Now   func() time.Time
 	Sleep func(context.Context, time.Duration) error
+}
+
+// oauthClient sends the OAuth requests: HTTPClient, or one through the
+// proxy r.Getenv names.
+func (r *Resolver) oauthClient() *http.Client {
+	if r.HTTPClient != nil {
+		return r.HTTPClient
+	}
+	return defaultOAuthClient(r.Getenv)
 }
 
 func (r *Resolver) now() time.Time {

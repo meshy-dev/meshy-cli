@@ -327,7 +327,7 @@ func cannotStore(name string, store *Store, err error) error {
 // token request is not canceled with ctx: once sent, its answer must be
 // read and stored.
 func (r *Resolver) redeem(ctx context.Context, base, refreshToken string) (*tokens, error) {
-	o, err := newOAuth(r.HTTPClient, base)
+	o, err := newOAuth(r.oauthClient(), base)
 	if err != nil {
 		return nil, err
 	}

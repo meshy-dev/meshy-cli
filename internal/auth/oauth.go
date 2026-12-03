@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
+	"github.com/meshy-dev/meshy-cli/internal/proxy"
 	"github.com/meshy-dev/meshy-cli/internal/version"
 )
 
@@ -94,13 +95,15 @@ func newOAuth(client *http.Client, baseURL string) (*oauth, error) {
 		return nil, output.Errorf(output.CodeUsage, "cannot sign in at API base %q: not a URL", baseURL)
 	}
 	if client == nil {
-		client = defaultOAuthClient()
+		client = defaultOAuthClient(nil)
 	}
 	return &oauth{client: client, origin: origin(u)}, nil
 }
 
-func defaultOAuthClient() *http.Client {
-	t := http.DefaultTransport.(*http.Transport).Clone()
+// defaultOAuthClient is the client of the OAuth requests, through the proxy
+// getenv names (nil: the process's environment).
+func defaultOAuthClient(getenv func(string) string) *http.Client {
+	t := proxy.Transport(getenv)
 	t.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	t.TLSHandshakeTimeout = 10 * time.Second
 	return &http.Client{
@@ -132,8 +135,18 @@ func (o *oauth) do(ctx context.Context, req *http.Request, what string) (*respon
 		if ue, ok := errors.AsType[*url.Error](err); ok {
 			detail = ue.Err
 		}
-		return nil, &output.Error{Code: output.CodeNetwork, Message: fmt.Sprintf("%s: %v", what, detail), Retryable: true,
+		e := &output.Error{Code: output.CodeNetwork, Message: fmt.Sprintf("%s: %v", what, detail), Retryable: true,
 			Recovery: &output.Recovery{Action: "retry"}, Err: err}
+		// Signing in another way would go through the same proxy. Go does
+		// not say whether a connection that closed early did so at the
+		// proxy or past it, so a failed request through one points there.
+		if pe := proxy.Failure(err); pe != nil {
+			e.Message = fmt.Sprintf("%s: %v", what, pe)
+			e.Hint = proxy.Hint
+		} else if proxy.Through(o.client, req) {
+			e.Hint = proxy.Hint
+		}
+		return nil, e
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxOAuthBody+1))

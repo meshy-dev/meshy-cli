@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+
+	"github.com/meshy-dev/meshy-cli/internal/proxy"
 )
 
 const (
@@ -164,7 +166,7 @@ func fetch(ctx context.Context, getenv func(string) string, pkg string) (string,
 		return "", err
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Transport: proxy.Transport(getenv)}).Do(req)
 	if err != nil {
 		return "", err
 	}
