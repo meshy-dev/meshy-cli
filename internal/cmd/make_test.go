@@ -224,6 +224,19 @@ func TestMakeTakesAnExistingFileAsTheImage(t *testing.T) {
 	if r.code != 0 || len(lines) != 4 || lines[2] != "POST /openapi/v2/text-to-3d" || bodies[1]["prompt"] != "a low-poly fox." {
 		t.Errorf("a prompt with spaces and a dot: exit %d, requests %q\n%s", r.code, lines, r.stdout)
 	}
+	if runtime.GOOS == "windows" {
+		return // Windows file names cannot end in a space or a dot.
+	}
+	// The same refusal where only the name as given ("spaced "), or with
+	// its spaces trimmed ("actual.png."), is a file.
+	os.WriteFile(filepath.Join(dir, "spaced "), pngFile, 0o644)
+	os.WriteFile(filepath.Join(dir, "actual.png."), pngFile, 0o644)
+	for _, arg := range []string{"spaced ", " actual.png."} {
+		r = runEnv(t, s.env(t), "make", arg, "--format", "json")
+		if lines, _ := s.sent(t); r.code != 2 || len(lines) != 4 {
+			t.Errorf("%q: exit %d, requests %q\n%s", arg, r.code, lines, r.stdout)
+		}
+	}
 }
 
 // --dry-run prints the request and the estimate, and sends nothing.
