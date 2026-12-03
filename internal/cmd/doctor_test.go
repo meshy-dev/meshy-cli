@@ -283,6 +283,24 @@ func TestDoctorReportsWhatIsBroken(t *testing.T) {
 			t.Errorf("the API key is printed:\n%s%s", r.stdout, r.stderr)
 		}
 	})
+	t.Run("a plain-text login whose name needs quoting", func(t *testing.T) {
+		e := newAuthEnv(t)
+		os.MkdirAll(e["MESHY_CONFIG_DIR"], 0o700)
+		legacy := `{"active_profile":"my work","profiles":{"my work":{"kind":"api_key","api_key":"msy_legacy_key"}}}`
+		if err := os.WriteFile(filepath.Join(e["MESHY_CONFIG_DIR"], "credentials.json"), []byte(legacy), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r, env := doctor(t, e, "--profile", "my work")
+		if r.code != 0 {
+			t.Fatalf("exit %d\n%s", r.code, r.stdout)
+		}
+		cs := checks(t, env)
+		// No command runs as it is; the detail says how to sign in again.
+		expect(t, cs, "key_store", "warn", "with the profile name quoted for your shell")
+		if fix, ok := cs["key_store"]["fix"]; ok {
+			t.Errorf("key_store fix %v, want none", fix)
+		}
+	})
 	t.Run("a --profile whose stored key is the placeholder", func(t *testing.T) {
 		e := newAuthEnv(t)
 		if _, err := e.store(t).SaveProfile(t.Context(), "work", auth.Profile{Kind: auth.KindAPIKey, APIKey: "YOUR_MESHY_API_KEY_HERE"}); err != nil {
