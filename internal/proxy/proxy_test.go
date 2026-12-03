@@ -152,6 +152,8 @@ func TestValidProxyValues(t *testing.T) {
 		"http://1.2.3.4.:3128":   "http://1.2.3.4:3128",
 		"http://4294967295:3128": "http://255.255.255.255:3128",
 		"http://123.foo:3128":    "http://123.foo:3128",
+		// 0.8 dropped tabs and line breaks wherever they were.
+		"ht\ntp://pro\txy:31\r\n28": "http://proxy:3128",
 	} {
 		if got, err := via(t, proxy.FromEnv(env("HTTP_PROXY", value)), "http://api.example.com/"); got != want || err != nil {
 			t.Errorf("%q: via %q (%v), want %q", value, got, err, want)
@@ -166,6 +168,8 @@ func TestValidProxyValues(t *testing.T) {
 		"http://user:pa%20ss@proxy:3128":             "user:pa ss",
 		"http://user:p'w(x)*!$&+,;=~@proxy:3128":     "user:p'w(x)*!$&+,;=~",
 		"http://user:contraseña@proxy:3128":          "user:contraseña",
+		"http://us\ter:demo\r\nword@proxy:3128":      "user:demoword",
+		"http://user:pa%0A%09ss@proxy:3128":          "user:pa\n\tss",
 	} {
 		p, err := proxy.FromEnv(env("HTTPS_PROXY", value)).Proxy(&url.URL{Scheme: "https", Host: "api.example.com"})
 		if err != nil || p == nil || p.Host != "proxy:3128" {

@@ -87,6 +87,9 @@ func FromEnv(getenv func(string) string) Settings {
 // nothing after the host but "/". Anything else, such as host:port without
 // a scheme or a socks5:// URL, is not a proxy this CLI uses.
 func parse(value string) (*url.URL, bool) {
+	// A WHATWG URL drops tabs and line breaks wherever they are; an escaped
+	// one, such as %0A, stays.
+	value = strings.NewReplacer("\t", "", "\r", "", "\n", "").Replace(value)
 	u, err := url.Parse(escape(value))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Opaque != "" || u.Hostname() == "" {
 		return nil, false
