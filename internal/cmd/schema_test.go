@@ -118,8 +118,10 @@ func TestOverlayReservesTheCommandTree(t *testing.T) {
 			words := strings.Fields(sub.CommandPath())[1:]
 			path := strings.Join(words, " ")
 			// A hand-written command is any leaf that is not generated,
-			// tasks wait under the generated tasks group included.
-			if !sub.HasSubCommands() && cat.Find(words) == nil && !slices.Contains(commands, path) {
+			// tasks wait under the generated tasks group included. A
+			// reserved group (creative-lab) holds its whole subtree.
+			reserved := slices.ContainsFunc(commands, func(r string) bool { return path == r || strings.HasPrefix(path, r+" ") })
+			if !sub.HasSubCommands() && cat.Find(words) == nil && !reserved {
 				t.Errorf("command %q is not listed under commands in overlay/cli.yaml", path)
 			}
 			walk(sub)

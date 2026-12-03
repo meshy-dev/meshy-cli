@@ -1,0 +1,423 @@
+package objprint
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/meshy-dev/meshy-cli/internal/files"
+	"github.com/meshy-dev/meshy-cli/internal/output"
+)
+
+// Warning codes of the material plan.
+const (
+	warnOutside      = "material_dependency_outside_input_dir"
+	warnMissing      = "material_dependency_missing"
+	warnNotCopied    = "material_dependencies_not_copied"
+	warnAlreadyThere = "material_dependency_already_present"
+	locatedFound     = "found"
+	locatedOutside   = "outside"
+	locatedMissing   = "missing"
+)
+
+type located struct {
+	kind string
+	path string // as resolved from the reference
+	real string // with every symbolic link resolved
+}
+
+// locateDependency resolves a material reference relative to baseDir,
+// admitting only a regular file whose real path stays inside rootReal. A
+// URL, an absolute path (POSIX or Windows, on every host) and anything
+// escaping the tree are never read. A reference with backslashes is also
+// tried with slashes, since MTL files written on Windows use them.
+func locateDependency(ref, baseDir, rootReal string) (located, error) {
+	if ref == "" || isURL(ref) || hasPrefixFold(ref, "data:") {
+		return located{kind: locatedOutside}, nil
+	}
+	candidates := []string{ref}
+	if strings.Contains(ref, `\`) {
+		candidates = append(candidates, strings.ReplaceAll(ref, `\`, "/"))
+	}
+	sawMissing := false
+	for _, c := range candidates {
+		if posixAbs(c) || windowsAbs(c) {
+			return located{kind: locatedOutside}, nil
+		}
+		abs := filepath.Join(baseDir, c)
+		real, err := files.RealPath(abs)
+		if err != nil {
+			sawMissing = true
+			continue
+		}
+		if !files.Contains(rootReal, real) {
+			return located{kind: locatedOutside}, nil
+		}
+		fi, err := os.Stat(real)
+		if err != nil && !notFound(err) {
+			return located{}, output.Errorf(output.CodeLocalIO, "cannot access %s: %v", abs, err)
+		}
+		if err == nil && fi.Mode().IsRegular() {
+			return located{kind: locatedFound, path: abs, real: real}, nil
+		}
+		sawMissing = true
+	}
+	if sawMissing {
+		return located{kind: locatedMissing}, nil
+	}
+	return located{kind: locatedOutside}, nil
+}
+
+// isURL reports whether s starts with a URL scheme and "://".
+func isURL(s string) bool {
+	if s == "" || !isASCIILetter(s[0]) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case isASCIILetter(c), c >= '0' && c <= '9', c == '+', c == '.', c == '-':
+		case c == ':':
+			return strings.HasPrefix(s[i:], "://")
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+func isASCIILetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+
+func hasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+}
+
+// posixAbs is Node's path.posix.isAbsolute.
+func posixAbs(p string) bool { return strings.HasPrefix(p, "/") }
+
+// windowsAbs is Node's path.win32.isAbsolute: a leading slash or
+// backslash, or a drive letter, a colon and one of them.
+func windowsAbs(p string) bool {
+	if p == "" {
+		return false
+	}
+	if p[0] == '/' || p[0] == '\\' {
+		return true
+	}
+	return len(p) > 2 && isASCIILetter(p[0]) && p[1] == ':' && (p[2] == '/' || p[2] == '\\')
+}
+
+func notFound(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// isTextureKey reports whether an MTL keyword names a texture file:
+// map_<anything of letters, digits and _>, bump, disp, decal, refl or norm,
+// in any ASCII case.
+func isTextureKey(key string) bool {
+	k := asciiLower(key)
+	switch k {
+	case "bump", "disp", "decal", "refl", "norm":
+		return true
+	}
+	rest, ok := strings.CutPrefix(k, "map_")
+	if !ok || rest == "" {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// asciiLower lowers ASCII letters only, so no other script's case folding
+// (the long s, the Kelvin sign) can turn a keyword into a texture key.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
+}
+
+// textureReferences lists the texture files an MTL names
+// (map_Kd [-options] file), in order, each once.
+func textureReferences(text string) []string {
+	var refs []string
+	for _, raw := range strings.Split(text, "\n") {
+		line := trim(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key := keywordOf(line)
+		if !isTextureKey(key) {
+			continue
+		}
+		rest := trim(line[len(key):])
+		if rest == "" {
+			continue
+		}
+		// Options (-s 1 1 1, -bm 0.5) come before the file name; without
+		// options the whole remainder is the name, so spaces in it survive.
+		ref := rest
+		if strings.HasPrefix(rest, "-") {
+			f := fields(rest)
+			ref = f[len(f)-1]
+		}
+		if !slices.Contains(refs, ref) {
+			refs = append(refs, ref)
+		}
+	}
+	return refs
+}
+
+// materialCopy is one dependency to copy: target is where it goes beside
+// the output, real the same place with its symbolic links resolved (and
+// proven inside the write root).
+type materialCopy struct {
+	ref, source, target, real string
+}
+
+type materialPlan struct {
+	copies   []materialCopy
+	missing  []string
+	warnings []output.Warning
+}
+
+// planMaterials resolves every mtllib and the textures inside each MTL,
+// relative to the input's directory and only inside it. With wantCopies it
+// also lists where each found file goes below outputDir, keeping its place
+// relative to the input.
+func planMaterials(refs []string, inputDir, outputDir string, wantCopies bool) (*materialPlan, error) {
+	plan := &materialPlan{missing: []string{}, warnings: []output.Warning{}}
+	inputReal, err := files.RealPath(inputDir)
+	if err != nil {
+		return nil, output.Errorf(output.CodeLocalIO, "cannot resolve %s: %v", inputDir, err)
+	}
+	targets := map[string]bool{}
+
+	note := func(ref string, l located, origin string) {
+		plan.missing = append(plan.missing, ref)
+		if l.kind == locatedOutside {
+			plan.warnings = append(plan.warnings, output.Warning{
+				Code:    warnOutside,
+				Message: fmt.Sprintf("%s references '%s', which is a URL, an absolute path or escapes the input's directory; it was not read or copied", origin, ref),
+			})
+			return
+		}
+		plan.warnings = append(plan.warnings, output.Warning{
+			Code:    warnMissing,
+			Message: fmt.Sprintf("%s references '%s', which does not exist next to the input", origin, ref),
+		})
+	}
+	schedule := func(ref, real string) {
+		if !wantCopies {
+			return
+		}
+		target := filepath.Join(outputDir, relativeTo(inputReal, real))
+		if targets[target] {
+			return
+		}
+		targets[target] = true
+		plan.copies = append(plan.copies, materialCopy{ref: ref, source: real, target: target, real: target})
+	}
+
+	for _, written := range refs {
+		// "mtllib a.mtl b.mtl" lists several files, but names with spaces
+		// exist in the wild: the whole remainder is tried first, and split
+		// only when it is not a file.
+		names := []string{written}
+		if hasSpace(written) {
+			l, err := locateDependency(written, inputDir, inputReal)
+			if err != nil {
+				return nil, err
+			}
+			if l.kind != locatedFound {
+				names = fields(written)
+			}
+		}
+		for _, name := range names {
+			l, err := locateDependency(name, inputDir, inputReal)
+			if err != nil {
+				return nil, err
+			}
+			if l.kind != locatedFound {
+				note(name, l, "mtllib")
+				continue
+			}
+			schedule(name, l.real)
+			raw, err := os.ReadFile(l.real)
+			if err != nil {
+				return nil, &output.Error{Code: output.CodeLocalIO, Message: fmt.Sprintf("failed to read material file %s: %v", l.path, err), Err: err}
+			}
+			mtlDir := filepath.Dir(l.real)
+			for _, tex := range textureReferences(string(decodeUTF8(raw))) {
+				t, err := locateDependency(tex, mtlDir, inputReal)
+				if err != nil {
+					return nil, err
+				}
+				if t.kind != locatedFound {
+					note(tex, t, name)
+					continue
+				}
+				schedule(tex, t.real)
+			}
+		}
+	}
+	return plan, nil
+}
+
+// relativeTo is path relative to root, for a path Contains found inside
+// it. When the two spell a directory differently (case on a
+// case-insensitive volume), the relative part is what follows the existing
+// ancestor of path that is root.
+func relativeTo(root, path string) string {
+	if rel, err := filepath.Rel(root, path); err == nil && rel != ".." &&
+		!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+		return rel
+	}
+	rootInfo, err := os.Stat(root)
+	if err == nil {
+		var tail []string
+		for cur := path; ; {
+			if fi, err := os.Stat(cur); err == nil && os.SameFile(fi, rootInfo) {
+				return filepath.Join(tail...)
+			}
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				break
+			}
+			tail = append([]string{filepath.Base(cur)}, tail...)
+			cur = parent
+		}
+	}
+	rel, _ := filepath.Rel(root, path)
+	return rel
+}
+
+// copyDependency copies a material dependency to target without
+// overwriting anything; a file with identical content already there counts
+// as present, and copied is false.
+func copyDependency(source, target string) (copied bool, err error) {
+	fi, err := os.Lstat(target)
+	switch {
+	case err == nil:
+		if fi.Mode().IsRegular() {
+			same, err := sameContent(source, target)
+			if err != nil {
+				return false, err
+			}
+			if same {
+				return false, nil
+			}
+		}
+		return false, output.Errorf(output.CodeLocalIO, "refusing to overwrite %s: a different file already exists there (needed for material dependency %s)", target, filepath.Base(source))
+	case !notFound(err):
+		return false, &output.Error{Code: output.CodeLocalIO, Message: fmt.Sprintf("cannot access %s: %v", target, err), Err: err}
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o777); err != nil {
+		return false, &output.Error{Code: output.CodeLocalIO, Message: fmt.Sprintf("cannot create directory %s: %v", filepath.Dir(target), err), Err: err}
+	}
+	if err := copyPublished(source, target); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// copyPublished copies source to a temporary file beside target, with
+// source's permissions as a plain file copy keeps them, and publishes it
+// without overwriting.
+func copyPublished(source, target string) error {
+	fail := func(err error) error {
+		return &output.Error{Code: output.CodeLocalIO, Message: fmt.Sprintf("failed to copy %s → %s: %v", source, target, err), Err: err}
+	}
+	src, err := os.Open(source)
+	if err != nil {
+		return fail(err)
+	}
+	defer src.Close()
+	tmp, err := files.CreateTemp(target)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(tmp, src)
+	if err == nil {
+		if fi, serr := src.Stat(); serr == nil {
+			// Best effort: a volume without Unix permissions keeps its own.
+			_ = tmp.Chmod(fi.Mode().Perm())
+		}
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+		return fail(err)
+	}
+	if err := files.PublishNew(tmp.Name(), target); err != nil {
+		if errors.Is(err, files.ErrExists) {
+			return refuseExisting(target, err)
+		}
+		return err
+	}
+	return nil
+}
+
+// sameContent reports whether two files hold the same bytes.
+func sameContent(a, b string) (bool, error) {
+	fail := func(err error) (bool, error) {
+		return false, &output.Error{Code: output.CodeLocalIO, Message: fmt.Sprintf("cannot compare %s with %s: %v", a, b, err), Err: err}
+	}
+	ai, err := os.Stat(a)
+	if err != nil {
+		return fail(err)
+	}
+	bi, err := os.Stat(b)
+	if err != nil {
+		return fail(err)
+	}
+	if ai.Size() != bi.Size() {
+		return false, nil
+	}
+	fa, err := os.Open(a)
+	if err != nil {
+		return fail(err)
+	}
+	defer fa.Close()
+	fb, err := os.Open(b)
+	if err != nil {
+		return fail(err)
+	}
+	defer fb.Close()
+	ba, bb := make([]byte, 64*1024), make([]byte, 64*1024)
+	for {
+		na, ea := io.ReadFull(fa, ba)
+		nb, eb := io.ReadFull(fb, bb)
+		if na != nb || !bytes.Equal(ba[:na], bb[:nb]) {
+			return false, nil
+		}
+		aDone := ea == io.EOF || errors.Is(ea, io.ErrUnexpectedEOF)
+		bDone := eb == io.EOF || errors.Is(eb, io.ErrUnexpectedEOF)
+		if ea != nil && !aDone {
+			return fail(ea)
+		}
+		if eb != nil && !bDone {
+			return fail(eb)
+		}
+		if aDone || bDone {
+			return aDone == bDone, nil
+		}
+	}
+}

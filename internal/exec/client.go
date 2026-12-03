@@ -55,17 +55,26 @@ type SendError struct {
 func (e *SendError) Error() string { return e.Err.Error() }
 func (e *SendError) Unwrap() error { return e.Err }
 
-// URL is the absolute URL of a call.
+// URL is the absolute URL of a call. A /v2/ path is under the v2 API base;
+// a /creative-lab/ path is beside it, since Creative Lab has no v2
+// (.../openapi/v2 → .../openapi/creative-lab/...).
 func (x *Executor) URL(c Call) (string, error) {
 	base, err := x.BaseURL()
 	if err != nil {
 		return "", err
 	}
-	rest, ok := strings.CutPrefix(c.Path, "/v2/")
-	if !ok {
-		return "", fmt.Errorf("API path %q does not start with /v2/", c.Path)
+	var u string
+	if rest, ok := strings.CutPrefix(c.Path, "/v2/"); ok {
+		u = base + "/" + rest
+	} else if strings.HasPrefix(c.Path, "/creative-lab/") {
+		root, ok := strings.CutSuffix(base, "/v2")
+		if !ok {
+			return "", fmt.Errorf("the API base %s does not end in /v2, so where its Creative Lab API is is not known", base)
+		}
+		u = root + c.Path
+	} else {
+		return "", fmt.Errorf("API path %q does not start with /v2/ or /creative-lab/", c.Path)
 	}
-	u := base + "/" + rest
 	if len(c.Query) > 0 {
 		u += "?" + c.Query.Encode()
 	}

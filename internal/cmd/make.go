@@ -184,7 +184,7 @@ func newMakeCommand() *cobra.Command {
 		if err != nil {
 			return nil, nil, err
 		}
-		save, err := outputFlag(cmd, out)
+		save, err := outputFlag(cmd, out, &v2Tasks)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -389,7 +389,7 @@ func runMake(ctx context.Context, inv *Invocation, cat *catalog.Catalog, x *exec
 				// The last task make created stays the one reported until
 				// this step has a task id of its own.
 				if sub.TaskID != nil {
-					res.TaskID, res.Submission, res.Task, res.Wait, res.Downloads, res.Next = *sub.TaskID, &sub, nil, nil, nil, nextFor(*sub.TaskID)
+					res.TaskID, res.Submission, res.Task, res.Wait, res.Downloads, res.Next = *sub.TaskID, &sub, nil, nil, nil, v2Tasks.next(inv, *sub.TaskID)
 				} else if i == 0 {
 					res.Submission = &sub
 				}
@@ -410,15 +410,15 @@ func runMake(ctx context.Context, inv *Invocation, cat *catalog.Catalog, x *exec
 		cred, err := x.Credential(ctx)
 		if err != nil {
 			e := output.Classify(err)
-			e.Message += fmt.Sprintf(" (task %s was created and keeps running; `%s` waits for it)", id, nextFor(id).Wait)
-			res.Next = nextFor(id)
+			e.Message += fmt.Sprintf(" (task %s was created and keeps running; `%s` waits for it)", id, v2Tasks.next(inv, id).Wait)
+			res.Next = v2Tasks.next(inv, id)
 			return fail(e)
 		}
 		var stepSave *saveFiles
 		if last {
 			stepSave = save
 		}
-		w, more, err := waitForTask(ctx, inv, x, cred, id, budget, &sub, stepSave)
+		w, more, err := waitForTask(ctx, inv, x, cred, &v2Tasks, id, budget, &sub, stepSave)
 		warnings = append(warnings, more...)
 		view, _ := w.(*waitResult)
 		if e, ok := errors.AsType[*output.Error](err); ok {
