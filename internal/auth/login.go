@@ -45,6 +45,17 @@ func (r *Resolver) DeviceLogin(ctx context.Context, baseURL, scope string, promp
 	}, nil
 }
 
+// Discover reads the OAuth metadata of the API base and checks it as a
+// login does, sending nothing but that GET. A device login needs the
+// DeviceAuthorization endpoint it returns.
+func (r *Resolver) Discover(ctx context.Context, baseURL string) (*Endpoints, error) {
+	o, err := newOAuth(r.HTTPClient, baseURL)
+	if err != nil {
+		return nil, err
+	}
+	return o.discover(ctx)
+}
+
 // Revoke revokes the stored OAuth login p (profile name), read from the
 // credentials file of siteBase, at the authorization server that issued it
 // (RFC 7009, issuerBase): revoking its refresh token ends the whole login. A profile that holds no

@@ -153,6 +153,9 @@ func (r *Resolver) hostCredential() string {
 type Site struct {
 	// BaseURL is the v2 API base.
 	BaseURL string
+	// From says what chose it: BaseURLEnv, RegionEnv, HostRegionEnv,
+	// "profile" (the region of the stored login in use) or "default".
+	From string
 	// read is set when choosing the base read the production credentials
 	// file: file is what it held (nil when nothing) and readErr why it
 	// could not be read, which resolving the credential reports.
@@ -176,23 +179,23 @@ func (r *Resolver) Site() (*Site, error) {
 	if explicit, err := r.explicitBaseURL(); err != nil {
 		return nil, err
 	} else if explicit != "" {
-		return &Site{BaseURL: explicit}, nil
+		return &Site{BaseURL: explicit, From: BaseURLEnv}, nil
 	}
 	if raw := strings.TrimSpace(r.Getenv(RegionEnv)); raw != "" {
 		region, err := ParseRegion(raw, RegionEnv)
 		if err != nil {
 			return nil, err
 		}
-		return &Site{BaseURL: RegionBaseURL(region)}, nil
+		return &Site{BaseURL: RegionBaseURL(region), From: RegionEnv}, nil
 	}
 	if raw := strings.TrimSpace(r.Getenv(HostRegionEnv)); raw != "" && r.hostCredential() != "" {
 		region, err := ParseRegion(raw, HostRegionEnv)
 		if err != nil {
 			return nil, err
 		}
-		return &Site{BaseURL: RegionBaseURL(region)}, nil
+		return &Site{BaseURL: RegionBaseURL(region), From: HostRegionEnv}, nil
 	}
-	site := &Site{BaseURL: RegionBaseURL(RegionGlobal)}
+	site := &Site{BaseURL: RegionBaseURL(RegionGlobal), From: "default"}
 	file, err := CredentialsPath(r.Getenv, "")
 	if err != nil {
 		// Without a home directory only a credential from the environment
@@ -204,7 +207,7 @@ func (r *Resolver) Site() (*Site, error) {
 	site.file, site.readErr = site.store.Read()
 	if f := site.file; f != nil {
 		if p := f.Profiles[cmp.Or(r.Profile, f.ActiveProfile)]; p != nil && p.Region == string(RegionCN) {
-			site.BaseURL = RegionBaseURL(RegionCN)
+			site.BaseURL, site.From = RegionBaseURL(RegionCN), "profile"
 		}
 	}
 	return site, nil
