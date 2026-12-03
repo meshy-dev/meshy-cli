@@ -233,3 +233,83 @@ test("pollUntilTerminal — --timeout 0 is a single query that is not bounded by
   assert.equal(res.timedOut, true);
   assert.equal(res.task?.status, "IN_PROGRESS");
 });
+
+test("pollUntilTerminal - preserves the last in-budget task when a terminal response arrives late", async () => {
+  const clock = fakeClock();
+  const seen: string[] = [];
+  const first = inProgress("abc");
+  const firstRaw = { status: first.status };
+  let calls = 0;
+  const ep = {
+    async retrieveDetailed(): Promise<{ task: Task; raw: unknown }> {
+      if (++calls === 1) return { task: first, raw: firstRaw };
+      // The next GET starts at 250 ms, but settles at the 300 ms deadline.
+      clock.advance(50);
+      return { task: { ...first, status: "SUCCEEDED" }, raw: { status: "SUCCEEDED" } };
+    },
+  } as unknown as TaskEndpoint;
+
+  const result = await pollUntilTerminal(ep, "abc", {
+    timeoutSeconds: 0.3, intervalMs: 250, now: clock.now, sleep: clock.sleep,
+    onTick: (task) => seen.push(task.status),
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.timedOut, true);
+  assert.equal(result.polls, 1);
+  assert.equal(result.task, first);
+  assert.equal(result.raw, firstRaw);
+  assert.deepEqual(seen, ["IN_PROGRESS"]);
+});
+
+test("pollUntilTerminal - a terminal response is accepted just before the deadline or in single-query mode", async () => {
+  for (const timeoutSeconds of [0.3, 0]) {
+    const clock = fakeClock();
+    const result = await pollUntilTerminal({
+      async retrieveDetailed(id: string): Promise<{ task: Task; raw: unknown }> {
+        clock.advance(timeoutSeconds === 0 ? 500 : 299);
+        const task = { ...inProgress(id), status: "SUCCEEDED" } as Task;
+        return { task, raw: task };
+      },
+    } as unknown as TaskEndpoint, "abc", {
+      timeoutSeconds, intervalMs: 250, now: clock.now, sleep: clock.sleep,
+    });
+    assert.equal(result.task?.status, "SUCCEEDED");
+    assert.equal(result.timedOut, false);
+    assert.equal(result.polls, 1);
+  }
+});
+
+test("pollUntilTerminal - does not start the first GET when the budget has already elapsed", async () => {
+  let reads = 0;
+  let gets = 0;
+  const ep = {
+    async retrieveDetailed(id: string): Promise<{ task: Task; raw: unknown }> {
+      gets += 1;
+      const task = inProgress(id);
+      return { task, raw: task };
+    },
+  } as unknown as TaskEndpoint;
+  const result = await pollUntilTerminal(ep, "abc", {
+    timeoutSeconds: 0.001, intervalMs: 250,
+    now: () => reads++ === 0 ? 0 : 1,
+  });
+  assert.equal(gets, 0);
+  assert.equal(result.timedOut, true);
+  assert.equal(result.task, null);
+});
+
+test("pollUntilTerminal - a failure first delivered after the deadline does not replace the timeout", async () => {
+  const clock = fakeClock();
+  const ep = {
+    async retrieveDetailed(): Promise<never> {
+      clock.advance(301);
+      throw new TransportError({ message: "refusing redirect", phase: "response", path: "/x" });
+    },
+  } as unknown as TaskEndpoint;
+  const result = await pollUntilTerminal(ep, "abc", {
+    timeoutSeconds: 0.3, intervalMs: 250, now: clock.now, sleep: clock.sleep,
+  });
+  assert.equal(result.timedOut, true);
+  assert.equal(result.task, null);
+  assert.equal(result.polls, 0);
+});
