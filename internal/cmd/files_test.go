@@ -588,6 +588,28 @@ func TestCreatePreflightFollowsTheSubmission(t *testing.T) {
 	}
 }
 
+// An -o file name that is only an extension (out/.glb) is refused before
+// any request: before a create is sent, and before a task is read or
+// waited for, whatever state it is in.
+func TestOutputThatIsOnlyAnExtensionSendsNothing(t *testing.T) {
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	env := a.env(t)
+	out := filepath.Join(t.TempDir(), ".glb")
+	for _, args := range [][]string{
+		{"rigging", "create", "--model-url", "https://h.test/m.glb", "--wait", "-o", out},
+		{"tasks", "get", fileTaskID, "-o", out},
+		{"tasks", "wait", fileTaskID, "--timeout", "0", "-o", out},
+		{"download", fileTaskID, "-o", out},
+	} {
+		r := runEnv(t, env, append(args, "--format", "json")...)
+		if r.code != 2 || field(r.envelope(t), "error.code") != "usage" || len(a.requests()) != 0 {
+			t.Errorf("%v: exit %d after %v\n%s", args, r.code, a.requests(), r.stdout)
+		}
+	}
+}
+
 // A login due for a refresh is not refreshed for a create whose output path
 // is refused: the refusal comes first and sends nothing at all.
 func TestCreateRefusedBeforeARefresh(t *testing.T) {

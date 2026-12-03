@@ -83,6 +83,9 @@ type Invocation struct {
 	// last line.
 	streaming bool
 	events    int
+	// emitted is set once a command printed its own success envelope
+	// (emit); RunE then prints nothing more.
+	emitted bool
 }
 
 type invocationKey struct{}
@@ -117,6 +120,9 @@ func RunE(action Action) func(*cobra.Command, []string) error {
 		result, warnings, err := action(c.Context(), inv, args)
 		if err != nil {
 			return err
+		}
+		if inv.emitted {
+			return nil
 		}
 		return inv.printer().Success(inv.Command, result, warnings)
 	}
@@ -276,6 +282,14 @@ func (inv *Invocation) printer() output.Printer {
 		p.Outcome = inv.events + 1
 	}
 	return p
+}
+
+// emit prints the success envelope before the command ends, for a command
+// that keeps running once its result is known (view serves until it is
+// stopped). The command must then return no error.
+func (inv *Invocation) emit(result any, warnings []output.Warning) error {
+	inv.emitted = true
+	return inv.printer().Success(inv.Command, result, warnings)
 }
 
 // startStream marks the running command as one that follows a stream: in

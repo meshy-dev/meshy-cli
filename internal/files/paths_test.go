@@ -3,6 +3,9 @@ package files
 import (
 	"runtime"
 	"testing"
+	"time"
+
+	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
 func TestLooksLikeFile(t *testing.T) {
@@ -23,6 +26,50 @@ func TestLooksLikeFile(t *testing.T) {
 		if got := LooksLikeFile(p); got != want {
 			t.Errorf("LooksLikeFile(%q) = %v, want %v", p, got, want)
 		}
+	}
+}
+
+// extOf and stripExt read the extension as Node's path.extname, as 0.8.8's
+// download and file input did.
+func TestExtOfAndStripExt(t *testing.T) {
+	for name, want := range map[string][2]string{
+		"car.glb":      {"glb", "car"},
+		"Car.GLB":      {"glb", "Car"},
+		".glb":         {"", ".glb"},
+		"..glb":        {"glb", "."},
+		"a.tar.gz":     {"gz", "a.tar"},
+		"report":       {"", "report"},
+		"x.toolongext": {"", "x"},
+		"x.p-g":        {"", "x"},
+		"out/.png":     {"", "out/.png"},
+	} {
+		if got := [2]string{extOf(name), stripExt(name)}; got != want {
+			t.Errorf("%q: extOf, stripExt = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// A file path whose name is only a dot and an extension names no format;
+// a directory, or a name with an extension, passes.
+func TestCheckFileName(t *testing.T) {
+	for path, refused := range map[string]bool{
+		"out/.glb":  true,
+		".png":      true,
+		"out/.json": true,
+		"car.glb":   false,
+		"out/..glb": false,
+		"out":       false,
+		"out/.png/": false,
+		".cache/":   false,
+	} {
+		err := CheckFileName(path)
+		if (err != nil) != refused || (err != nil && codeOf(err) != output.CodeUsage) {
+			t.Errorf("%q: %v, want refused=%v", path, err, refused)
+		}
+	}
+	err := CheckFileName("out/.glb")
+	if want := "-o out/.glb: the file name .glb is only an extension; give a name such as model.glb, or a directory"; err == nil || err.Error() != want {
+		t.Errorf("message %q, want %q", err, want)
 	}
 }
 
@@ -69,11 +116,27 @@ func TestInside(t *testing.T) {
 			{`C:\ws`, `D:\ws\a.glb`, false},
 			{`C:\ws`, `C:\ws2\a.glb`, false},
 			{`C:\ws`, `C:\`, false},
+			{`C:\ws`, `C:\WS`, false},
+			{`C:\ws`, `C:\WS\a.glb`, false},
+			{`\\srv\share`, `\\srv\share`, true},
+			{`\\srv\share`, `\\srv\share\a.glb`, true},
+			{`\\srv\share`, `\\srv\share\`, true},
+			{`\\srv\share\`, `\\srv\share`, true},
+			{`\\srv\share\`, `\\srv\share\a.glb`, true},
+			{`\\srv\share`, `\\SRV\share\`, false},
 		}
 	}
 	for _, c := range cases {
-		if got := inside(c.root, c.path); got != c.want {
-			t.Errorf("inside(%q, %q) = %v, want %v", c.root, c.path, got, c.want)
+		// filepath.Rel can loop forever on two spellings of a share root.
+		done := make(chan bool, 1)
+		go func() { done <- inside(c.root, c.path) }()
+		select {
+		case got := <-done:
+			if got != c.want {
+				t.Errorf("inside(%q, %q) = %v, want %v", c.root, c.path, got, c.want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("inside(%q, %q) did not return", c.root, c.path)
 		}
 	}
 }

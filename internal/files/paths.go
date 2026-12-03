@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/meshy-dev/meshy-cli/internal/js"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
@@ -46,14 +47,31 @@ func realPath(p string) (string, error) {
 // isNotDir reports an error from a path whose parent is a file.
 func isNotDir(err error) bool { return errors.Is(err, syscall.ENOTDIR) }
 
-// inside reports whether path is root or below it. Both are absolute and
-// clean; paths on different volumes are never inside one another.
+// inside reports whether path is root or below it, with root spelled the
+// same way in both. Both are absolute and clean; paths on different volumes
+// are never inside one another. filepath.Rel ignores case on Windows, where
+// a case-sensitive directory can hold both ws and WS, so the spelling is
+// checked too; below asks the file system about any other spelling. A UNC
+// share root (\\host\share) is given its trailing separator first, which
+// joining "." to it would add.
 func inside(root, path string) bool {
+	root, path = withRootSeparator(root), withRootSeparator(path)
 	rel, err := filepath.Rel(root, path)
-	if err != nil {
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return false
 	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
+	return filepath.Join(root, rel) == filepath.Clean(path)
+}
+
+// withRootSeparator spells a path that is only a UNC share root
+// (\\host\share) with its trailing separator. Go 1.27's filepath.Rel never
+// returns when one of two spellings of a share root has the separator and
+// the other does not (golang/go#79784, fixed in Go 1.28).
+func withRootSeparator(p string) string {
+	if v := filepath.VolumeName(p); len(v) > 2 && v == p {
+		return p + string(filepath.Separator)
+	}
+	return p
 }
 
 // within checks that target, a file or directory the CLI is about to write,
@@ -148,9 +166,11 @@ func safeName(s, fallback string) string {
 }
 
 // extOf is the lowercase extension of a file name without the dot, or ""
-// when it has none of 1 to 8 letters or digits.
+// when it has none of 1 to 8 letters or digits. The extension is Node's
+// path.extname, as in 0.8.8: a name that is only a dot and an extension
+// (.png) has none.
 func extOf(name string) string {
-	e := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
+	e := strings.ToLower(strings.TrimPrefix(js.Extname(name), "."))
 	for _, r := range e {
 		if (r < 'a' || r > 'z') && (r < '0' || r > '9') {
 			return ""
@@ -162,7 +182,19 @@ func extOf(name string) string {
 	return e
 }
 
-func stripExt(p string) string { return strings.TrimSuffix(p, filepath.Ext(p)) }
+func stripExt(p string) string { return strings.TrimSuffix(p, js.Extname(p)) }
+
+// CheckFileName refuses an -o file path whose name is only a dot and an
+// extension (out/.glb): it has no extension as Node's path.extname reads
+// it, so it names no format. It looks at the path alone, so the commands
+// that take -o call it before they read, wait for or create a task.
+func CheckFileName(outputPath string) error {
+	if !LooksLikeFile(outputPath) || extOf(outputPath) != "" {
+		return nil
+	}
+	name := filepath.Base(outputPath)
+	return output.Errorf(output.CodeUsage, "-o %s: the file name %s is only an extension; give a name such as model%s, or a directory", outputPath, name, name)
+}
 
 var (
 	plainWord        = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)

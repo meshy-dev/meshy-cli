@@ -210,7 +210,7 @@
             "examples": {
               "notFound": {
                 "summary": "An unknown task",
-                "value": "event:error\ndata:{\"type\":\"not_found\",\"code\":\"task_not_found\",\"message\":\"Task not found\",\"doc_url\":null,\"status_code\":404}\n"
+                "value": "event:error\ndata:{\"type\":\"not_found\",\"code\":\"task_not_found\",\"message\":\"Task not found\",\"doc_url\":\"https://docs.meshy.ai/en/api/v2/asset-retention\",\"status_code\":404}\n"
               },
               "progress": {
                 "summary": "A task finishing",
@@ -580,7 +580,7 @@
             "type": "string"
           },
           "doc_url": {
-            "description": "A link to the code's entry in the error reference, or `null` when the code has no entry of its own.",
+            "description": "A link to the docs that explain the fix, when it needs more than `message` can hold. For example, `pending_task_limit_reached` links the queue limit of each plan, and `moderation_blocked` links its entry in the error reference. `null` when `message` already says what to change.",
             "format": "uri",
             "type": [
               "string",
@@ -637,6 +637,10 @@
           "model_urls": {
             "$ref": "#/components/schemas/ModelURLs"
           },
+          "target_polycount": {
+            "description": "The face count a Smart Topology task (`meshy-t2` or `meshy-t2.5`) generated at - the one sent, the one `auto_polycount` picked, or the model default. Omitted for other tasks.",
+            "type": "integer"
+          },
           "texture_urls": {
             "$ref": "#/components/schemas/TextureURLs"
           },
@@ -687,6 +691,14 @@
             ],
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "auto_polycount": {
+            "default": false,
+            "description": "Let Meshy choose the face count from the input image, within `meshy-t2.5`'s range. Only with `meshy-t2.5` or `meshy-smart-topology-latest`; any other `ai_model`, or `target_polycount` as well, returns `400` (`parameters_conflict`). Without a recommendation the task uses `meshy-t2.5`'s default face count. `output.target_polycount` shows the face count the task used.",
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -854,6 +866,15 @@
               "string",
               "null"
             ]
+          },
+          "thumbnail_resolution": {
+            "default": 512,
+            "description": "The width and height, in pixels, of the task's preview images: `512` or `1024`. It applies to `output.thumbnail_url` and to any optional preview you request. Any other value returns `400`.",
+            "enum": [
+              512,
+              1024
+            ],
+            "type": "integer"
           },
           "topology": {
             "default": "triangle",
@@ -1319,6 +1340,15 @@
               "null"
             ]
           },
+          "thumbnail_resolution": {
+            "default": 512,
+            "description": "The width and height, in pixels, of the task's preview images: `512` or `1024`. It applies to `output.thumbnail_url` and to any optional preview you request. Any other value returns `400`.",
+            "enum": [
+              512,
+              1024
+            ],
+            "type": "integer"
+          },
           "topology": {
             "default": "triangle",
             "description": "Mesh topology of the remeshed model.",
@@ -1529,7 +1559,7 @@
             "type": "string"
           },
           "intended_print_height_mm": {
-            "description": "The print's height in millimeters, rounded to a whole millimeter. Only GLB input has a known up direction (any `input_task_id`, or a `.glb` `model_url`); a height for another `model_url` format returns `400`, so use `intended_print_longest_side_mm` there. A height that puts the model's longest side outside 1 to 1000 mm returns `400`. Send this or `intended_print_longest_side_mm`, not both (`400`).",
+            "description": "The print's height in millimeters, rounded to a whole millimeter. Only GLB input has a known up direction (any `input_task_id`, or a `.glb` `model_url`); a height for another `model_url` format returns `400`, so use `intended_print_longest_side_mm` there. A height that puts the model's longest side outside 1 to 1000 mm returns `400`. For a model wider or deeper than it is tall, a height near 1000 mm can fail even though it is within range; to make the longest side close to 1000 mm, use `intended_print_longest_side_mm`. Send this or `intended_print_longest_side_mm`, not both (`400`).",
             "maximum": 1000,
             "minimum": 1,
             "type": [
@@ -1815,7 +1845,7 @@
             "type": "string"
           },
           "intended_print_height_mm": {
-            "description": "The print's height in millimeters, rounded to a whole millimeter. Only GLB input has a known up direction (any `input_task_id`, or a `.glb` `model_url`); a height for another `model_url` format returns `400`, so use `intended_print_longest_side_mm` there. A height that puts the input task's longest side outside 1 to 1000 mm returns `400`. Send this or `intended_print_longest_side_mm`, not both (`400`).",
+            "description": "The print's height in millimeters, rounded to a whole millimeter. Only GLB input has a known up direction (any `input_task_id`, or a `.glb` `model_url`); a height for another `model_url` format returns `400`, so use `intended_print_longest_side_mm` there. A height that puts the input task's longest side outside 1 to 1000 mm returns `400`. For a model wider or deeper than it is tall, a height near 1000 mm can fail even though it is within range; to make the longest side close to 1000 mm, use `intended_print_longest_side_mm`. Send this or `intended_print_longest_side_mm`, not both (`400`).",
             "maximum": 1000,
             "minimum": 1,
             "type": [
@@ -1845,6 +1875,15 @@
               "full_color"
             ],
             "type": "string"
+          },
+          "thumbnail_resolution": {
+            "default": 512,
+            "description": "The width and height, in pixels, of the task's preview images: `512` or `1024`. It applies to `output.thumbnail_url` and to any optional preview you request. Any other value returns `400`.",
+            "enum": [
+              512,
+              1024
+            ],
+            "type": "integer"
           }
         },
         "type": "object"
@@ -2292,6 +2331,15 @@
             "minimum": 100,
             "type": "integer"
           },
+          "thumbnail_resolution": {
+            "default": 512,
+            "description": "The width and height, in pixels, of the task's preview images: `512` or `1024`. It applies to `output.thumbnail_url` and to any optional preview you request. Any other value returns `400`.",
+            "enum": [
+              512,
+              1024
+            ],
+            "type": "integer"
+          },
           "topology": {
             "default": "triangle",
             "description": "The face type of the new mesh. GLB files store triangles only, so a `quad` mesh is saved in a GLB with each quad split into two triangles. To keep the quads, add `obj` or `fbx` to `target_formats`.",
@@ -2489,6 +2537,15 @@
               "string",
               "null"
             ]
+          },
+          "thumbnail_resolution": {
+            "default": 512,
+            "description": "The width and height, in pixels, of the task's preview images: `512` or `1024`. It applies to `output.thumbnail_url` and to any optional preview you request. Any other value returns `400`.",
+            "enum": [
+              512,
+              1024
+            ],
+            "type": "integer"
           },
           "uv_mode": {
             "default": "auto",
@@ -3219,7 +3276,8 @@
             ]
           },
           "mode": {
-            "description": "Send it without `should_texture` for a two-step task: `preview` makes an untextured\nmesh, and `refine` textures a preview's mesh.",
+            "deprecated": true,
+            "description": "Deprecated: stops working on March 15, 2027. Leave it out to make the model in one call.\nSend it without `should_texture` for a two-step task: `preview` makes an untextured\nmesh, and `refine` textures a preview's mesh.",
             "enum": [
               "preview",
               "refine"
@@ -3352,6 +3410,15 @@
               "string",
               "null"
             ]
+          },
+          "thumbnail_resolution": {
+            "default": 512,
+            "description": "The width and height, in pixels, of the task's preview images: `512` or `1024`. It applies to `output.thumbnail_url` and to any optional preview you request. Any other value returns `400`.",
+            "enum": [
+              512,
+              1024
+            ],
+            "type": "integer"
           },
           "topology": {
             "default": "triangle",
@@ -3816,7 +3883,7 @@
     },
     "securitySchemes": {
       "ApiKeyAuth": {
-        "description": "Send your API key as a Bearer token: `Authorization: Bearer msy_YOUR_API_KEY`. Create keys at https://www.meshy.ai/developers/keys. A Meshy CLI login token (`msy_at_...`) is accepted the same way.",
+        "description": "Send your API key as a Bearer token: `Authorization: Bearer msy_YOUR_API_KEY`. Create keys at https://www.meshy.ai/developers/keys. The access token of a Meshy CLI login is accepted the same way.",
         "scheme": "bearer",
         "type": "http"
       }
@@ -3831,11 +3898,11 @@
       "name": "Meshy API Support",
       "url": "https://docs.meshy.ai"
     },
-    "description": "Meshy API v2 gives every task one response shape (the task object), one set of task\nroutes (`/v2/tasks`), and one error format.\n\n**Preview.** This specification is a preview. It isn't listed on the public site yet.\n\n**Authentication.** Send your API key as a Bearer token:\n`Authorization: Bearer msy_YOUR_API_KEY`. Create keys at\nhttps://www.meshy.ai/developers/keys.\n\n**Asynchronous model.** A create (`POST /v2/<endpoint>`) returns `202 Accepted` with the\ntask object (`status: PENDING`, your request in `input`, `output: null`), a `Location`\nheader (`/openapi/v2/tasks/{id}`) and a `Retry-After` header. Read the task with\n`GET /v2/tasks/{id}` until `status` is `SUCCEEDED`, `FAILED` or `CANCELED`, waiting\n`Retry-After` seconds between reads, or stream it with `GET /v2/tasks/{id}/stream`.\nOn `SUCCEEDED`, the results are in `output`, whose fields depend on the task `type`.\nText to 3D is the one exception: its create response also keeps `result` (the task ID),\nand its `Location` is `/openapi/v2/text-to-3d/{id}`. Read that task on `/v2/tasks` like\nany other.\n\n**Errors.** A request that fails returns an HTTP error with\n`{\"type\": \"...\", \"code\": \"...\", \"message\": \"...\", \"doc_url\": ...}`, where `doc_url` is a\nlink or `null` (see `Error`). Branch on `code` or `type`, not on `message`: `400` bad\ninput, `401` missing or bad API key, `402` not enough credits, a credit limit, or a plan\nthat doesn't allow the request, `403` not allowed (an IP allowlist or content\nmoderation), `404` unknown task or route, `429` too many requests (wait `Retry-After`\nseconds when the header is sent). The one exception is Text to 3D: a request it rejects\nbefore reading the API key returns only `{\"message\": \"...\"}`. A task that fails later\nhas `status: FAILED` and a `task_error` object.\n\n**Unknown parameters.** A create request with a top-level parameter the endpoint doesn't\ndefine, such as a misspelled name or a removed v1 parameter, returns `400` with code\n`parameter_unknown`. `message` names the parameter and what to send instead. Text to 3D\nrequests with `mode` ignore such a parameter.\n\n**Choosing models.** Before the first create request, find out what the user is making,\nfor example a game character, a product render, or a 3D print. If they haven't said, ask.\nThen pick the models from the \"Choose by project\" table at https://docs.meshy.ai/api/v2/models.md. Leaving `ai_model`\nout gives Meshy 7.1, a dense, detailed mesh that doesn't suit a low-poly game asset.\n`texture_model` has no default: every request for a textured model names one.\n\n**Scope.** Every v2 create, the `/v2/tasks` routes, `/v2/balance`, `/v2/usage/tasks`\nand `/v2/animations/library`. Not included: Creative Lab (v1 only) and the legacy\nText to 3D read routes under `/v2/text-to-3d/{id}` (read every task on `/v2/tasks`).",
+    "description": "Meshy API v2 gives every task one response shape (the task object), one set of task\nroutes (`/v2/tasks`), and one error format.\n\n**Authentication.** Send your API key as a Bearer token:\n`Authorization: Bearer msy_YOUR_API_KEY`. Create keys at\nhttps://www.meshy.ai/developers/keys.\n\n**Asynchronous model.** A create (`POST /v2/<endpoint>`) returns `202 Accepted` with the\ntask object (`status: PENDING`, your request in `input`, `output: null`), a `Location`\nheader (`/openapi/v2/tasks/{id}`) and a `Retry-After` header. Read the task with\n`GET /v2/tasks/{id}` until `status` is `SUCCEEDED`, `FAILED` or `CANCELED`, waiting\n`Retry-After` seconds between reads, or stream it with `GET /v2/tasks/{id}/stream`.\nOn `SUCCEEDED`, the results are in `output`, whose fields depend on the task `type`.\nText to 3D is the one exception: its create response also keeps `result` (the task ID),\nand its `Location` is `/openapi/v2/text-to-3d/{id}`. Read that task on `/v2/tasks` like\nany other.\n\n**Errors.** A request that fails returns an HTTP error with\n`{\"type\": \"...\", \"code\": \"...\", \"message\": \"...\", \"doc_url\": ...}`, where `doc_url` is a\nlink or `null` (see `Error`). Branch on `code` or `type`, not on `message`: `400` bad\ninput, `401` missing or bad API key, `402` not enough credits, a credit limit, or a plan\nthat doesn't allow the request, `403` not allowed (an IP allowlist or content\nmoderation), `404` unknown task or route, `429` too many requests (wait `Retry-After`\nseconds when the header is sent). The one exception is Text to 3D: a request it rejects\nbefore reading the API key returns only `{\"message\": \"...\"}`. A task that fails later\nhas `status: FAILED` and a `task_error` object.\n\n**Unknown parameters.** A create request with a top-level parameter the endpoint doesn't\ndefine, such as a misspelled name or a removed v1 parameter, returns `400` with code\n`parameter_unknown`. `message` names the parameter and what to send instead. Text to 3D\nrequests with `mode` ignore such a parameter.\n\n**Choosing models.** Before the first create request, find out what the user is making,\nfor example a game character, a product render, or a 3D print. If they haven't said, ask.\nThen pick the models from the \"Choose by project\" table at https://docs.meshy.ai/api/v2/models.md. Leaving `ai_model`\nout gives Meshy 7.1, a dense, detailed mesh that doesn't suit a low-poly game asset.\n`texture_model` has no default: every request for a textured model names one.\n\n**Scope.** Every v2 create, the `/v2/tasks` routes, `/v2/balance`, `/v2/usage/tasks`\nand `/v2/animations/library`. Not included: Creative Lab (v1 only) and the legacy\nText to 3D read routes under `/v2/text-to-3d/{id}` (read every task on `/v2/tasks`).",
     "summary": "AI-powered 3D asset generation REST API, version 2.",
     "termsOfService": "https://www.meshy.ai/terms-of-use",
     "title": "Meshy API v2",
-    "version": "v0.162.0+982d7df90"
+    "version": "v0.232.0+3522c9b8f"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -5252,7 +5319,7 @@
                   "taskNotFound": {
                     "value": {
                       "code": "task_not_found",
-                      "doc_url": null,
+                      "doc_url": "https://docs.meshy.ai/en/api/v2/asset-retention",
                       "message": "Task \"018a210d-8ba4-705c-b111-1f1776f7f578\" not found",
                       "type": "not_found"
                     }
@@ -5404,7 +5471,7 @@
     },
     "/v2/text-to-3d": {
       "post": {
-        "description": "Creates a Text to 3D task and returns the task object with `202`. The task runs in the\nbackground: read its result with `GET /v2/tasks/{id}`, stream it, or get it by webhook.\n\nOne route makes three kinds of task, picked by `mode` and `should_texture`:\n\n- Omit `mode` for a one-call task, `type` `text-to-3d`. `should_texture` (default `true`)\n  picks a textured model, which needs `texture_model`, or the mesh only (`false`).\n- `mode: preview` makes an untextured mesh, `type` `text-to-3d-preview`.\n- `mode: refine` with `preview_task_id` textures a preview's mesh, `type` `text-to-3d-refine`.\n\nThe `type` filter `text-to-3d` on `GET /v2/tasks` lists all three kinds; `text-to-3d-preview`\nand `text-to-3d-refine` list one kind each.",
+        "description": "Creates a Text to 3D task and returns the task object with `202`. The task runs in the\nbackground: read its result with `GET /v2/tasks/{id}`, stream it, or get it by webhook.\n\nOne route makes three kinds of task, picked by `mode` and `should_texture`:\n\n- Omit `mode` for a one-call task, `type` `text-to-3d`. `should_texture` (default `true`)\n  picks a textured model, which needs `texture_model`, or the mesh only (`false`).\n- `mode: preview` makes an untextured mesh, `type` `text-to-3d-preview`.\n- `mode: refine` with `preview_task_id` textures a preview's mesh, `type` `text-to-3d-refine`.\n\n`mode` is deprecated and stops working on March 15, 2027: make new models in one call.\n\nThe `type` filter `text-to-3d` on `GET /v2/tasks` lists all three kinds; `text-to-3d-preview`\nand `text-to-3d-refine` list one kind each.",
         "operationId": "createTextTo3DTask",
         "parameters": [
           {

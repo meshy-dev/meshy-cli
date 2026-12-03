@@ -424,6 +424,16 @@ func (k *Keyring) Seal(ctx context.Context, dir, plaintext string) (string, erro
 	return sealPrefix + "." + string(store) + "." + base64.StdEncoding.EncodeToString(payload), nil
 }
 
+// SealedIn is the key store a value from Seal names, or "" when the value
+// is not one.
+func SealedIn(sealed string) KeyStore {
+	parts := strings.Split(sealed, ".")
+	if len(parts) != 3 || parts[0] != sealPrefix || !slices.Contains(stores, KeyStore(parts[1])) {
+		return ""
+	}
+	return KeyStore(parts[1])
+}
+
 // Open decrypts a value from Seal. Every failure (an unknown format, a key
 // that is gone or cannot be read, a value that does not decrypt) is an
 // *UnreadableError, except a canceled ctx, which is returned as such.
