@@ -1,7 +1,8 @@
 /**
- * API v1 shutdown notice (D-098): two `notice:` lines on stderr at the end of
- * every command outside LOCAL_COMMANDS. Meshy API v1 shuts down on
- * 2027-01-16 and most 0.8 commands call it, so the people, scripts, CI jobs
+ * API v1 deprecation notice (D-098): two `notice:` lines on stderr at the end of
+ * every command outside LOCAL_COMMANDS. On 2027-03-15 the Meshy API v1
+ * endpoints that have a v2 version stop working, and most 0.8 commands use
+ * them, so the people, scripts, CI jobs
  * and agents running them need to hear it before their commands start
  * failing.
  *
@@ -22,8 +23,8 @@ export const V1_NOTICE_OPT_OUT = "MESHY_CLI_NO_V1_NOTICE";
 /** The two lines, without the `notice:` prefix; the upgrade command names the installed package. */
 export function v1NoticeLines(packageName: string = PACKAGE_NAME): [string, string] {
   return [
-    "Meshy API v1 shuts down on 2027-01-16, and most meshy-cli 0.8 commands depend on it.",
-    `Upgrade to meshy-cli 1.0 when it ships in early January 2027 (npm i -g ${packageName}@latest; commands and flags change in 1.0). ` +
+    "Meshy API v1 is deprecated: on 2027-03-15, the v1 endpoints that have a v2 version stop working, and most meshy-cli 0.8 commands use them.",
+    `Upgrade to meshy-cli 1.0 (npm i -g ${packageName}@latest; commands and flags change in 1.0). ` +
       "If your agent runs meshy-cli through the Meshy 3D Agent skills, update the skills instead.",
   ];
 }

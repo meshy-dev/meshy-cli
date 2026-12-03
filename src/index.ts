@@ -8,7 +8,7 @@
  *   - route every failure — including Commander parse errors — through one
  *     exit that renders the v1 error envelope in the format the command would have used;
  *   - flush stdout before exiting;
- *   - end every command outside LOCAL_COMMANDS with the API v1 shutdown notice on stderr;
+ *   - end every command outside LOCAL_COMMANDS with the API v1 deprecation notice on stderr;
  *   - route every request through the proxy HTTPS_PROXY / HTTP_PROXY name.
  */
 

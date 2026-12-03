@@ -1,5 +1,5 @@
 /**
- * API v1 shutdown notice (D-098): two `notice:` lines at the end of stderr for
+ * API v1 deprecation notice (D-098): two `notice:` lines at the end of stderr for
  * every top-level command Commander dispatches to outside LOCAL_COMMANDS,
  * success or failure, whoever runs it. stdout keeps exactly the envelope it
  * had before; LOCAL_COMMANDS, help and --version print no notice;
@@ -15,12 +15,12 @@ import { printV1Notice, shouldShowV1Notice, v1NoticeLines } from "../src/interna
 import { LOCAL_COMMANDS } from "../src/root.js";
 import { DIST_ENTRY, isolatedEnv, jsonReply, parseSingleJson, runCli, startMockApi, tmpDir, V1_NOTICE } from "./helpers/cli.js";
 
-const LINE_1 = "Meshy API v1 shuts down on 2027-01-16, and most meshy-cli 0.8 commands depend on it.";
+const LINE_1 = "Meshy API v1 is deprecated: on 2027-03-15, the v1 endpoints that have a v2 version stop working, and most meshy-cli 0.8 commands use them.";
 const lineTwo = (pkg: string): string =>
-  `Upgrade to meshy-cli 1.0 when it ships in early January 2027 (npm i -g ${pkg}@latest; commands and flags change in 1.0). ` +
+  `Upgrade to meshy-cli 1.0 (npm i -g ${pkg}@latest; commands and flags change in 1.0). ` +
   "If your agent runs meshy-cli through the Meshy 3D Agent skills, update the skills instead.";
 
-test("the notice: the shutdown date, then the upgrade command for the package this build came from", () => {
+test("the notice: the date, then the upgrade command for the package this build came from", () => {
   assert.deepEqual(v1NoticeLines("meshy-cli"), [LINE_1, lineTwo("meshy-cli")]);
   assert.deepEqual(v1NoticeLines("@meshy-ai/cli"), [LINE_1, lineTwo("@meshy-ai/cli")]);
 });

@@ -1804,16 +1804,20 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   has just received an access token, and `auth status` asks only when the
   credential in use is one.
 
-## D-098 Every dispatched command outside LOCAL_COMMANDS ends with the API v1 shutdown notice
+## D-098 Every dispatched command outside LOCAL_COMMANDS ends with the API v1 deprecation notice
 
-- Meshy API v1 shuts down on 2027-01-16. Most 0.8 commands call it (of the
-  task resources only `text-to-3d` is on v2, and Creative Lab has its own
-  path), so from that day they fail. meshy-cli 1.0 moves to v2 and ships in
-  early January 2027 under the same package names; its commands and flags
-  differ from 0.8, so a script needs lead time.
+- Meshy API v1 is deprecated: it gets no new features after 2027-01-15, and
+  on 2027-03-15 the v1 endpoints that have a v2 version stop working. Most
+  0.8 commands use them (of the task resources only `text-to-3d` is on v2),
+  so from that day they fail. Creative Lab is not in v2 and keeps working;
+  its commands still get the notice, which says "most" commands. meshy-cli
+  1.0 moves to v2 under the same package names; its commands and flags
+  differ from 0.8, so a script needs lead time. 0.8.10, the release with the
+  notice, ships after 1.0, so the upgrade it names can be installed; the
+  notice gives no 1.0 date, which a released 0.8 could not correct.
 - Every command outside `LOCAL_COMMANDS` ends with two `notice:` lines on stderr,
   after the result and the update hint, and after a failed command's error:
-  the date, then the upgrade command for the package the build was installed
+  the 2027-03-15 date, then the upgrade command for the package the build was installed
   from (`meshy-cli` or `@meshy-ai/cli`) and, for agents that run the CLI
   through the Meshy 3D Agent skills, to update the skills, which move to 1.0
   themselves. Local commands, help and `--version` print nothing. The
