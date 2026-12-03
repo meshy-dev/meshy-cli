@@ -367,6 +367,24 @@ func TestDoctorReportsWhatIsBroken(t *testing.T) {
 		}
 		expect(t, checks(t, env), "config_dir", "fail", "meshy auth login cannot create it: "+ro+" is not writable")
 	})
+	t.Run("a configuration directory behind a broken symbolic link", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symbolic links need a privilege on Windows")
+		}
+		broken := filepath.Join(t.TempDir(), "broken")
+		if err := os.Symlink(filepath.Join(filepath.Dir(broken), "gone"), broken); err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{broken, filepath.Join(broken, "a", "meshy")} {
+			e := newAuthEnv(t)
+			e["MESHY_CONFIG_DIR"] = dir
+			r, env := doctor(t, e)
+			if r.code != 0 {
+				t.Fatalf("exit %d\n%s", r.code, r.stdout)
+			}
+			expect(t, checks(t, env), "config_dir", "fail", "meshy auth login cannot create it: "+broken+" is not writable")
+		}
+	})
 	t.Run("a workspace that does not exist", func(t *testing.T) {
 		e := newAuthEnv(t)
 		r, env := doctor(t, e, "--workspace", filepath.Join(t.TempDir(), "nope"))

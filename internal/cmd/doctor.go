@@ -229,11 +229,13 @@ func configDirCheck(inv *Invocation) doctorCheck {
 	st, err := os.Stat(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		// doctor does not create it; a login does, inside its nearest
-		// existing parent, which must take a new file.
-		parent := filepath.Dir(dir)
+		// doctor does not create it; a login does, inside the nearest path
+		// that is there, which must take a new file. Lstat stops at a
+		// broken symbolic link (dir itself or a parent): a login cannot
+		// create a directory where it is.
+		parent := dir
 		for {
-			if _, err := os.Stat(parent); !errors.Is(err, fs.ErrNotExist) || filepath.Dir(parent) == parent {
+			if _, err := os.Lstat(parent); !errors.Is(err, fs.ErrNotExist) || filepath.Dir(parent) == parent {
 				break
 			}
 			parent = filepath.Dir(parent)
