@@ -69,8 +69,11 @@ func (inv *Invocation) noticeUpdate(found *cobra.Command, failed bool) {
 // optedOut reads the opt-out flag from the raw arguments, up to "--", for a
 // run whose flags cobra could not parse: flag parsing stops at a bad flag,
 // and the run then fails before the flags after it are read; one of them
-// may still be --no-update-check (or =true). Once the flags are parsed,
-// the parsed value decides (the last one given wins).
+// may still be --no-update-check (or =true). Once the command runs, the
+// parsed value decides (the last one given wins). A run whose flags parsed
+// but whose arguments were refused never ran, so it is read here too: one
+// that ends in --no-update-check=false after =true then shows no notice,
+// which its next run does.
 func optedOut(args []string) bool {
 	if i := slices.Index(args, "--"); i >= 0 {
 		args = args[:i]
