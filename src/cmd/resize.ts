@@ -29,19 +29,6 @@ const spec: ResourceCommandSpec = {
         );
     },
     toPayload(opts) {
-      if (!opts.inputTaskId && !opts.modelUrl && !opts.data) {
-        throw new UsageError("provide --input-task-id or --model-url");
-      }
-      const modes = [
-        opts.resizeHeight != null,
-        opts.resizeLongestSide != null,
-        opts.autoSize === true,
-      ].filter(Boolean).length;
-      if (modes !== 1 && !opts.data) {
-        throw new UsageError(
-          "provide exactly one sizing mode: --resize-height, --resize-longest-side, or --auto-size true",
-        );
-      }
       return {
         input_task_id: opts.inputTaskId,
         model_url: opts.modelUrl,
@@ -50,6 +37,29 @@ const spec: ResourceCommandSpec = {
         auto_size: opts.autoSize,
         origin_at: opts.originAt,
       };
+    },
+    validatePayload(payload) {
+      const { input_task_id, model_url, auto_size } = payload;
+      const hasSource = (value: unknown): boolean => typeof value === "string" && value.trim().length > 0;
+      if (!hasSource(input_task_id) && !hasSource(model_url)) {
+        throw new UsageError("provide --input-task-id or --model-url");
+      }
+      const dimensions = ["resize_height", "resize_longest_side"] as const;
+      const modes = [...dimensions, "auto_size"].filter((key) => payload[key] !== undefined);
+      if (modes.length !== 1) {
+        throw new UsageError(
+          "provide exactly one sizing mode: --resize-height, --resize-longest-side, or --auto-size true",
+        );
+      }
+      for (const key of dimensions) {
+        const value = payload[key];
+        if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value <= 0)) {
+          throw new UsageError(`${key} must be a finite number greater than 0`);
+        }
+      }
+      if (auto_size !== undefined && auto_size !== true) {
+        throw new UsageError("auto_size must be true to select automatic sizing");
+      }
     },
   },
   endpointOf: (c) => c.resize,
