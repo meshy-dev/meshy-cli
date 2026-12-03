@@ -294,16 +294,18 @@ Exit codes: `0` ok · `1` task FAILED/CANCELED while waiting, or unclassified ·
     the tasks are older than the operation's `started_at`
     (`meshy operations show <operation-id>`) or the list runs out. Compare
     `result.items[].created_at` (epoch ms, `--format json`) with `started_at`. A larger
-    `--page-size` covers the range in fewer requests.
+    `--page-size` covers the range in fewer requests, ideally one.
   - Found → `meshy operations resolve <operation-id> --task-id <task-id>`.
   - Not found → not proof yet: the server may still be creating it. Check again a few
     minutes after `started_at`, paging the same way. Only if that check also gets past
     `started_at`, or to the end of the list (empty included), without finding it,
     `meshy operations resolve <operation-id> --not-created` (the same `--operation-id`
     then submits once). A failed `list`, pages you could not reach, a task that may
-    have been deleted since (deleted tasks do not show in `list`), tasks deleted while
-    you paged (later pages shift and can skip it), or any doubt → leave it unresolved,
-    tell the user, and do not create again.
+    have been deleted since (deleted tasks do not show in `list`), a check that took more
+    than one page when deletions between those requests cannot be ruled out (later
+    pages shift and can skip it; the pages look the same either way), or any doubt →
+    leave it unresolved, tell the user, and do not create again, even though the check
+    got past `started_at` or to the end of the list.
   - A replay that says the operation is `started` is the same case (the earlier process
     was killed mid-request).
 - A `FAILED` task → relay `result.task.task_error.message` verbatim; do not guess a cause.

@@ -72,7 +72,7 @@ one JSON document (`ndjson` streams emit one line per event plus a final
     (`meshy operations show <operation-id>`) or the list runs out. Compare
     `result.items[].created_at` (epoch milliseconds) from `--format json`; the
     terminal view shows only relative times. A larger `--page-size` covers the
-    range in fewer requests.
+    range in fewer requests, ideally one.
   - Found: `meshy operations resolve <operation-id> --task-id <task-id>`
     (a replay of that `--operation-id` then returns it).
   - Not found: that does not prove no task exists yet; the server may still be
@@ -83,9 +83,11 @@ one JSON document (`ndjson` streams emit one line per event plus a final
     `operations/resolved/` and the same `--operation-id` submits again). Leave
     the operation unresolved and do not create again if a `list` call fails, you
     cannot page back that far, the task may have been deleted since (a deleted
-    task does not show in `list`), tasks were deleted while you paged (later
-    pages shift and can skip it), or you are unsure for any other reason: a
-    second create is billed again.
+    task does not show in `list`), the check took more than one page and you
+    cannot rule out deletions between those requests (later pages shift and can
+    skip it, and the pages look the same either way), or you are unsure for any
+    other reason: a second create is billed again. Reaching past `started_at` or
+    the end of the list is not enough on its own in those cases.
 
   A record still at `started` means the process was killed mid-request;
   reconcile it the same way.
