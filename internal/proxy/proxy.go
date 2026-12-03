@@ -87,19 +87,21 @@ func FromEnv(getenv func(string) string) Settings {
 // nothing after the host but "/". Anything else, such as host:port without
 // a scheme or a socks5:// URL, is not a proxy this CLI uses.
 func parse(value string) (*url.URL, bool) {
-	// 0.8 took letters outside ASCII in a user or password as typed and
-	// percent-encoded them; Go refuses them unencoded.
-	var b strings.Builder
-	for i := range len(value) {
-		if c := value[i]; c >= utf8.RuneSelf {
-			fmt.Fprintf(&b, "%%%02X", c)
-		} else {
-			b.WriteByte(c)
-		}
-	}
-	u, err := url.Parse(b.String())
+	u, err := url.Parse(escape(value))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Opaque != "" || u.Hostname() == "" {
 		return nil, false
+	}
+	// A WHATWG URL reads a host whose last label is a number as an IPv4
+	// address: 10.1 is 10.0.0.1, and 192.168.1.999 is no URL at all.
+	if a, isIPv4, ok := ipv4(u.Hostname()); isIPv4 && !strings.HasPrefix(u.Host, "[") {
+		if !ok {
+			return nil, false
+		}
+		port := u.Port()
+		u.Host = a.String()
+		if port != "" {
+			u.Host = net.JoinHostPort(u.Host, port)
+		}
 	}
 	if password, _ := u.User.Password(); !utf8.ValidString(u.User.Username()) || !utf8.ValidString(password) {
 		return nil, false
@@ -113,6 +115,75 @@ func parse(value string) (*url.URL, bool) {
 		return nil, false
 	}
 	return u, true
+}
+
+// escape percent-encodes what a WHATWG URL, as 0.8 read the value, takes as
+// typed and Go refuses unencoded: letters outside ASCII, and in a user or
+// password a space, a control character or any of "<>[]^`{|}.
+func escape(value string) string {
+	start, end := 0, 0
+	if _, rest, ok := strings.Cut(value, "://"); ok {
+		start = len(value) - len(rest)
+		if i := strings.IndexAny(rest, `/?#\`); i >= 0 {
+			rest = rest[:i]
+		}
+		end = start + max(strings.LastIndex(rest, "@"), 0)
+	}
+	var b strings.Builder
+	for i := range len(value) {
+		c := value[i]
+		inUserinfo := i >= start && i < end && !strings.ContainsRune(`-._~!$&'()*+,;=:%@`, rune(c)) &&
+			!('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9')
+		if c >= utf8.RuneSelf || inUserinfo {
+			fmt.Fprintf(&b, "%%%02X", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// ipv4 reads host as a WHATWG URL does: isIPv4 when its last label, a
+// trailing dot aside, is a number, and then ok when it is an address of up
+// to four parts, each decimal, hex after 0x or octal after a leading 0.
+func ipv4(host string) (a netip.Addr, isIPv4, ok bool) {
+	parts := strings.Split(strings.TrimSuffix(host, "."), ".")
+	last := parts[len(parts)-1]
+	if _, isNumber := ipv4Number(last); !isNumber && (last == "" || strings.Trim(last, "0123456789") != "") {
+		return a, false, false
+	}
+	var n uint64
+	for i, part := range parts {
+		v, ok := ipv4Number(part)
+		switch {
+		case !ok || len(parts) > 4:
+			return a, true, false
+		case i < len(parts)-1 && v <= 255:
+			n += v << (8 * (3 - i))
+		case i == len(parts)-1 && v < 1<<(8*(5-len(parts))):
+			n += v // the last part fills the bytes left
+		default:
+			return a, true, false
+		}
+	}
+	return netip.AddrFrom4([4]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)}), true, true
+}
+
+func ipv4Number(s string) (uint64, bool) {
+	base := 10
+	switch {
+	case s == "":
+		return 0, false
+	case len(s) > 1 && (s[:2] == "0x" || s[:2] == "0X"):
+		s, base = s[2:], 16
+	case len(s) > 1 && s[0] == '0':
+		s, base = s[1:], 8
+	}
+	if s == "" {
+		return 0, true
+	}
+	v, err := strconv.ParseUint(s, base, 64)
+	return v, err == nil || errors.Is(err, strconv.ErrRange) // too large to be a part, but a number
 }
 
 // Proxy is the proxy of a request to u: nil for none. It fails when a

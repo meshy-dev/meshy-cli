@@ -111,6 +111,14 @@ func TestAnInvalidProxyStopsEveryRequestAndNamesOnlyTheVariable(t *testing.T) {
 		"http://proxy.example:65536",
 		"http://:3128",
 		"::",
+		// A host whose last label is a number is an IPv4 address to 0.8.
+		"http://192.168.1.999:3128",
+		"http://1.2.3.4.5:3128",
+		"http://foo.123:3128",
+		"http://08.0.0.1:3128",
+		"http://4294967296:3128",
+		"http://0xffffffffffffffffffff:3128",
+		`http://user:a\b@proxy.example:3128`,
 	} {
 		s := proxy.FromEnv(env("HTTPS_PROXY", value, "HTTP_PROXY", "http://fine:3128", "NO_PROXY", "*"))
 		for _, u := range []string{"https://api.meshy.ai/x", "http://127.0.0.1:1/x", "http://api.example.com/"} {
@@ -137,9 +145,35 @@ func TestValidProxyValues(t *testing.T) {
 		"http://proxy:3128/?":           "http://proxy:3128/?",
 		"http://user:contraseña@proxy":  "http://user:contrase%C3%B1a@proxy",
 		"http://usér:p@proxy":           "http://us%C3%A9r:p@proxy",
+		// 0.8 read these hosts as IPv4 addresses and connected there.
+		"http://10.1:3128":       "http://10.0.0.1:3128",
+		"http://010.0.0.1:3128":  "http://8.0.0.1:3128",
+		"http://0x0a.0.0.1":      "http://10.0.0.1",
+		"http://1.2.3.4.:3128":   "http://1.2.3.4:3128",
+		"http://4294967295:3128": "http://255.255.255.255:3128",
+		"http://123.foo:3128":    "http://123.foo:3128",
 	} {
 		if got, err := via(t, proxy.FromEnv(env("HTTP_PROXY", value)), "http://api.example.com/"); got != want || err != nil {
 			t.Errorf("%q: via %q (%v), want %q", value, got, err, want)
+		}
+	}
+	// The user and password reach the proxy as typed, as 0.8 sent them.
+	for value, want := range map[string]string{
+		"http://user:demo[42]@proxy:3128":            "user:demo[42]",
+		"http://user:demo word@proxy:3128":           "user:demo word",
+		"http://us er:a\"b<c>d^e`f{g|h}i@proxy:3128": "us er:a\"b<c>d^e`f{g|h}i",
+		"http://user:a@b@proxy:3128":                 "user:a@b",
+		"http://user:pa%20ss@proxy:3128":             "user:pa ss",
+		"http://user:p'w(x)*!$&+,;=~@proxy:3128":     "user:p'w(x)*!$&+,;=~",
+		"http://user:contraseña@proxy:3128":          "user:contraseña",
+	} {
+		p, err := proxy.FromEnv(env("HTTPS_PROXY", value)).Proxy(&url.URL{Scheme: "https", Host: "api.example.com"})
+		if err != nil || p == nil || p.Host != "proxy:3128" {
+			t.Errorf("%q: proxy %v (%v)", value, p, err)
+			continue
+		}
+		if password, _ := p.User.Password(); p.User.Username()+":"+password != want {
+			t.Errorf("%q: credentials %q:%q, want %q", value, p.User.Username(), password, want)
 		}
 	}
 }
