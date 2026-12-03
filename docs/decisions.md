@@ -1815,6 +1815,11 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   differ from 0.8, so a script needs lead time. 0.8.10, the release with the
   notice, ships after 1.0, so the upgrade it names can be installed; the
   notice gives no 1.0 date, which a released 0.8 could not correct.
+- From 0.8.10 on, `release.yml` publishes both packages under the `legacy`
+  dist-tag. `latest` stays on 1.0 (npm refuses to publish a lower version to
+  it), so `@latest` in the notice installs 1.0, while an install that asks for
+  0.8 (`meshy-cli@legacy`, `meshy-cli@0.8`, a `^0.8` range) gets the release
+  with the notice.
 - Every command outside `LOCAL_COMMANDS` ends with two `notice:` lines on stderr,
   after the result and the update hint, and after a failed command's error:
   the 2027-03-15 date, then the upgrade command for the package the build was installed
