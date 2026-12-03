@@ -25,12 +25,13 @@ const creditHint = "Out of credits, or this request needs a paid plan (the messa
 	"Confirm with: meshy balance get. Upgrade your plan for more monthly credits, or buy a credit pack: " +
 	"https://www.meshy.ai/settings/subscription?utm_source=meshy-cli&utm_medium=insufficient_credits"
 
-// RouteNotFound is how a 404 route_not_found is explained.
+// RouteNotFound is where the path of a request came from, which decides
+// whether a 404 route_not_found gets a hint.
 type RouteNotFound int
 
 const (
-	// SpecRoute: the path came from the API reference, so the route exists
-	// and the account cannot reach it yet.
+	// SpecRoute: the path came from the API reference; the CLI does not
+	// guess why the API has no such route, so the error has no hint.
 	SpecRoute RouteNotFound = iota
 	// TypedRoute: the caller typed the path (meshy api), which may be wrong.
 	TypedRoute
@@ -91,12 +92,8 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 		e.Recovery = &output.Recovery{Action: "wait"}
 		e.Hint = "The task is still running: it cannot be stopped and its credits are spent. Wait for the result; delete it afterwards only if it should be gone (permanent, no refund)."
 	case output.CodeNotFound:
-		if isV2 && body.Code == "route_not_found" {
-			if route == SpecRoute {
-				e.Hint = "The v2 API is not open to this account yet. The command is not at fault; it works once v2 is available to the account."
-			} else {
-				e.Hint = "No such v2 route: check the method and path against the API reference. If the path is documented there, the v2 API is not open to this account yet."
-			}
+		if isV2 && body.Code == "route_not_found" && route == TypedRoute {
+			e.Hint = "No such v2 route: check the method and path against the API reference."
 		}
 	}
 	return e
