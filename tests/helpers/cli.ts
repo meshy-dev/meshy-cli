@@ -13,9 +13,19 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { v1NoticeLines } from "../../src/internal/v1-notice.js";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const DIST_ENTRY = join(repoRoot, "dist", "index.js");
+
+/**
+ * What a command outside LOCAL_COMMANDS leaves at the end of stderr when it
+ * is not a terminal (D-098). The harness keeps the notice on, so the black-box
+ * tests that parse stdout also run with it.
+ */
+export const V1_NOTICE = v1NoticeLines()
+  .map((line) => `notice: ${line}\n`)
+  .join("");
 
 export interface RunResult {
   code: number;

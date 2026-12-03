@@ -8,7 +8,7 @@
  *   - lines: anything else (agents, CI, `2> log`). One plain line per step
  *            start, per status or percentage change, and per step end. Same
  *            text 0.3.x printed, minus the repeat on every poll.
- *   - off:   `--format ndjson`: its consumers read events, and stderr stays quiet.
+ *   - off:   `--format ndjson`: its consumers read events, so no progress goes to stderr.
  *
  * Only stderr is ever written. Nothing here is a machine contract — the skill
  * docs tell agents never to scrape it.

@@ -1803,3 +1803,56 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
 - `fetchAccount` no longer checks the token. Its callers know the kind: a login
   has just received an access token, and `auth status` asks only when the
   credential in use is one.
+
+## D-098 Every dispatched command outside LOCAL_COMMANDS ends with the API v1 deprecation notice
+
+- Meshy API v1 is deprecated: it gets no new features after 2027-01-15, and
+  on 2027-03-15 the v1 endpoints that have a v2 version stop working. Most
+  0.8 commands use them (of the task resources only `text-to-3d` is on v2),
+  so from that day they fail. Creative Lab is not in v2 and keeps working;
+  its commands still get the notice, which says "most" commands. meshy-cli
+  1.0 moves to v2 under the same package names; its commands and flags
+  differ from 0.8, so a script needs lead time. 0.8.10, the release with the
+  notice, ships after 1.0, so the upgrade it names can be installed; the
+  notice gives no 1.0 date, which a released 0.8 could not correct.
+- From 0.8.10 on, `release.yml` publishes both packages under the `legacy`
+  dist-tag. `latest` stays on 1.0 (npm refuses to publish a lower version to
+  it), so `@latest` in the notice installs 1.0, while an install that asks for
+  0.8 (`meshy-cli@legacy`, `meshy-cli@0.8`, a `^0.8` range) gets the release
+  with the notice.
+- 1.0 lands on `main` at its release, and 0.8 moves to a `release/0.8`
+  branch cut from the last 0.8 commit there. This change merges into that
+  branch, and 0.8.10 is released from it once both meshy-cli 1.0 and the 1.x
+  Meshy 3D Agent skills are out, so the upgrades the notice names can be
+  installed. The `release` environment has to allow `release/0.8` for that run.
+- Every command outside `LOCAL_COMMANDS` ends with two `notice:` lines on stderr,
+  after the result and the update hint, and after a failed command's error:
+  the 2027-03-15 date, then the upgrade command for the package the build was installed
+  from (`meshy-cli` or `@meshy-ai/cli`) and, for agents that run the CLI
+  through the Meshy 3D Agent skills, to update the skills, which move to 1.0
+  themselves. Local commands, help and `--version` print nothing. The
+  exemption follows `LOCAL_COMMANDS` as it stands, though some of those can
+  still reach the API (`doctor --check-api`, `download` by task id).
+- The command is the one Commander dispatches to (a `preSubcommand` hook on
+  the root), so a global option's value that names a command
+  (`--workspace resources balance`) does not count. A command line the root
+  rejects before it reaches a command (`--bogus balance`, a bad `--format`)
+  has none and, like a bare `meshy`, prints nothing; an unknown option after
+  an API command's name still gets the notice, and so does a command left
+  without its subcommand (`meshy auth` prints its usage and exits 1). Help
+  that was asked for exits 0 with no notice. A help target a command does not
+  have (`meshy auth help logn`) is a usage error like `meshy auth logn`: it
+  prints the usage, exits 1 and gets the notice.
+- A stderr nobody reads any more (EPIPE) is ignored: the notice never changes
+  the command's exit code.
+- Unlike the update notifier (D-014, D-085), which skips CI and
+  `--no-update-check` and prints only at a terminal, it shows whoever runs the
+  command, in every format: `--no-update-check` and the CI variables do not
+  hide it. The Meshy 3D Agent skills pass `--no-update-check` on their
+  commands, and CI is where a dead endpoint breaks first. It reads no state and shows on every run, so
+  a script that merges stderr into stdout sees the same lines each time
+  instead of breaking once a day.
+- stdout and the envelope are unchanged; the notice is not a `warnings`
+  entry. `MESHY_CLI_NO_V1_NOTICE` (any non-empty value) turns it off.
+- The black-box test harness leaves it on, so the subprocess tests that
+  parse stdout also run with it.
