@@ -1,15 +1,33 @@
 // Package js holds the JavaScript rules the ports of meshy-cli 0.8.8's
 // local commands keep, so the same input reads and prints the same in both
-// releases: which characters trim removes, how String(n) spells a number and
-// how JSON.stringify spells a string.
+// releases: which characters trim removes, how String(n) spells a number,
+// how JSON.stringify spells a string and where path.extname finds an
+// extension.
 package js
 
 import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"path/filepath"
 	"strings"
 )
+
+// Extname is Node's path.extname on this platform (path.win32 on Windows):
+// the last element of path, trailing separators skipped, from its last dot
+// on. It is "" when that element has no dot, starts with its only dot
+// (".glb") or is "..". filepath.Ext differs on both counts: it gives ".glb"
+// an extension and stops at a trailing separator.
+func Extname(path string) string {
+	base := filepath.Base(path)
+	if base == ".." {
+		return ""
+	}
+	if dot := strings.LastIndexByte(base, '.'); dot > 0 {
+		return base[dot:]
+	}
+	return ""
+}
 
 // IsSpace reports whether r is white space to JavaScript's
 // String.prototype.trim and the \s of its regular expressions: the Unicode

@@ -54,12 +54,17 @@ func TestResolve(t *testing.T) {
 	obj := put(t, filepath.Join(d, "car.obj"), "v 0 0 0")
 	noExt := put(t, filepath.Join(d, "car"), "glTF")
 	fake := put(t, filepath.Join(d, "fake.glb"), "{}")
+	// As Node's extname reads them, these names have no extension.
+	dotGLB := put(t, filepath.Join(d, ".glb"), "glTF\x02\x00\x00\x00rest")
+	dotGLTF := put(t, filepath.Join(d, ".gltf"), "{}")
 	cases := map[string]string{
 		filepath.Join(d, "none.glb"): "model not found: ",
 		d:                            "not a file: ",
 		obj:                          "meshy view shows .glb and .gltf models (got '.obj'); convert other formats first",
 		noExt:                        "(got 'car')",
 		fake:                         "fake.glb is not a binary glTF file",
+		dotGLB:                       "(got '.glb')",
+		dotGLTF:                      "(got '.gltf')",
 	}
 	if runtime.GOOS != "windows" {
 		// A link named like a model is judged by what it points to.
@@ -208,6 +213,8 @@ func TestServeGLTFNeighbours(t *testing.T) {
 	put(t, filepath.Join(d, "tex", "a b.PNG"), "png")
 	put(t, filepath.Join(d, "notes.txt"), "secret")
 	put(t, filepath.Join(root, "outside.png"), "outside")
+	put(t, filepath.Join(d, ".png"), "png")
+	put(t, filepath.Join(d, "tex", ".png"), "png")
 	if runtime.GOOS != "windows" {
 		if err := os.Symlink(filepath.Join(root, "outside.png"), filepath.Join(d, "out.png")); err != nil {
 			t.Fatal(err)
@@ -230,6 +237,9 @@ func TestServeGLTFNeighbours(t *testing.T) {
 		{"/..%2Foutside.png", "", "", 404},
 		{"/..%5Coutside.png", "", "", 404},
 		{"/tex", "", "", 404},
+		{"/.png", "", "", 404},
+		{"/tex/.png", "", "", 404},
+		{"/tex/a%20b.PNG/", "image/png", "png", 200},
 	} {
 		code, h, b := get(t, s, "GET", c.target, "")
 		if code != c.code || (code == 200 && (h.Get("Content-Type") != c.typ || string(b) != c.body)) {

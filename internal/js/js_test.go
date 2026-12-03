@@ -2,6 +2,7 @@ package js
 
 import (
 	"math"
+	"runtime"
 	"testing"
 	"unicode"
 )
@@ -48,6 +49,41 @@ func TestStringifyString(t *testing.T) {
 	} {
 		if got := StringifyString(s); got != want {
 			t.Errorf("StringifyString(%q) = %s, want %s", s, got, want)
+		}
+	}
+}
+
+// TestExtnameMatchesNode compares with Node 24's path.posix.extname and
+// path.win32.extname on the same input.
+func TestExtnameMatchesNode(t *testing.T) {
+	type c struct{ in, posix, win32 string }
+	for _, c := range []c{
+		{"b.glb", ".glb", ".glb"},
+		{".glb", "", ""},
+		{"..glb", ".glb", ".glb"},
+		{"...glb", ".glb", ".glb"},
+		{".a.b", ".b", ".b"},
+		{"a.", ".", "."},
+		{"a..", ".", "."},
+		{"..", "", ""},
+		{".", "", ""},
+		{"", "", ""},
+		{"b.tar.GLB", ".GLB", ".GLB"},
+		{"b", "", ""},
+		{"/a/.png", "", ""},
+		{"/a/b.png/", ".png", ".png"},
+		{"/a/b.png//", ".png", ".png"},
+		{"/", "", ""},
+		{`/a\.png`, ".png", ""},
+		{`C:\d\.glb`, ".glb", ""},
+		{`C:\d\x.glb`, ".glb", ".glb"},
+	} {
+		want := c.posix
+		if runtime.GOOS == "windows" {
+			want = c.win32
+		}
+		if got := Extname(c.in); got != want {
+			t.Errorf("Extname(%q) = %q, want %q", c.in, got, want)
 		}
 	}
 }
