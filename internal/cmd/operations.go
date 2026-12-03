@@ -19,8 +19,13 @@ func newOperationsCommand() *cobra.Command {
 		Short: "The local journal of create requests: list, show, resolve",
 		Long: "Every create command is journaled before it is sent, under operations/ in the configuration directory\n" +
 			"(a POST through meshy api is not).\n" +
-			"When its outcome is unknown (submission_unknown, exit 10), find the task with meshy tasks list,\n" +
-			"then record what you found with meshy operations resolve. Local only: no credential, no request.",
+			"When its outcome is unknown (submission_unknown, exit 10), find the task with the list command the\n" +
+			"error's recovery names (meshy tasks list, or the stage's list for creative-lab), run with the same\n" +
+			"--profile or --api-key-file as the create, and the same MESHY_API_KEY when the create took its key\n" +
+			"from there (no flag carries it), and record what you found with meshy operations resolve;\n" +
+			"its --help says when a task that is not in the list may be released. Until you are sure, leave the\n" +
+			"operation as it is and do not create again.\n" +
+			"Local only: no credential, no request.",
 	}
 	group.AddCommand(newOperationsListCommand(), newOperationsShowCommand(), newOperationsResolveCommand())
 	return group
@@ -95,9 +100,14 @@ func newOperationsResolveCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "resolve <operation-id> (--task-id <id> | --not-created)",
 		Short: "Record how a create whose outcome was unknown turned out",
-		Long: "Close out a started or unknown create after looking for its task in meshy tasks list:\n" +
+		Long: "Close out a started or unknown create after looking for its task in the list the error named,\n" +
+			"read with the create's own credential (the same --profile or --api-key-file, and the same\n" +
+			"MESHY_API_KEY when the create took its key from there, since no flag carries it):\n" +
 			"--task-id when the task is there (a replay of the --operation-id then returns it without\n" +
-			"creating again), --not-created when it is not (the same --operation-id then submits again).",
+			"creating again). --not-created only if, several minutes after the create was sent, a fresh look\n" +
+			"at the list, paged back (--page-num) past that time, still shows no such task (the same\n" +
+			"--operation-id then submits again): a miss right away proves nothing, since the server may still\n" +
+			"be creating it. While you cannot tell, leave the operation as it is and do not create again.",
 		Args: cobra.ExactArgs(1),
 	}
 	cmd.Flags().StringVar(&taskID, "task-id", "", "the server created this task for the operation")

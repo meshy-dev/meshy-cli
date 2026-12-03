@@ -6,3 +6,6 @@ tests/fixtures/skill-parity/*.sse -whitespace
 spec/** text eol=lf
 overlay/** text eol=lf
 internal/catalog/catalog.json text eol=lf
+
+# Binary assets the Go CLI embeds; a CRLF conversion would corrupt them.
+assets/*.hdr binary

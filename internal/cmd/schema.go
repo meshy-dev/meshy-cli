@@ -14,14 +14,16 @@ import (
 // path is listed under commands in overlay/cli.yaml, so a generated command
 // cannot take it.
 func builtins() []*cobra.Command {
-	return []*cobra.Command{newSchemaCommand(), newAPICommand(), newOperationsCommand(), newAuthCommand(), newDownloadCommand(), newDoctorCommand()}
+	return []*cobra.Command{newSchemaCommand(), newAPICommand(), newOperationsCommand(), newAuthCommand(), newDownloadCommand(),
+		newViewCommand(), newInspectCommand(), newMeshCommand(), newSlicerCommand(), newCreativeLabCommand(), newDoctorCommand()}
 }
 
 func newSchemaCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "schema [command]",
 		Short: "Show what an API command sends and returns",
-		Long: "Without a command, list every API command. With one (\"rigging create\" or\n" +
+		Long: "Without a command, list the API commands generated from the v2 API reference\n" +
+			"(creative-lab's are described in their own --help). With one (\"rigging create\" or\n" +
 			"\"rigging.create\"), show its flags with their full descriptions and JSON\n" +
 			"Schemas (and which take a local file), its arguments, the groups of flags\n" +
 			"it refuses together, the OAuth scopes it needs, whether it may spend\n" +

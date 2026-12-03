@@ -96,6 +96,16 @@ type Options struct {
 	// credential is refreshed or the operation recorded. Its error stops the
 	// create: nothing is sent or recorded.
 	BeforeSubmit func() error
+	// Reconcile is the command that lists the tasks a create makes, which
+	// a create whose outcome is unknown points to; "" is meshy tasks list.
+	Reconcile string
+}
+
+func (o Options) reconcile() string {
+	if o.Reconcile == "" {
+		return "meshy tasks list"
+	}
+	return o.Reconcile
 }
 
 // Plan is the result of --dry-run: the request as it would be sent, without
@@ -145,7 +155,7 @@ func (x *Executor) Run(ctx context.Context, c *catalog.Command, req catalog.Requ
 	var more []output.Warning
 	switch call.Method {
 	case http.MethodPost:
-		result, more, err = x.create(ctx, c, call, cred, o.OperationID, o.BeforeSubmit)
+		result, more, err = x.create(ctx, c, call, cred, o)
 	case http.MethodGet:
 		result, more, err = x.read(ctx, c, call, cred)
 	default:
