@@ -9,7 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
-	"path/filepath"
+	"os"
 	"strings"
 )
 
@@ -17,14 +17,32 @@ import (
 // the last element of path, trailing separators skipped, from its last dot
 // on. It is "" when that element has no dot, starts with its only dot
 // (".glb") or is "..". filepath.Ext differs on both counts: it gives ".glb"
-// an extension and stops at a trailing separator.
+// an extension and stops at a trailing separator. Like win32, it sets aside
+// a drive letter (C:) but reads no UNC volume, so //host/a.png ends in a.png
+// where filepath.Base finds no element.
 func Extname(path string) string {
-	base := filepath.Base(path)
-	if base == ".." {
+	start := 0
+	if os.PathSeparator == '\\' && len(path) >= 2 && path[1] == ':' {
+		if c := path[0]; 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' {
+			start = 2
+		}
+	}
+	end := len(path)
+	for end > start && os.IsPathSeparator(path[end-1]) {
+		end--
+	}
+	name := path[start:end]
+	for i := len(name) - 1; i >= 0; i-- {
+		if os.IsPathSeparator(name[i]) {
+			name = name[i+1:]
+			break
+		}
+	}
+	if name == ".." {
 		return ""
 	}
-	if dot := strings.LastIndexByte(base, '.'); dot > 0 {
-		return base[dot:]
+	if dot := strings.LastIndexByte(name, '.'); dot > 0 {
+		return name[dot:]
 	}
 	return ""
 }

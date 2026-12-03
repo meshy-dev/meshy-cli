@@ -86,6 +86,11 @@ func TestExtnameMatchesNode(t *testing.T) {
 		{`c:\`, "", ""},
 		{"C:", "", ""},
 		{".png.png", ".png", ".png"},
+		{`\\?\C:\a.png`, ".png", ".png"},
+		{`\\?\C:\.png`, ".png", ""},
+		{`\\?\UNC\srv\share\a.png`, ".png", ".png"},
+		{`\\.\pipe\x`, `.\pipe\x`, ""},
+		{"C:/a.b/", ".b", ".b"},
 	} {
 		want := c.posix
 		if runtime.GOOS == "windows" {
