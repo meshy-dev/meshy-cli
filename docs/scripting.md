@@ -54,12 +54,29 @@ one JSON document (`ndjson` streams emit one line per event plus a final
   (`~/.config/meshy/operations/<operation-id>.json`, no key material). A lost
   response, a 5xx or a malformed success is `submission_unknown` (exit 10): the
   server may have created the task, so the CLI never retries and never suggests
-  re-running the create. Reconcile with `list`, then record what it showed:
-  `meshy operations resolve <operation-id> --task-id <id>` when the task is
-  there (a replay of that `--operation-id` then returns it), or
-  `--not-created` when it is not (the record moves to `operations/resolved/`
-  and the same `--operation-id` submits again). A record still at `started`
-  means the process was killed mid-request; resolve it the same way.
+  re-running the create. Reconciling is a check you make by hand; the CLI cannot
+  see whether the server created a task:
+  - Run `<resource> list` with the credential the create used, because `list`
+    shows only that account's tasks. If the create took its key from
+    `MESHY_API_KEY`, set the same variable for `list`; the same goes for
+    `--api-key` and `--api-key-file`. With a stored login, keep the same active
+    profile and leave those three unset. Keep `MESHY_REGION` and the base URLs
+    the same too. `meshy auth status` shows which credential is in effect.
+  - `list` is newest first, 10 per page. Page on with `--page 2`, `--page 3`, …
+    until the tasks are older than the operation's `started_at`
+    (`meshy operations show <operation-id>`); the task is not always on page 1.
+  - Found: `meshy operations resolve <operation-id> --task-id <task-id>`
+    (a replay of that `--operation-id` then returns it).
+  - Not found: that does not prove no task exists yet; the server may still be
+    creating it. Check again a few minutes after `started_at`, paging back the
+    same way. Only if it is still missing, run
+    `meshy operations resolve <operation-id> --not-created` (the record moves to
+    `operations/resolved/` and the same `--operation-id` submits again). When in
+    doubt, leave the operation unresolved and do not create again: a second
+    create is billed again.
+
+  A record still at `started` means the process was killed mid-request;
+  reconcile it the same way.
   `meshy operations list [--state …]` and `show <id>` read the journal. SIGINT,
   SIGTERM and SIGHUP all stop the command cooperatively (exit 130), so the
   journal records what is known; only a hard kill leaves `started`. After a

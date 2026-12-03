@@ -73,7 +73,8 @@ meshy <resource> list [--page-size <n>]
   download manifest).
 - **Never re-run a create after exit 10** (`submission_unknown`): the request was
   sent and the server may have created the task. Run the `error.recovery.command`
-  (`… list`) and reconcile first. Pass `--operation-id <your-id>` to a create so a
+  (`… list`) with the create's credential and reconcile first (see Exit 10 under
+  "When something fails"). Pass `--operation-id <your-id>` to a create so a
   repeat of the same request replays the recorded outcome instead of billing again;
   a different key/account, payload or image under the same id is refused (exit 2).
   An OAuth profile without an account id or login id (saved before `login_id` existed)
@@ -278,11 +279,23 @@ Exit codes: `0` ok · `1` task FAILED/CANCELED while waiting, or unclassified ·
 - `result.downloads.material_links.status: "incomplete"` → name the references that
   stayed unresolved (`texture_maps[].resolved_to: null`) instead of claiming the model
   loads.
-- Exit 10 → reconcile with `<resource> list`; never submit the same create again blindly.
-  Then record the finding: `meshy operations resolve <operation-id> --task-id <id>` if the
-  task is in the list, `--not-created` if it is not (the same `--operation-id` then submits
-  once). A replay that says the operation is `started` is the same case (the earlier
-  process was killed mid-request).
+- Exit 10 → never submit the same create again blindly; reconcile by hand:
+  - Run `<resource> list` with the create's own credential, since `list` shows only
+    that account's tasks: the same `MESHY_API_KEY` in the environment if the create
+    used it, the same `--api-key` / `--api-key-file`, otherwise the same active profile
+    with none of those set; and the same `MESHY_REGION`. `meshy auth status` shows
+    which credential is in effect.
+  - `list` is newest first, 10 per page: page on with `--page 2`, `--page 3`, … until
+    the tasks are older than the operation's `started_at`
+    (`meshy operations show <operation-id>`).
+  - Found → `meshy operations resolve <operation-id> --task-id <task-id>`.
+  - Not found → not proof yet: the server may still be creating it. Check again a few
+    minutes after `started_at`, paging the same way. Only if it is still missing,
+    `meshy operations resolve <operation-id> --not-created` (the same `--operation-id`
+    then submits once). Unsure → leave it unresolved, tell the user, and do not create
+    again.
+  - A replay that says the operation is `started` is the same case (the earlier process
+    was killed mid-request).
 - A `FAILED` task → relay `result.task.task_error.message` verbatim; do not guess a cause.
 - Any error may carry `error.recovery.command` — prefer it over improvising.
 
