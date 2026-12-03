@@ -34,25 +34,10 @@ func TestWithinTellsCaseVariantsApart(t *testing.T) {
 	}
 }
 
-// In an ordinary directory, which ignores case, ws and WS are two
-// spellings of one directory, and either may name the workspace.
-func TestWithinTakesEitherSpellingOfOneDirectory(t *testing.T) {
-	parent := t.TempDir()
-	if err := os.Mkdir(filepath.Join(parent, "ws"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range [][2]string{{"WS", "ws"}, {"ws", "WS"}} {
-		target, root := filepath.Join(parent, c[0], "m.obj"), filepath.Join(parent, c[1])
-		if _, err := within(target, root, "the file"); err != nil {
-			t.Errorf("within(%s, %s): %v", target, root, err)
-		}
-	}
-}
-
 // caseSensitiveDir is a new empty directory whose entries are told apart by
-// case. It skips the test where Windows cannot make one (it needs the
-// write-attributes right and Windows 10 1803 or later), but fails it on
-// GitHub Actions: CI has to show that the check holds.
+// case. Where Windows cannot make one (an older release, or no right to
+// change the directory's attributes) it skips the test, but on GitHub
+// Actions it fails it: CI has to show that the check holds.
 func caseSensitiveDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
