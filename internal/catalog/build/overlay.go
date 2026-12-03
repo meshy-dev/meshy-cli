@@ -21,7 +21,8 @@ type overlay struct {
 	// take one of their names.
 	CLIFlags []cliFlag `yaml:"cli_flags"`
 	// Commands are the paths of hand-written commands ("schema",
-	// "tasks wait"). A generated command may not take one.
+	// "tasks wait") and groups ("creative-lab"). A generated command may not
+	// take one or sit under one.
 	Commands []string `yaml:"commands"`
 	// Operations add to generated commands, keyed by operationId.
 	Operations map[string]operationOverlay `yaml:"operations"`
@@ -101,6 +102,12 @@ func applyOverlay(o *overlay, cmds []catalog.Command) []string {
 		seenCmd[name] = true
 		if byName[name] {
 			problems = append(problems, fmt.Sprintf("hand-written command %q has the path of a generated command", hw))
+		}
+		// A hand-written group ("creative-lab") holds all of its subtree.
+		for i := range cmds {
+			if p := cmds[i].Path; len(p) > len(words) && slices.Equal(p[:len(words)], words) {
+				problems = append(problems, fmt.Sprintf("generated command %q is under the hand-written command %q", strings.Join(p, " "), hw))
+			}
 		}
 	}
 

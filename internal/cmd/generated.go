@@ -142,19 +142,20 @@ func apiCommands(cat *catalog.Catalog) []*cobra.Command {
 		case c.Response.Kind == catalog.ResponseStream:
 			continue
 		default:
-			cmd = apiCommand(c)
+			cmd = apiCommand(c, &v2Tasks)
 		}
 		group(c.Path[:len(c.Path)-1]).AddCommand(cmd)
 	}
 	// tasks wait reads tasks get until a final status; no API operation is
 	// its own.
-	group([]string{"tasks"}).AddCommand(newTasksWaitCommand())
+	group([]string{"tasks"}).AddCommand(newWaitCommand(&v2Tasks))
 	return top
 }
 
 // apiCommand is the command of one API operation: its path parameters are
-// arguments, every other parameter a flag named after its field.
-func apiCommand(c *catalog.Command) *cobra.Command {
+// arguments, every other parameter a flag named after its field. src is
+// where the tasks it creates, gets or deletes are read.
+func apiCommand(c *catalog.Command, src *taskSource) *cobra.Command {
 	use, long := apiHelp(c)
 	cmd := &cobra.Command{
 		Use:   use,
@@ -192,7 +193,7 @@ func apiCommand(c *catalog.Command) *cobra.Command {
 		timeout = cmd.Flags().Float64(flagTimeout, defaultTimeout, "with --wait: "+timeoutUsage)
 		save = cmd.Flags().StringP(flagOutput, "o", "", "with --wait: "+outputUsage)
 	}
-	if c.Name() == "tasks.get" {
+	if c.Name() == src.command("get") {
 		save = addOutputFlag(cmd)
 	}
 
@@ -201,25 +202,34 @@ func apiCommand(c *catalog.Command) *cobra.Command {
 		for i, a := range c.Args {
 			req.Path[a.Field] = args[i]
 		}
-		for i := range c.Params {
-			p := &c.Params[i]
-			if !cmd.Flags().Changed(p.Name) {
-				continue
-			}
-			v, err := values[i].value(p.Schema)
-			if err != nil {
-				return nil, nil, output.Errorf(output.CodeUsage, "--%s: %v", p.Name, err)
-			}
-			switch p.In {
-			case catalog.InQuery:
-				req.Query[p.Field] = v
-			case catalog.InHeader:
-				req.Header[p.Field] = v
-			case catalog.InBody:
-				req.Body[p.Field] = v
+		// A flag for a field inside an object goes after the object's own
+		// flag, so it wins.
+		for _, inside := range []bool{false, true} {
+			for i := range c.Params {
+				p := &c.Params[i]
+				if strings.Contains(p.Field, ".") != inside || !cmd.Flags().Changed(p.Name) {
+					continue
+				}
+				v, err := values[i].value(p.Schema)
+				if err != nil {
+					return nil, nil, output.Errorf(output.CodeUsage, "--%s: %v", p.Name, err)
+				}
+				switch p.In {
+				case catalog.InQuery:
+					req.Query[p.Field] = v
+				case catalog.InHeader:
+					req.Header[p.Field] = v
+				case catalog.InBody:
+					if err := req.SetBody(p.Field, v); err != nil {
+						return nil, nil, output.Errorf(output.CodeUsage, "--%s: %v", p.Name, err)
+					}
+				}
 			}
 		}
-		o := exec.Options{DryRun: *dryRun}
+		// The list a create whose outcome is unknown is looked for in, read
+		// with the same credential, or it shows another account's tasks.
+		reconcile := strings.Join(append([]string{src.group, "list"}, credentialFlags(inv)...), " ")
+		o := exec.Options{DryRun: *dryRun, Reconcile: reconcile}
 		if operationID != nil && cmd.Flags().Changed(flagOperationID) {
 			o.OperationID = *operationID
 			if err := operations.CheckID(o.OperationID); err != nil {
@@ -242,7 +252,7 @@ func apiCommand(c *catalog.Command) *cobra.Command {
 		var saving *saveFiles
 		if save != nil {
 			var err error
-			if saving, err = outputFlag(cmd, save); err != nil {
+			if saving, err = outputFlag(cmd, save, src); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -266,14 +276,14 @@ func apiCommand(c *catalog.Command) *cobra.Command {
 		if o.DryRun {
 			return result, warnings, err
 		}
-		result, err = shapeResult(c, args, result, err)
-		if err == nil && saving != nil && c.Name() == "tasks.get" {
+		result, err = shapeResult(inv, c, src, args, result, err)
+		if err == nil && saving != nil && c.Name() == src.command("get") {
 			return saveGot(ctx, inv, result.(taskResult), args[0], *saving, warnings)
 		}
 		if err != nil || !waiting {
 			return result, warnings, err
 		}
-		return createAndWait(ctx, inv, x, result, warnings, budget, saving)
+		return createAndWait(ctx, inv, x, src, result, warnings, budget, saving)
 	})
 	return cmd
 }
@@ -307,7 +317,11 @@ func apiHelp(c *catalog.Command) (use, long string) {
 		long += "\n\nLocal files: " + strings.Join(flags, ", ") + " also take a local file path, which is sent inline as a data URI\n" +
 			"(--dry-run shows a placeholder naming the file). The API's formats and sizes are in each flag's description."
 	}
-	long += "\n\nFull parameter descriptions and schemas: meshy schema " + strings.Join(c.Path, " ")
+	// Only the catalog's commands, which come from the API spec and so have
+	// an operation id, are in meshy schema.
+	if c.OperationID != "" {
+		long += "\n\nFull parameter descriptions and schemas: meshy schema " + strings.Join(c.Path, " ")
+	}
 	return strings.Join(words, " "), long
 }
 

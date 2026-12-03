@@ -189,7 +189,7 @@ func readTaskOnce(ctx context.Context, inv *Invocation, id string) (map[string]a
 	if err != nil {
 		return nil, nil, err
 	}
-	body, _, err := fetchTask(x, cred, id)(ctx)
+	body, _, err := fetchTask(x, cred, &v2Tasks, id)(ctx)
 	if err != nil {
 		return nil, nil, err
 	}

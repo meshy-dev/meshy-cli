@@ -285,6 +285,7 @@ func TestBuildRejects(t *testing.T) {
 		}, want: "x-meshy-pagination"},
 		{name: "flag clashes with a CLI flag", spec: func(s obj) { createProps(s)["format"] = obj{"type": "string"} }, want: "has the name of the CLI's own --format"},
 		{name: "hand-written command clash", overlay: strings.Replace(fixtureOverlay, "  - schema\n", "  - schema\n  - widgets get\n", 1), want: `"widgets get" has the path of a generated command`},
+		{name: "generated command under a hand-written group", overlay: strings.Replace(fixtureOverlay, "  - schema\n", "  - schema\n  - widgets\n", 1), want: `generated command "widgets get" is under the hand-written command "widgets"`},
 		{name: "unknown operation", overlay: fixtureOverlay + "  createGadget:\n    exclusive: [[a, b]]\n", want: "createGadget is not an operation"},
 		{name: "unknown exclusive field", overlay: strings.Replace(fixtureOverlay, "[model_url, input_task_id]", "[model_url, image_url]", 1), want: "exclusive field image_url is not a parameter"},
 		{name: "exclusive of one", overlay: strings.Replace(fixtureOverlay, "[model_url, input_task_id]", "[model_url]", 1), want: "two or more fields"},
