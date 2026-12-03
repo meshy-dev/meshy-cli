@@ -311,7 +311,11 @@ func TestDoctorReportsWhatIsBroken(t *testing.T) {
 	})
 	t.Run("an active profile whose stored key is the placeholder", func(t *testing.T) {
 		e := newAuthEnv(t)
-		// SaveProfile makes work the active profile, as auth use does.
+		// A working default, then work, which SaveProfile makes the active
+		// profile, as auth use does.
+		if _, err := e.store(t).SaveProfile(t.Context(), "default", auth.Profile{Kind: auth.KindAPIKey, APIKey: "msy_working_default_key"}); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := e.store(t).SaveProfile(t.Context(), "work", auth.Profile{Kind: auth.KindAPIKey, APIKey: "YOUR_MESHY_API_KEY_HERE"}); err != nil {
 			t.Fatal(err)
 		}

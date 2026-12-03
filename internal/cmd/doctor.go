@@ -382,7 +382,7 @@ func workspaceCheck(inv *Invocation) doctorCheck {
 	st, err := os.Stat(abs)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		c.Status, c.Detail = checkWarn, abs+" does not exist yet; the first command that saves files there creates it"
+		c.Status, c.Detail = checkWarn, abs+" does not exist yet; the first command that saves files there creates it, if its nearest existing parent takes a new directory"
 	case err != nil:
 		c.Status, c.Detail = checkFail, err.Error()
 	case !st.IsDir():
