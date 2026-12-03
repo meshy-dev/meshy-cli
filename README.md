@@ -40,7 +40,7 @@ runs one textured text-to-3D task, an image one textured image-to-3D task:
 
 ```bash
 meshy make "a lovely baby husky"
-meshy make ./cat.png -o out/cat/                # -o saves model.glb + thumbnail + meta.json
+meshy make ./cat.png -o out/cat/                # -o saves model.glb, the thumbnail if any, meta.json
 meshy make "a red sports car" --dry-run         # the request and credit estimate, no spend
 ```
 

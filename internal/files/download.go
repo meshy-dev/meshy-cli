@@ -684,8 +684,9 @@ func Preflight(outputPath, workspace string) error {
 	return nil
 }
 
-// PreflightTask checks -o before the first create of a run whose last task
-// will bring at least the files of task, a placeholder object holding them.
+// PreflightTask checks -o before the create of a task that may bring the
+// files of task, a placeholder object holding all of them (an optional one,
+// such as a preview, is checked as if it will come).
 // The download is laid out by the rules the real one follows (the file a
 // file path names, the names in a directory, the workspace), with nothing
 // fetched or written: a file path that names none of those files, or a
@@ -718,7 +719,7 @@ func PreflightTask(outputPath, workspace string, task json.RawMessage) error {
 			for _, a := range selected {
 				names = append(names, a.Name)
 			}
-			return output.Errorf(output.CodeUsage, "-o %s names none of the files the task will bring (%s); give a path ending in one of their extensions, or a directory (nothing was submitted)",
+			return output.Errorf(output.CodeUsage, "-o %s names none of the files the task can bring (%s); give a path ending in one of their extensions, or a directory (nothing was submitted)",
 				outputPath, strings.Join(names, ", "))
 		}
 	}

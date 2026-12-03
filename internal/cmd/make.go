@@ -70,9 +70,11 @@ var (
 // the create; -o x.png saves the preview only if the task has one.
 var makeOutput = json.RawMessage(`{"id":"new","output":{"model_urls":{"glb":"https://files.invalid/model.glb"},"thumbnail_url":"https://files.invalid/thumbnail.png"}}`)
 
-// planMake reads the argument as a prompt or an image. An argument shaped
-// like a path that names no file is refused rather than sent as a prompt:
-// generating "./cat.png" as text would spend credits on a typo.
+// planMake reads the argument as a prompt or an image. A file that exists
+// is the image, whatever its name (one that is not an image is refused
+// before the create). An argument shaped like a path that names no file is
+// refused rather than sent as a prompt: generating "./cat.png" as text
+// would spend credits on a typo.
 func planMake(input string) (makePlan, error) {
 	value := strings.TrimSpace(input)
 	lower := strings.ToLower(value)
@@ -83,12 +85,13 @@ func planMake(input string) (makePlan, error) {
 		return makePlan{}, output.Errorf(output.CodeUsage, "make does not take a data: URI; pass the image as a local file path or an http(s) URL")
 	case strings.HasPrefix(lower, "http://"), strings.HasPrefix(lower, "https://"):
 		return imagePlan(value), nil
-	case pathPrefix.MatchString(value) || imageExtension.MatchString(value):
-		if st, err := os.Stat(value); err != nil || !st.Mode().IsRegular() {
-			return makePlan{}, output.Errorf(output.CodeUsage,
-				"no such image: %s; pass an existing image file or an http(s) URL (an argument shaped like an image path is never sent as a prompt)", value)
-		}
+	}
+	if st, err := os.Stat(value); err == nil && st.Mode().IsRegular() {
 		return imagePlan(value), nil
+	}
+	if pathPrefix.MatchString(value) || imageExtension.MatchString(value) {
+		return makePlan{}, output.Errorf(output.CodeUsage,
+			"no such image: %s; pass an existing image file or an http(s) URL (an argument shaped like an image path is never sent as a prompt)", value)
 	}
 	return textPlan(value), nil
 }
@@ -250,12 +253,12 @@ func runMake(ctx context.Context, inv *Invocation, cat *catalog.Catalog, x *exec
 	res := &makeResult{Route: plan.route, EstimatedCredits: plan.credits}
 	switch v := r.(type) {
 	case exec.CreateResult:
-		// The create failed: whatever it may have created is the task.
-		if sub := v.Submission; sub.State != operations.NotSubmitted {
-			res.Submission = &sub
-			if sub.TaskID != nil {
-				res.TaskID, res.Next = *sub.TaskID, nextWith(inv, &v2Tasks, *sub.TaskID, save)
-			}
+		// The create failed: its submission says whether it was sent, and
+		// whatever it may have created is the task.
+		sub := v.Submission
+		res.Submission = &sub
+		if sub.TaskID != nil {
+			res.TaskID, res.Next = *sub.TaskID, nextWith(inv, &v2Tasks, *sub.TaskID, save)
 		}
 	case *waitResult:
 		res.TaskID, res.Task, res.Submission, res.Wait, res.Next, res.Downloads = v.TaskID, v.Task, v.Submission, &v.Wait, v.Next, v.Downloads

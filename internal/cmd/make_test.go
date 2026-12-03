@@ -184,6 +184,32 @@ func TestMakeImage(t *testing.T) {
 	}
 }
 
+// A file that exists is the image, even with no extension and no path
+// shape; one that is not an image is refused before the create.
+func TestMakeTakesAnExistingFileAsTheImage(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	os.WriteFile(filepath.Join(dir, "reference"), pngFile, 0o644)
+	os.WriteFile(filepath.Join(dir, "notes"), []byte("a low-poly fox, please"), 0o644)
+	s := newMakeServer(t)
+	s.set(imageTaskID, "image-to-3d", "SUCCEEDED")
+	r := runEnv(t, s.env(t), "make", "reference", "--format", "json")
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.stdout)
+	}
+	lines, bodies := s.sent(t)
+	if !slices.Equal(lines, []string{"POST /openapi/v2/image-to-3d", "GET /openapi/v2/tasks/" + imageTaskID}) {
+		t.Fatalf("requests %q", lines)
+	}
+	if got, _ := bodies[0]["image_url"].(string); got != "data:image/png;base64,"+base64.StdEncoding.EncodeToString(pngFile) {
+		t.Errorf("image_url %.80q", got)
+	}
+	r = runEnv(t, s.env(t), "make", "notes", "--format", "json")
+	if lines, _ := s.sent(t); r.code != 2 || len(lines) != 2 {
+		t.Errorf("a file that is not an image: exit %d, requests %q\n%s", r.code, lines, r.stdout)
+	}
+}
+
 // --dry-run prints the request and the estimate, and sends nothing.
 func TestMakeDryRun(t *testing.T) {
 	s := newMakeServer(t)
@@ -207,7 +233,8 @@ func TestMakeDryRun(t *testing.T) {
 		t.Errorf("note %v", field(env, "result.note"))
 	}
 
-	// A local image is named, not read into the plan.
+	// A local image is not inlined: only enough of it is read to tell its
+	// type, and the plan names it.
 	photo := filepath.Join(t.TempDir(), "cat.png")
 	os.WriteFile(photo, pngFile, 0o644)
 	r = runEnv(t, s.env(t), "make", photo, "--dry-run", "--format", "json")
@@ -242,7 +269,7 @@ func TestMakeRefusesBeforeSending(t *testing.T) {
 		"an empty prompt":                    {[]string{"  "}, 2, "needs a prompt"},
 		"a negative --timeout":               {[]string{"a fox", "--timeout", "-1"}, 2, "--timeout"},
 		"-o naming a file that exists":       {[]string{"a fox", "-o", taken}, 11, "nothing was submitted"},
-		"-o naming another model format":     {[]string{"a fox", "-o", filepath.Join(t.TempDir(), "fox.fbx")}, 2, "names none of the files the task will bring (model.glb, thumbnail.png)"},
+		"-o naming another model format":     {[]string{"a fox", "-o", filepath.Join(t.TempDir(), "fox.fbx")}, 2, "names none of the files the task can bring (model.glb, thumbnail.png)"},
 		"-o a directory holding model.glb":   {[]string{"a fox", "-o", holdsModel + string(filepath.Separator)}, 11, "model.glb already exists"},
 		"-o a directory holding the preview": {[]string{"a fox", "-o", holdsPreview + string(filepath.Separator)}, 11, "thumbnail.png already exists"},
 		"no argument":                        {nil, 2, "accepts 1 arg"},
@@ -338,6 +365,7 @@ func TestMakeReportsTheTaskWhenItStops(t *testing.T) {
 		taskID   any
 		next     any // the next wait command; none once the task is final
 		recovery any
+		down     bool // the API takes no connection
 	}{
 		"the task FAILED":       {status: "FAILED", code: 1, errCode: "task_failed", state: "accepted", taskID: textTaskID, next: nil},
 		"the task was CANCELED": {status: "CANCELED", code: 1, errCode: "task_failed", state: "accepted", taskID: textTaskID, next: nil},
@@ -352,6 +380,7 @@ func TestMakeReportsTheTaskWhenItStops(t *testing.T) {
 			create: &reply{status: 502, body: `bad gateway`},
 			code:   10, errCode: "submission_unknown", state: "unknown", taskID: nil, next: nil,
 		},
+		"the create was never sent": {down: true, code: 7, errCode: "network", state: "not_submitted", taskID: nil, next: nil},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -362,27 +391,39 @@ func TestMakeReportsTheTaskWhenItStops(t *testing.T) {
 			if c.create != nil {
 				s.creates["text"] = *c.create
 			}
-			r := runEnv(t, s.env(t), append([]string{"make", "a low-poly fox", "--format", "json"}, c.args...)...)
-			env := r.envelope(t)
-			if r.code != c.code || field(env, "error.code") != c.errCode {
-				t.Fatalf("exit %d, error %v; want %d %s", r.code, field(env, "error"), c.code, c.errCode)
+			env := s.env(t)
+			if c.down {
+				s.api.srv.Close()
+			}
+			r := runEnv(t, env, append([]string{"make", "a low-poly fox", "--format", "json"}, c.args...)...)
+			out := r.envelope(t)
+			if r.code != c.code || field(out, "error.code") != c.errCode {
+				t.Fatalf("exit %d, error %v; want %d %s", r.code, field(out, "error"), c.code, c.errCode)
+			}
+			want := 1
+			if c.down {
+				want = 0
 			}
 			lines, _ := s.sent(t)
-			if n := len(slices.DeleteFunc(lines, func(l string) bool { return !strings.HasPrefix(l, "POST") })); n != 1 {
-				t.Errorf("%d creates, want 1", n)
+			if n := len(slices.DeleteFunc(lines, func(l string) bool { return !strings.HasPrefix(l, "POST") })); n != want {
+				t.Errorf("%d creates, want %d", n, want)
 			}
-			if field(env, "result.route") != "text" || field(env, "result.estimated_credits") != 30.0 {
-				t.Errorf("result %v", field(env, "result"))
+			// The operation is named, for operations resolve.
+			if id, _ := field(out, "result.submission.operation_id").(string); id == "" {
+				t.Errorf("submission %v names no operation", field(out, "result.submission"))
 			}
-			if field(env, "result.submission.state") != c.state || field(env, "result.task_id") != c.taskID || field(env, "result.next.wait") != c.next {
+			if field(out, "result.route") != "text" || field(out, "result.estimated_credits") != 30.0 {
+				t.Errorf("result %v", field(out, "result"))
+			}
+			if field(out, "result.submission.state") != c.state || field(out, "result.task_id") != c.taskID || field(out, "result.next.wait") != c.next {
 				t.Errorf("submission %v, task_id %v, next %v; want %s, %v, %v",
-					field(env, "result.submission"), field(env, "result.task_id"), field(env, "result.next"), c.state, c.taskID, c.next)
+					field(out, "result.submission"), field(out, "result.task_id"), field(out, "result.next"), c.state, c.taskID, c.next)
 			}
-			if c.status != "" && field(env, "result.task.status") != c.status {
-				t.Errorf("task %v, want %s", field(env, "result.task"), c.status)
+			if c.status != "" && field(out, "result.task.status") != c.status {
+				t.Errorf("task %v, want %s", field(out, "result.task"), c.status)
 			}
-			if c.recovery != nil && field(env, "error.recovery.command") != c.recovery {
-				t.Errorf("recovery %v, want %v", field(env, "error.recovery"), c.recovery)
+			if c.recovery != nil && field(out, "error.recovery.command") != c.recovery {
+				t.Errorf("recovery %v, want %v", field(out, "error.recovery"), c.recovery)
 			}
 		})
 	}
