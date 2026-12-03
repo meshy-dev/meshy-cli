@@ -67,11 +67,12 @@ func newDoctorCommand() *cobra.Command {
 			"stored login (as auth status does) to check its key, and creates and removes a temporary\n" +
 			"file to check that the configuration directory is writable.\n\n" +
 			"--check-api also reads the API's OAuth metadata (login_ready: it is valid and names the device\n" +
-			"and token endpoints meshy auth login uses; doctor does not call them, as a device request\n" +
+			"and token endpoints meshy auth login uses; this check does not call them, as a device request\n" +
 			"would start a login) and reads the balance with the credential in effect, as meshy balance\n" +
-			"get does, which is free (api_ready): that read refreshes an expired login and retries a\n" +
-			"failed GET as any command does. It then exits as meshy balance get would: 3 when the\n" +
-			"credential is refused or there is none, 7 on a network error, and any other failure's own code.",
+			"get does, which is free (api_ready): that read refreshes an expired login, which calls the\n" +
+			"token endpoint, and retries a failed GET as any command does. It then exits as meshy balance\n" +
+			"get would: 3 when the credential is refused or there is none, 7 on a network error, and any\n" +
+			"other failure's own code.",
 		Example: "  meshy doctor\n  meshy doctor --check-api --format json",
 		Args:    cobra.NoArgs,
 	}
@@ -90,8 +91,6 @@ func runDoctor(ctx context.Context, inv *Invocation, checkAPI bool) (any, []outp
 
 	r := inv.Auth()
 	site, siteErr := r.Site()
-	var cred *auth.Credential
-	var relogin string
 	if siteErr != nil {
 		add(doctorCheck{ID: "base_url", Status: checkFail, Detail: errorText(siteErr)})
 		for _, id := range []string{"credential", "key_store"} {
@@ -99,11 +98,8 @@ func runDoctor(ctx context.Context, inv *Invocation, checkAPI bool) (any, []outp
 		}
 	} else {
 		add(doctorCheck{ID: "base_url", Status: checkOK, Detail: fmt.Sprintf("%s (%s)", site.BaseURL, siteSource(site.From))})
-		var c doctorCheck
-		c, cred = credentialCheck(ctx, inv, site)
-		add(c)
-		c, relogin = keyStoreCheck(ctx, inv, site)
-		add(c)
+		add(credentialCheck(ctx, inv, site))
+		add(keyStoreCheck(ctx, inv, site))
 	}
 	add(workspaceCheck(inv))
 	add(envFilesCheck())
@@ -125,7 +121,7 @@ func runDoctor(ctx context.Context, inv *Invocation, checkAPI bool) (any, []outp
 	oauth := oauthCheck(ctx, r, site.BaseURL)
 	login = oauth.Status == checkOK
 	add(oauth)
-	balance, warnings, err := balanceCheck(ctx, inv, site, storedFix(cred, relogin))
+	balance, warnings, err := balanceCheck(ctx, inv, site)
 	api = err == nil
 	add(balance)
 	if err != nil {
@@ -152,24 +148,27 @@ func errorText(err error) string {
 	return e.Message
 }
 
-// storedFix is relogin when the credential in effect is that stored login:
-// a login does not replace a credential from the environment, a key file
-// or the host app.
-func storedFix(cred *auth.Credential, relogin string) string {
-	if cred != nil && cred.Source == auth.SourceFile {
-		return relogin
+// loginFix is the fix of a check that failed with err: the login recovery
+// command the error itself carries, which names the profile and the
+// region. An error without one (a login replaced while doctor ran, a key
+// a login does not replace) gets no fix: a login guessed from another read
+// could overwrite the wrong one.
+func loginFix(err error) string {
+	if e := output.Classify(err); e.Recovery != nil && e.Recovery.Action == "login" {
+		return e.Recovery.Command
 	}
 	return ""
 }
 
-// loginFix is the fix of a check that failed with err: the login recovery
-// command of the error, which names the profile and the region, else
-// stored, the command that signs in again the stored login in effect.
-func loginFix(err error, stored string) string {
-	if e := output.Classify(err); e.Recovery != nil && e.Recovery.Action == "login" {
-		return cmp.Or(e.Recovery.Command, stored)
+// reloginDetail is err's text with the generic login hint replaced by
+// hint, which says how to sign in again as the stored login checked: on
+// which site, under which profile name.
+func reloginDetail(err error, hint string) string {
+	e := output.Classify(err)
+	if before, ok := strings.CutSuffix(e.Hint, auth.LoginHint); ok {
+		return strings.TrimSpace(e.Message + " " + before + hint)
 	}
-	return ""
+	return errorText(err)
 }
 
 func configDirCheck(inv *Invocation) doctorCheck {
@@ -220,22 +219,26 @@ func siteSource(from string) string {
 }
 
 // credentialCheck finds the credential a request would carry, without
-// refreshing it, and returns it too: its first read pins the stored login
-// in use to site, for the checks and the balance read that follow.
-func credentialCheck(ctx context.Context, inv *Invocation, site *auth.Site) (doctorCheck, *auth.Credential) {
+// refreshing it: its first read pins the stored login in use to site, for
+// the checks and the balance read that follow.
+func credentialCheck(ctx context.Context, inv *Invocation, site *auth.Site) doctorCheck {
 	c := doctorCheck{ID: "credential"}
 	r := inv.Auth()
 	cred, err := r.PeekAt(ctx, site)
 	if err != nil {
-		// AuthRequired is the error of no credential at all (no --profile,
-		// no active login), as opposed to one that is there and cannot be
-		// used.
+		// AuthRequired is the error of no usable credential (no active
+		// login, or a stored placeholder key), as opposed to one that is
+		// there and cannot be used. A bare login writes the default
+		// profile, so it is the fix only when --profile names no other.
 		if e := output.Classify(err); e.Code == output.CodeAuth && e.Message == auth.AuthRequired().Message {
-			c.Status, c.Detail, c.Fix = checkWarn, "no credential: API commands need a login or an API key (MESHY_API_KEY, --api-key-file)", "meshy auth login"
-			return c, nil
+			c.Status, c.Detail = checkWarn, "no credential: API commands need a login or an API key (MESHY_API_KEY, --api-key-file)"
+			if inv.Globals.Profile == "" {
+				c.Fix = "meshy auth login"
+			}
+			return c
 		}
-		c.Status, c.Detail, c.Fix = checkFail, errorText(err), loginFix(err, "")
-		return c, nil
+		c.Status, c.Detail, c.Fix = checkFail, errorText(err), loginFix(err)
+		return c
 	}
 	c.Status = checkOK
 	switch cred.Source {
@@ -253,26 +256,27 @@ func credentialCheck(ctx context.Context, inv *Invocation, site *auth.Site) (doc
 			c.Detail += fmt.Sprintf("; it takes priority over the stored login(s) %s", strings.Join(f.ProfileNames(), ", "))
 		}
 	}
-	return c, cred
+	return c
 }
 
-// keyStoreCheck checks that the stored login in use opens. It also returns
-// the command that signs that login in again, when one can be run as it is
-// (auth.Resolver.Relogin: with its profile and region).
-func keyStoreCheck(ctx context.Context, inv *Invocation, site *auth.Site) (doctorCheck, string) {
+// keyStoreCheck checks that the stored login in use opens. Its fix signs
+// that login in again, from the same read (auth.Resolver.Relogin: with its
+// profile and region), when the command can be run as it is; otherwise the
+// detail says what to set first.
+func keyStoreCheck(ctx context.Context, inv *Invocation, site *auth.Site) doctorCheck {
 	c := doctorCheck{ID: "key_store"}
 	platform := auth.PlatformKeyStore(inv.Getenv, runtime.GOOS)
 	r := inv.Auth()
 	store, err := r.Store(site.BaseURL)
 	if err != nil {
 		c.Status, c.Detail = checkFail, errorText(err)
-		return c, ""
+		return c
 	}
 	f, err := store.Read()
 	if err != nil {
 		// No fix: a login reads the file first, and stops at the same error.
 		c.Status, c.Detail = checkFail, errorText(err)
-		return c, ""
+		return c
 	}
 	var name string
 	var p *auth.Profile
@@ -282,25 +286,31 @@ func keyStoreCheck(ctx context.Context, inv *Invocation, site *auth.Site) (docto
 	}
 	if p == nil {
 		c.Status, c.Detail = checkSkipped, fmt.Sprintf("no stored login in %s; the OS key store here is %s", store.Path, platform)
-		return c, ""
+		return c
 	}
-	relogin, _ := r.Relogin(site.BaseURL, name, p)
+	relogin, hint := r.Relogin(site.BaseURL, name, p)
 	switch {
 	case p.APIKey != "" || p.AccessToken != "" || p.RefreshToken != "":
 		// Only the credentials.json of a release before 0.8, read while
 		// the v2 file does not exist, holds secrets in the clear.
 		c.Status, c.Detail, c.Fix = checkWarn,
 			fmt.Sprintf("the stored login %q is in plain text, in the credentials.json a release before 0.8 wrote; sign in again to move it, encrypted, to %s", name, store.Path), relogin
+		if relogin == "" {
+			c.Detail += ". " + hint
+		}
 	case p.NeedsLoginAt != 0 || p.Secret == "":
 		c.Status, c.Detail = checkSkipped, fmt.Sprintf("the stored login %q holds no token: it needs a new login (see credential)", name)
 	default:
 		if _, err := store.Secrets(ctx, p); err != nil {
 			c.Status, c.Detail, c.Fix = checkFail, errorText(err), relogin
+			if relogin == "" {
+				c.Detail = reloginDetail(err, hint)
+			}
 		} else {
 			c.Status, c.Detail = checkOK, fmt.Sprintf("the stored login %q opens with its %s key", name, auth.SealedIn(p.Secret))
 		}
 	}
-	return c, relogin
+	return c
 }
 
 func workspaceCheck(inv *Invocation) doctorCheck {
@@ -365,7 +375,7 @@ func oauthCheck(ctx context.Context, r *auth.Resolver, baseURL string) doctorChe
 	case ep.DeviceAuthorization == "":
 		c.Status, c.Detail = checkFail, fmt.Sprintf("%s offers no device login, so meshy auth login cannot sign in there. %s", ep.Issuer, auth.UseAPIKeyHint)
 	default:
-		c.Status, c.Detail = checkOK, fmt.Sprintf("the OAuth metadata of %s names the device and token endpoints meshy auth login uses (not called)", ep.Issuer)
+		c.Status, c.Detail = checkOK, fmt.Sprintf("the OAuth metadata of %s names the device and token endpoints meshy auth login uses (not called by this check)", ep.Issuer)
 		if ep.Revocation == "" {
 			c.Detail += "; it names no revocation endpoint, so meshy auth logout cannot revoke a login made there"
 		}
@@ -376,9 +386,8 @@ func oauthCheck(ctx context.Context, r *auth.Resolver, baseURL string) doctorChe
 // balanceCheck reads the balance as balance get does: through the
 // executor, with the credential (refreshed when it has expired) and the
 // retries any read gets. It reads at site with the login the checks above
-// pinned to it, not a new read of the credentials file. stored is the fix
-// of a stored login the API refuses.
-func balanceCheck(ctx context.Context, inv *Invocation, site *auth.Site, stored string) (doctorCheck, []output.Warning, error) {
+// pinned to it, not a new read of the credentials file.
+func balanceCheck(ctx context.Context, inv *Invocation, site *auth.Site) (doctorCheck, []output.Warning, error) {
 	c := doctorCheck{ID: "api"}
 	cat, err := catalog.Load()
 	if err != nil {
@@ -394,7 +403,7 @@ func balanceCheck(ctx context.Context, inv *Invocation, site *auth.Site, stored 
 	x.Credentials = storedCredentials{inv.Auth(), func() (*auth.Site, error) { return site, nil }}
 	res, warnings, err := x.Run(ctx, bal, req, exec.Options{})
 	if err != nil {
-		c.Status, c.Detail, c.Fix = checkFail, errorText(err), loginFix(err, stored)
+		c.Status, c.Detail, c.Fix = checkFail, errorText(err), loginFix(err)
 		return c, warnings, err
 	}
 	c.Status, c.Detail = checkOK, "GET /v2/balance answered"

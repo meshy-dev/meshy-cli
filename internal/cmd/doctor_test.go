@@ -99,7 +99,7 @@ func TestDoctorAfterALogin(t *testing.T) {
 	expect(t, cs, "config_dir", "ok", "is a writable directory")
 	expect(t, cs, "credential", "ok", `the stored login "default" (oauth) is in effect`)
 	expect(t, cs, "key_store", "ok", `the stored login "default" opens with its file key`)
-	expect(t, cs, "oauth", "ok", "the OAuth metadata of "+srv.URL+" names the device and token endpoints meshy auth login uses (not called)")
+	expect(t, cs, "oauth", "ok", "the OAuth metadata of "+srv.URL+" names the device and token endpoints meshy auth login uses (not called by this check)")
 	expect(t, cs, "api", "ok", "GET /v2/balance answered: 100 credits")
 	res := result(env)
 	if res["login_ready"] != true || res["api_ready"] != true {
@@ -236,9 +236,14 @@ func TestDoctorReportsWhatIsBroken(t *testing.T) {
 		expect(t, cs, "credential", "fail", "cannot be read")
 		expect(t, cs, "key_store", "fail", "cannot be read")
 		// MESHY_BASE_URL_V2 has to point at the login's own site first,
-		// which no command can say.
+		// which no command can say: the detail does, in place of the
+		// generic login hint.
 		if fix, ok := cs["key_store"]["fix"]; ok {
 			t.Errorf("key_store fix %v, want none", fix)
+		}
+		expect(t, cs, "key_store", "fail", "Unlock the OS keychain and retry, or sign in again. With MESHY_BASE_URL_V2 pointing at the site this login came from, run: meshy auth login")
+		if d := cs["key_store"]["detail"].(string); strings.Contains(d, auth.LoginHint) {
+			t.Errorf("key_store detail keeps the generic hint: %q", d)
 		}
 	})
 	t.Run("a China login, not the default profile, that does not open", func(t *testing.T) {
@@ -276,6 +281,22 @@ func TestDoctorReportsWhatIsBroken(t *testing.T) {
 		}
 		if strings.Contains(r.stdout+r.stderr, "msy_legacy_key") {
 			t.Errorf("the API key is printed:\n%s%s", r.stdout, r.stderr)
+		}
+	})
+	t.Run("a --profile whose stored key is the placeholder", func(t *testing.T) {
+		e := newAuthEnv(t)
+		if _, err := e.store(t).SaveProfile(t.Context(), "work", auth.Profile{Kind: auth.KindAPIKey, APIKey: "YOUR_MESHY_API_KEY_HERE"}); err != nil {
+			t.Fatal(err)
+		}
+		r, env := doctor(t, e, "--profile", "work")
+		if r.code != 0 {
+			t.Fatalf("exit %d\n%s", r.code, r.stdout)
+		}
+		cs := checks(t, env)
+		expect(t, cs, "credential", "warn", "no credential")
+		// A bare meshy auth login writes the default profile, not work.
+		if fix, ok := cs["credential"]["fix"]; ok {
+			t.Errorf("credential fix %v, want none", fix)
 		}
 	})
 	t.Run("a configuration directory that is a file", func(t *testing.T) {
@@ -381,30 +402,60 @@ func TestDoctorReadsWithTheLoginItReports(t *testing.T) {
 	}
 }
 
-// A fix is the error's own login command, else the stored login's, and
-// never a login for a credential a login does not replace.
+// A fix is the login command the error itself carries, and nothing when it
+// carries none.
 func TestDoctorFixes(t *testing.T) {
-	const relogin = "meshy auth login --profile work --region cn"
-	refused := &output.Error{Code: output.CodeAuth, Recovery: &output.Recovery{Action: "login"}}
-	stored := &auth.Credential{Source: auth.SourceFile, Profile: "work"}
 	for name, c := range map[string]struct {
 		err  error
-		cred *auth.Credential
 		want string
 	}{
-		"a stored login refused": {refused, stored, relogin},
-		"MESHY_API_KEY refused":  {refused, &auth.Credential{Source: auth.SourceEnv}, ""},
-		"a host credential":      {refused, &auth.Credential{Source: auth.SourceHost}, ""},
-		"no credential found":    {refused, nil, ""},
+		"a login error with no command": {&output.Error{Code: output.CodeAuth, Recovery: &output.Recovery{Action: "login"}}, ""},
 		"the error's own command": {
 			&output.Error{Code: output.CodeAuth, Recovery: &output.Recovery{Action: "login", Command: "meshy auth login --region global"}},
-			stored, "meshy auth login --region global",
+			"meshy auth login --region global",
 		},
-		"not a login error": {&output.Error{Code: output.CodeNetwork, Recovery: &output.Recovery{Action: "retry"}}, stored, ""},
+		"not a login error": {&output.Error{Code: output.CodeNetwork, Recovery: &output.Recovery{Action: "retry", Command: "meshy balance get"}}, ""},
 	} {
-		if got := loginFix(c.err, storedFix(c.cred, relogin)); got != c.want {
+		if got := loginFix(c.err); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
+	}
+}
+
+// A login replaced under the same name while doctor runs fails the balance
+// read, and the report names no login to run: one would overwrite the new
+// login.
+func TestDoctorReplacedLoginHasNoFix(t *testing.T) {
+	var a *api
+	var e authEnv
+	balance := 0
+	a = newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/oauth-authorization-server":
+			// Another terminal signs in again as the same profile.
+			if _, err := e.store(t).SaveProfile(r.Context(), "first", auth.Profile{Kind: auth.KindAPIKey, APIKey: "msy_first_again"}); err != nil {
+				t.Error(err)
+			}
+			io.WriteString(w, `{"issuer":"`+a.srv.URL+`","token_endpoint":"`+a.srv.URL+`/t","device_authorization_endpoint":"`+a.srv.URL+`/d"}`)
+		case "/openapi/v2/balance":
+			balance++
+			io.WriteString(w, `{"balance":1}`)
+		}
+	})
+	e = newAuthEnv(t)
+	e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
+	if _, err := e.store(t).SaveProfile(t.Context(), "first", auth.Profile{Kind: auth.KindAPIKey, APIKey: "msy_first"}); err != nil {
+		t.Fatal(err)
+	}
+	r, env := doctor(t, e, "--check-api")
+	if r.code != 3 || balance != 0 {
+		t.Fatalf("exit %d after %d balance reads, want 3 after none\n%s", r.code, balance, r.stdout)
+	}
+	cs := checks(t, env)
+	expect(t, cs, "api", "fail", "was removed or replaced")
+	if fix, ok := cs["api"]["fix"]; ok {
+		t.Errorf("api fix %v, want none", fix)
 	}
 }
 
