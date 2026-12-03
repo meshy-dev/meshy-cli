@@ -1858,9 +1858,9 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   dropped wherever they are, as 0.8 dropped them; an escaped one, such as
   `%0A`, stays. A host whose last label is a number is an IPv4 address,
   so `10.1` is `10.0.0.1` and `192.168.1.999` is refused. Anything else,
-  such as `host:port` without a scheme, `socks5://` (which Go could use),
-  a path or a query, stops every request with 0.8's error, which names the
-  variable and never its value.
+  such as `host:port` without a scheme, `socks5://` or an IPv6 zone
+  (which Go could use), a path or a query, stops every request with 0.8's
+  error, which names the variable and never its value.
 - This machine goes direct: `localhost` in any case, `127.0.0.0/8` and
   `::1`, IPv4-mapped too. A host also goes direct when either 0.8's
   reading of `NO_PROXY` or Go's `net/http` reading covers it. Each reads
