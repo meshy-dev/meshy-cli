@@ -137,9 +137,13 @@ func (o *oauth) do(ctx context.Context, req *http.Request, what string) (*respon
 		}
 		e := &output.Error{Code: output.CodeNetwork, Message: fmt.Sprintf("%s: %v", what, detail), Retryable: true,
 			Recovery: &output.Recovery{Action: "retry"}, Err: err}
+		// Signing in another way would go through the same proxy. Go does
+		// not say whether a connection that closed early did so at the
+		// proxy or past it, so a failed request through one points there.
 		if pe := proxy.Failure(err); pe != nil {
-			// Signing in another way would go through the same proxy.
 			e.Message = fmt.Sprintf("%s: %v", what, pe)
+			e.Hint = proxy.Hint
+		} else if proxy.Through(o.client, req) {
 			e.Hint = proxy.Hint
 		}
 		return nil, e

@@ -18,9 +18,8 @@ import (
 type Options struct {
 	// Connect is the status a CONNECT is answered with; 0 opens the tunnel.
 	Connect int
-	// Forward is the status a plain forwarded request is answered with; 0
-	// forwards it.
-	Forward int
+	// Hangup closes a CONNECT's connection without answering it.
+	Hangup bool
 }
 
 // Proxy is a running test proxy.
@@ -41,6 +40,12 @@ func Start(t testing.TB, target string, o Options) *Proxy {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodConnect {
 			p.record(&p.connects, r.Host)
+			if o.Hangup {
+				if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+					conn.Close()
+				}
+				return
+			}
 			if o.Connect != 0 {
 				w.Header().Set("Proxy-Authenticate", "Basic")
 				w.WriteHeader(o.Connect)
@@ -50,11 +55,6 @@ func Start(t testing.TB, target string, o Options) *Proxy {
 			return
 		}
 		p.record(&p.forwarded, r.Host)
-		if o.Forward != 0 {
-			w.Header().Set("Proxy-Authenticate", "Basic")
-			w.WriteHeader(o.Forward)
-			return
-		}
 		forward(w, r, target)
 	}))
 	t.Cleanup(srv.Close)

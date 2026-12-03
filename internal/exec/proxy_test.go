@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/meshy-dev/meshy-cli/internal/credential"
 	"github.com/meshy-dev/meshy-cli/internal/operations"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 	"github.com/meshy-dev/meshy-cli/internal/proxy/proxytest"
@@ -72,5 +73,18 @@ func TestCreateStoppedAtTheProxyIsNotSubmitted(t *testing.T) {
 	}
 	if c := refusing.Connects(); !slices.Equal(c, []string{"api.example.invalid:443"}) {
 		t.Errorf("CONNECTs %q", c)
+	}
+}
+
+func TestStreamStoppedAtTheProxySaysSo(t *testing.T) {
+	f := newFake(t, func(w http.ResponseWriter, r *http.Request, n int) {})
+	refusing := proxytest.Start(t, f.srv.Listener.Addr().String(), proxytest.Options{Connect: http.StatusForbidden})
+	x, _ := f.executor(t, map[string]string{BaseURLEnv: "https://api.example.invalid/openapi/v2", "HTTP_PROXY": refusing.URL})
+	_, err := x.Open(t.Context(), credential.Credential{Secret: testKey}, Call{Method: http.MethodGet, Path: "/v2/tasks/t-1/stream"})
+	if e := asError(t, err); e.Code != output.CodeNetwork || !strings.Contains(e.Message, "GET /v2/tasks/t-1/stream: the proxy refused the request: CONNECT answered HTTP 403") {
+		t.Errorf("error %+v", e)
+	}
+	if len(f.requests()) != 0 {
+		t.Errorf("the API got %d requests", len(f.requests()))
 	}
 }

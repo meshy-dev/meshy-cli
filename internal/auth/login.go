@@ -100,7 +100,7 @@ func (r *Resolver) Revoke(ctx context.Context, siteBase string, store *Store, na
 // its code, retryability and recovery.
 func orUseAPIKey(err error) error {
 	e, ok := errors.AsType[*output.Error](err)
-	if !ok || e.Recovery != nil && e.Recovery.Action == "use_api_key" || proxy.Failure(err) != nil {
+	if !ok || e.Recovery != nil && e.Recovery.Action == "use_api_key" || e.Hint == proxy.Hint {
 		return err
 	}
 	if d, _ := e.Details.(map[string]any); d["oauth_error"] == "access_denied" || d["oauth_error"] == "expired_token" {

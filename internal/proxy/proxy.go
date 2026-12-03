@@ -21,6 +21,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Hint is what to check when a request failed at the proxy.
@@ -82,12 +83,25 @@ func FromEnv(getenv func(string) string) Settings {
 }
 
 // parse reads a proxy URL as 0.8 accepted one: http or https, a host, a
-// port that is a port, a user and password that decode, and nothing after
-// the host but "/". Anything else, such as host:port without a scheme or a
-// socks5:// URL, is not a proxy this CLI uses.
+// port that is a port, a user and password that decode to UTF-8, and
+// nothing after the host but "/". Anything else, such as host:port without
+// a scheme or a socks5:// URL, is not a proxy this CLI uses.
 func parse(value string) (*url.URL, bool) {
-	u, err := url.Parse(value)
+	// 0.8 took letters outside ASCII in a user or password as typed and
+	// percent-encoded them; Go refuses them unencoded.
+	var b strings.Builder
+	for i := range len(value) {
+		if c := value[i]; c >= utf8.RuneSelf {
+			fmt.Fprintf(&b, "%%%02X", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	u, err := url.Parse(b.String())
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Opaque != "" || u.Hostname() == "" {
+		return nil, false
+	}
+	if password, _ := u.User.Password(); !utf8.ValidString(u.User.Username()) || !utf8.ValidString(password) {
 		return nil, false
 	}
 	if p := u.Port(); p != "" {
@@ -155,6 +169,17 @@ func Transport(getenv func(string) string) *http.Transport {
 		return &Error{msg: fmt.Sprintf("the proxy refused the request: CONNECT answered HTTP %d (%s)", resp.StatusCode, http.StatusText(resp.StatusCode))}
 	}
 	return t
+}
+
+// Through is whether c sends req through a proxy, or would fail it for
+// an unusable proxy setting.
+func Through(c *http.Client, req *http.Request) bool {
+	t, ok := c.Transport.(*http.Transport)
+	if !ok || t.Proxy == nil {
+		return false
+	}
+	u, err := t.Proxy(req)
+	return u != nil || err != nil
 }
 
 // Error is a request that failed at the proxy, before it reached its

@@ -17,12 +17,15 @@ import (
 // variables, not at an API key: that would go through the same proxy.
 func TestSignInStoppedAtTheProxyPointsAtTheProxy(t *testing.T) {
 	refusing := proxytest.Start(t, "127.0.0.1:1", proxytest.Options{Connect: http.StatusForbidden})
+	hangup := proxytest.Start(t, "127.0.0.1:1", proxytest.Options{Hangup: true})
 	for _, c := range []struct {
 		name, variable, value, want string
 	}{
 		// HTTPS_PROXY is unset: the https: request goes to HTTP_PROXY.
 		{"CONNECT refused", "HTTP_PROXY", refusing.URL, "the proxy refused the request: CONNECT answered HTTP 403 (Forbidden)"},
 		{"invalid value", "HTTP_PROXY", "http://user:s3cret@proxy.example:notaport", "HTTP_PROXY is not a valid proxy URL"},
+		// Go does not say whether this closed at the proxy or past it.
+		{"CONNECT closed unanswered", "HTTPS_PROXY", hangup.URL, "EOF"},
 	} {
 		getenv, _ := testEnv(t, c.variable, c.value)
 		r := NewResolver(getenv, "", "")

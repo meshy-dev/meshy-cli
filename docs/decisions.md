@@ -1851,25 +1851,35 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   `HTTP_PROXY` alone. Through an `https://` proxy Go forwards an `http:`
   URL over TLS, as curl does, where undici tunnelled it.
 - The values accepted are 0.8's: `http://` or `https://`, a host, a numeric
-  port up to 65535, a user and password that decode, and nothing after the
-  host but `/`. Anything else, such as `host:port` without a scheme,
-  `socks5://` (which Go could use), a path or a query, stops every request
-  with 0.8's error, which names the variable and never its value.
+  port up to 65535, a user and password that decode to UTF-8 (letters
+  outside ASCII may be typed as they are, as 0.8 took them), and nothing
+  after the host but `/`. Anything else, such as `host:port` without a
+  scheme, `socks5://` (which Go could use), a path or a query, stops every
+  request with 0.8's error, which names the variable and never its value.
 - This machine goes direct: `localhost` in any case, `127.0.0.0/8` and
-  `::1`, IPv4-mapped too. `NO_PROXY` is read as Go's `net/http` reads it
-  (`golang.org/x/net/http/httpproxy`, ported without its IDNA mapping so
-  that x/net and x/text are not dependencies): a domain covers its
-  subdomains, `.domain` and `*.domain` only the subdomains, IP addresses and
-  CIDR ranges, an optional `:port`, and `*` for every host. undici matched a
-  bare domain alone; Go's reading is the wider one curl also has.
+  `::1`, IPv4-mapped too. A host also goes direct when either 0.8 or Go's
+  `net/http` would read `NO_PROXY` as covering it, so nothing that went
+  direct under either now goes through the proxy. 0.8 (undici 7) splits the
+  list on commas and white space, takes `.domain` and `*.domain` as
+  `domain`, which covers itself and its subdomains, and compares an IPv6
+  entry with its brackets. Go splits on commas, keeps `.domain` and
+  `*.domain` to the subdomains, and reads IP addresses and CIDR ranges,
+  IPv4-mapped ones included. Both take an optional `:port`, and `*` for
+  every host. Go's matching is ported, not imported (x/net would bring
+  x/text along), and without its IDNA mapping: a domain outside ASCII is
+  listed in `NO_PROXY` as the URL writes it.
 - A request that failed at the proxy says so, and nothing reached Meshy: a
   CONNECT answered other than 200 (through `OnProxyConnectResponse`; Go's
   own error is just the status text, "Forbidden", which reads as the API's
   answer), a dial or TLS handshake with the proxy that failed (Go's
   `proxyconnect` error), or an unusable value. The executor already knows
   from `httptrace` that such a request was never written, so a create is
-  journaled as not submitted. Sign-in's hint names the proxy variables, not
-  an API key, which would go through the same proxy.
+  journaled as not submitted. API calls, streams, sign-in and downloads say
+  so in the error. Sign-in's hint names the proxy variables, not an API
+  key, which would go through the same proxy; it does so too for any
+  sign-in request through a proxy that got no answer, since Go does not
+  say whether a connection that closed early closed at the proxy or past
+  it.
 - Not carried over: a plain forwarded request the proxy answers 407 comes
   back as an HTTP 407 response. That takes an `http://` API base off this
   machine; a create there is recorded as rejected, nothing created.

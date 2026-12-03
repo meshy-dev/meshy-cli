@@ -104,6 +104,7 @@ func TestAnInvalidProxyStopsEveryRequestAndNamesOnlyTheVariable(t *testing.T) {
 		"ftp://proxy.example:21",
 		"socks5://proxy.example:1080",
 		"http://user:%E0%A4%A@proxy.example:8080",
+		"http://user:%FF@proxy.example:8080",
 		"http://proxy.example:8080/?x=1",
 		"http://proxy.example:8080/path",
 		"http://proxy.example:8080#x",
@@ -134,6 +135,8 @@ func TestValidProxyValues(t *testing.T) {
 		"http://user:p%40ss@proxy:3128": "http://user:p%40ss@proxy:3128",
 		"http://[2001:db8::1]:3128":     "http://[2001:db8::1]:3128",
 		"http://proxy:3128/?":           "http://proxy:3128/?",
+		"http://user:contraseña@proxy":  "http://user:contrase%C3%B1a@proxy",
+		"http://usér:p@proxy":           "http://us%C3%A9r:p@proxy",
 	} {
 		if got, err := via(t, proxy.FromEnv(env("HTTP_PROXY", value)), "http://api.example.com/"); got != want || err != nil {
 			t.Errorf("%q: via %q (%v), want %q", value, got, err, want)
@@ -167,13 +170,16 @@ func TestNoProxy(t *testing.T) {
 		{"*", []string{"https://api.meshy.ai/", "http://10.0.0.1/"}, nil},
 		{"a.example, *", []string{"https://api.meshy.ai/"}, nil},
 		{"example.com", []string{"https://example.com/", "https://api.example.com/", "https://EXAMPLE.com/"}, []string{"https://notexample.com/", "https://example.com.evil/"}},
-		{" .example.com ", []string{"https://api.example.com/"}, []string{"https://example.com/"}},
-		{"*.example.com", []string{"https://api.example.com/"}, []string{"https://example.com/"}},
+		{" .example.com ", []string{"https://api.example.com/", "https://example.com/"}, []string{"https://notexample.com/"}},
+		{"*.example.com", []string{"https://api.example.com/", "https://example.com/"}, []string{"https://notexample.com/"}},
+		{"*example.com", nil, []string{"https://example.com/", "https://api.example.com/"}},
+		{"a.example b.example\tc.example", []string{"https://a.example/", "https://x.b.example/", "https://c.example/"}, []string{"https://d.example/"}},
 		{"EXAMPLE.com:8443", []string{"https://example.com:8443/", "https://a.example.com:8443/"}, []string{"https://example.com/", "http://example.com:8080/"}},
 		{"example.com:443", []string{"https://example.com/"}, []string{"http://example.com/"}},
 		{"10.0.0.0/8,192.168.1.1", []string{"http://10.1.2.3/", "http://192.168.1.1:8080/"}, []string{"http://11.0.0.1/", "http://192.168.1.2/", "http://ten.example/"}},
 		{"192.168.1.1:8080", []string{"http://192.168.1.1:8080/"}, []string{"http://192.168.1.1/"}},
-		{"[2001:db8::1]:443,2001:db8::2,2001:db9::/32", []string{"https://[2001:db8::1]/", "https://[2001:db8::2]:8443/", "https://[2001:db9::5]/"}, []string{"http://[2001:db8::1]/"}},
+		{"[2001:db8::1]:443,2001:db8::2,2001:db9::/32,[2001:db8::3]", []string{"https://[2001:db8::1]/", "https://[2001:db8::2]:8443/", "https://[2001:db9::5]/", "https://[2001:db8::3]/"}, []string{"http://[2001:db8::1]/"}},
+		{"::ffff:10.0.0.0/104", []string{"http://10.1.2.3/", "http://[::ffff:10.1.2.3]/"}, []string{"http://11.0.0.1/"}},
 		{",, ,", nil, []string{"https://api.meshy.ai/"}},
 	} {
 		s := proxy.FromEnv(env("HTTP_PROXY", "http://p:3128", "NO_PROXY", c.list))
