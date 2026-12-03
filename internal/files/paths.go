@@ -56,7 +56,7 @@ func inside(root, path string) bool {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return false
 	}
-	return filepath.Join(root, rel) == filepath.Clean(path)
+	return true
 }
 
 // within checks that target, a file or directory the CLI is about to write,
