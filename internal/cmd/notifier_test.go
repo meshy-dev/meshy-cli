@@ -75,6 +75,7 @@ func TestUpdateNotice(t *testing.T) {
 		"operations resolve":                 {checked: stale, args: []string{"operations", "resolve", "op_x", "--not-created"}, notice: true},
 		"auth login --with-key":              {checked: stale, args: []string{"auth", "login", "--with-key", "msy_test_key"}, notice: true},
 		"auth status":                        {checked: stale, args: []string{"auth", "status"}, notice: true},
+		"view":                               {checked: stale, args: []string{"view", "missing.glb"}, notice: true},
 		"--dry-run":                          {checked: stale, args: []string{"balance", "get", "--dry-run"}, notice: true},
 		"an unknown flag":                    {checked: stale, args: []string{"balance", "get", "--nope"}, notice: true},
 		"--no-update-check":                  {checked: stale, args: []string{"balance", "get", "--no-update-check"}},

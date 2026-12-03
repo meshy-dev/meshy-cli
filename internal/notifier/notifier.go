@@ -1,8 +1,10 @@
 // Package notifier tells a person at a terminal that npm has a newer release
 // of the package their CLI came from. The command only reads a cache file;
-// the registry is asked at most once a day, by a detached child process
+// the registry is asked once a day, by a detached child process
 // (meshy __refresh-update-cache), so a slow or unreachable registry never
-// delays a command.
+// delays a command. The time of a check is cached when it ends, so a
+// command run while one is still waiting (up to the 10-second timeout)
+// starts another, as 0.8 did.
 package notifier
 
 import (

@@ -22,13 +22,15 @@ var startRefresh = notifier.Start
 // name covers every command in it. schema and operations work on this
 // machine alone; auth stores, shows and removes logins (signing in and a
 // revocation reach the sign-in server, never the API); doctor, even with
-// --check-api, only reads what a diagnosis needs, and inspect, mesh and
-// slicer work on local files (0.8 skipped those four too).
+// --check-api, only reads what a diagnosis needs; and view, inspect, mesh
+// and slicer work on model files (inspect --task-id reads that one task
+// first). 0.8 skipped those five too.
 var localCommands = map[string]bool{
 	"schema":     true,
 	"operations": true,
 	"auth":       true,
 	"doctor":     true,
+	"view":       true,
 	"inspect":    true,
 	"mesh":       true,
 	"slicer":     true,
