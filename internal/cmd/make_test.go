@@ -17,23 +17,19 @@ import (
 )
 
 const (
-	previewTaskID = "0193d3c0-0000-7000-8000-0000000000a1"
-	refineTaskID  = "0193d3c0-0000-7000-8000-0000000000a2"
-	imageTaskID   = "0193d3c0-0000-7000-8000-0000000000a3"
+	textTaskID  = "0193d3c0-0000-7000-8000-0000000000a1"
+	imageTaskID = "0193d3c0-0000-7000-8000-0000000000a3"
 )
 
-// makeServer is the API make talks to: the creates it sends, by step, and
-// the tasks they made. A step with no create reply is accepted and its
-// task PENDING; a task with no entry is answered 404.
+// makeServer is the API make talks to: the create it sends, by route, and
+// the task it made. A route with no create reply is accepted and its task
+// PENDING; a task with no entry is answered 404.
 type makeServer struct {
 	*api
 	files   *fileHost
 	mu      sync.Mutex
-	creates map[string]reply  // preview, refine, image → the create's reply
+	creates map[string]reply  // text, image → the create's reply
 	tasks   map[string]string // task id → the task GET returns
-	// goneAfter is a task id: once a GET of it is answered, the server
-	// takes no new connection, so the next create is never sent.
-	goneAfter string
 }
 
 func newMakeServer(t *testing.T) *makeServer {
@@ -46,26 +42,18 @@ func newMakeServer(t *testing.T) *makeServer {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		step, id := "", ""
+		route, id := "", ""
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/openapi/v2/text-to-3d":
-			step, id = "preview", previewTaskID
-			if strings.Contains(s.lastBody(), `"mode":"refine"`) {
-				step, id = "refine", refineTaskID
-			}
+			route, id = "text", textTaskID
 		case r.Method == http.MethodPost && r.URL.Path == "/openapi/v2/image-to-3d":
-			step, id = "image", imageTaskID
+			route, id = "image", imageTaskID
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/openapi/v2/tasks/"):
-			id := strings.TrimPrefix(r.URL.Path, "/openapi/v2/tasks/")
-			task, ok := s.tasks[id]
+			task, ok := s.tasks[strings.TrimPrefix(r.URL.Path, "/openapi/v2/tasks/")]
 			if !ok {
 				w.WriteHeader(http.StatusNotFound)
 				io.WriteString(w, `{"type":"not_found","code":"task_not_found","message":"no such task","doc_url":null}`)
 				return
-			}
-			if id == s.goneAfter {
-				w.Header().Set("Connection", "close")
-				s.api.srv.Listener.Close()
 			}
 			io.WriteString(w, task)
 			return
@@ -73,7 +61,7 @@ func newMakeServer(t *testing.T) *makeServer {
 			w.WriteHeader(http.StatusTeapot)
 			return
 		}
-		if rep, ok := s.creates[step]; ok {
+		if rep, ok := s.creates[route]; ok {
 			w.WriteHeader(rep.status)
 			io.WriteString(w, rep.body)
 			return
@@ -82,15 +70,6 @@ func newMakeServer(t *testing.T) *makeServer {
 		io.WriteString(w, `{"id":"`+id+`","status":"PENDING"}`)
 	})
 	return s
-}
-
-// lastBody is the body of the request being served.
-func (s *makeServer) lastBody() string {
-	got := s.api.requests()
-	if parts := strings.SplitN(got[len(got)-1], " ", 3); len(parts) == 3 {
-		return parts[2]
-	}
-	return ""
 }
 
 // task is a task GET answers with, its file URLs on the file host.
@@ -136,58 +115,36 @@ func decode(t *testing.T, s string) map[string]any {
 	return m
 }
 
-const (
-	previewBody = `{"mode":"preview","prompt":"a low-poly fox","target_formats":["glb"]}`
-	refineBody  = `{"mode":"refine","preview_task_id":"` + previewTaskID + `","enable_pbr":true,"texture_resolution":"4k","target_formats":["glb"]}`
-)
+// textBody is the one-call textured create a prompt sends, the image
+// route's request with a prompt in place of the image.
+const textBody = `{"prompt":"a low-poly fox","should_texture":true,"texture_model":"meshy-7","enable_pbr":true,"texture_resolution":"4k","target_formats":["glb"]}`
 
-// A prompt runs the preview, waits for it, refines it, waits, and saves the
-// refine's files.
-func TestMakeTextRunsPreviewThenRefineAndSaves(t *testing.T) {
+// A prompt runs one textured text-to-3d task, waits for it, and saves its
+// files.
+func TestMakeTextRunsOneTaskAndSaves(t *testing.T) {
 	s := newMakeServer(t)
-	s.set(previewTaskID, "text-to-3d-preview", "SUCCEEDED")
-	s.set(refineTaskID, "text-to-3d-refine", "SUCCEEDED")
+	s.set(textTaskID, "text-to-3d", "SUCCEEDED")
 	dir := outDir(t)
 	r := runEnv(t, s.env(t), "make", "a low-poly fox", "-o", dir, "--format", "json")
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.stdout)
 	}
 	lines, bodies := s.sent(t)
-	want := []string{
-		"POST /openapi/v2/text-to-3d", "GET /openapi/v2/tasks/" + previewTaskID,
-		"POST /openapi/v2/text-to-3d", "GET /openapi/v2/tasks/" + refineTaskID,
-	}
-	if !slices.Equal(lines, want) {
+	if want := []string{"POST /openapi/v2/text-to-3d", "GET /openapi/v2/tasks/" + textTaskID}; !slices.Equal(lines, want) {
 		t.Fatalf("requests %q, want %q", lines, want)
 	}
-	if !reflect.DeepEqual(bodies[0], decode(t, previewBody)) || !reflect.DeepEqual(bodies[1], decode(t, refineBody)) {
-		t.Errorf("bodies %v", bodies)
+	if !reflect.DeepEqual(bodies[0], decode(t, textBody)) {
+		t.Errorf("body %v", bodies[0])
 	}
 	env := r.envelope(t)
 	if field(env, "command") != "make" || field(env, "result.route") != "text" || field(env, "result.estimated_credits") != 30.0 {
 		t.Errorf("envelope %v", env)
 	}
-	executed, _ := field(env, "result.executed").([]any)
-	if len(executed) != 2 || field(executed[0], "task_id") != previewTaskID || field(executed[0], "status") != "SUCCEEDED" ||
-		field(executed[1], "task_id") != refineTaskID || field(executed[1], "action") != "refine" || field(executed[1], "state") != "accepted" {
-		t.Errorf("executed %v", executed)
+	if field(env, "result.task_id") != textTaskID || field(env, "result.task.status") != "SUCCEEDED" || field(env, "result.submission.task_id") != textTaskID {
+		t.Errorf("result %v", field(env, "result"))
 	}
-	if p, _ := field(env, "result.pending_steps").([]any); len(p) != 0 || field(env, "result.resume") != nil {
-		t.Errorf("pending_steps %v, resume %v; want none", p, field(env, "result.resume"))
-	}
-	if field(env, "result.task_id") != refineTaskID || field(env, "result.task.status") != "SUCCEEDED" {
-		t.Errorf("task %v", field(env, "result.task"))
-	}
-	// Only the last step's files are saved.
 	if got := savedNames(t, env); !slices.Equal(got, []string{"model.glb", "thumbnail.png"}) {
 		t.Errorf("saved %q", got)
-	}
-	// The preview's files are not fetched: two files, for the refine.
-	s.files.mu.Lock()
-	n := len(s.files.auth)
-	s.files.mu.Unlock()
-	if n != 2 {
-		t.Errorf("%d file requests, want 2", n)
 	}
 }
 
@@ -227,7 +184,7 @@ func TestMakeImage(t *testing.T) {
 	}
 }
 
-// --dry-run prints each step's request and the estimate, and sends nothing.
+// --dry-run prints the request and the estimate, and sends nothing.
 func TestMakeDryRun(t *testing.T) {
 	s := newMakeServer(t)
 	r := runEnv(t, s.env(t), "make", "a low-poly fox", "--dry-run", "--format", "json")
@@ -238,16 +195,13 @@ func TestMakeDryRun(t *testing.T) {
 		t.Fatalf("sent %q", got)
 	}
 	env := r.envelope(t)
-	steps, _ := field(env, "result.steps").([]any)
-	if field(env, "result.dry_run") != true || field(env, "result.estimated_credits") != 30.0 || len(steps) != 2 {
+	if field(env, "result.dry_run") != true || field(env, "result.route") != "text" || field(env, "result.command") != "text-to-3d create" ||
+		field(env, "result.estimated_credits") != 30.0 {
 		t.Fatalf("result %v", field(env, "result"))
 	}
-	if field(steps[0], "request.method") != "POST" || !strings.HasSuffix(field(steps[0], "request.url").(string), "/openapi/v2/text-to-3d") ||
-		!reflect.DeepEqual(field(steps[0], "request.body"), decode(t, previewBody)) || field(steps[0], "estimated_credits") != 20.0 {
-		t.Errorf("step 1 %v", steps[0])
-	}
-	if field(steps[1], "request.body.preview_task_id") != "<step 1 task id>" || field(steps[1], "action") != "refine" || field(steps[1], "estimated_credits") != 10.0 {
-		t.Errorf("step 2 %v", steps[1])
+	if field(env, "result.request.method") != "POST" || !strings.HasSuffix(field(env, "result.request.url").(string), "/openapi/v2/text-to-3d") ||
+		!reflect.DeepEqual(field(env, "result.request.body"), decode(t, textBody)) {
+		t.Errorf("request %v", field(env, "result.request"))
 	}
 	if !strings.Contains(field(env, "result.note").(string), pricingDocs) {
 		t.Errorf("note %v", field(env, "result.note"))
@@ -260,8 +214,7 @@ func TestMakeDryRun(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.stdout)
 	}
-	url, _ := field(r.envelope(t), "result.steps").([]any)
-	if got, _ := field(url[0], "request.body.image_url").(string); !strings.Contains(got, "cat.png") || strings.HasPrefix(got, "data:image/png;base64,iVBOR") {
+	if got, _ := field(r.envelope(t), "result.request.body.image_url").(string); !strings.Contains(got, "cat.png") || strings.HasPrefix(got, "data:image/png;base64,iVBOR") {
 		t.Errorf("image_url %q, want the file named", got)
 	}
 }
@@ -313,6 +266,13 @@ func TestMakeRefusesBeforeSending(t *testing.T) {
 			}
 		})
 	}
+	// A file already there is kept: the way on is another path.
+	for _, dir := range []string{holdsModel, holdsPreview} {
+		e := runEnv(t, env, "make", "a fox", "-o", dir+string(filepath.Separator), "--format", "json").envelope(t)
+		if field(e, "error.recovery.action") != "choose_path" {
+			t.Errorf("-o %s: recovery %v, want choose_path", dir, field(e, "error.recovery"))
+		}
+	}
 	if got := s.api.requests(); len(got) != 0 {
 		t.Errorf("sent %q", got)
 	}
@@ -363,67 +323,44 @@ func TestMakeWritesNothingAboveANewWorkspace(t *testing.T) {
 	}
 }
 
-// When the chain breaks, the result keeps every task make created, the
-// steps that have none, and resume only when continuing cannot pay twice.
-func TestMakeStopsWhereTheChainBreaks(t *testing.T) {
-	refineCommand := "meshy text-to-3d create --mode refine --preview-task-id " + previewTaskID +
-		" --enable-pbr=true --texture-resolution 4k --target-formats glb --wait"
+// When the task does not succeed, or the create fails, the result still
+// names the route, the estimate and whatever task the create made, and the
+// create is never sent again.
+func TestMakeReportsTheTaskWhenItStops(t *testing.T) {
+	wait := "meshy tasks wait " + textTaskID
 	cases := map[string]struct {
-		preview, refine string // task statuses; "" for no task
-		refineCreate    *reply
-		args            []string
-		code            int
-		errCode         string
-		creates         int
-		executed        []string // action:state:status
-		pending         []string
-		taskID, status  any // the task reported at the top
-		resume          any
-		gone            bool // the server goes away once the preview SUCCEEDED
+		status   string // the task's status; "" for no task
+		create   *reply
+		args     []string
+		code     int
+		errCode  string
+		state    string // the submission's state
+		taskID   any
+		next     any // the next wait command; none once the task is final
+		recovery any
 	}{
-		"the preview FAILED": {
-			preview: "FAILED", code: 1, errCode: "task_failed", creates: 1,
-			executed: []string{"preview:accepted:FAILED"}, pending: []string{"refine"}, taskID: previewTaskID, status: "FAILED", resume: nil,
+		"the task FAILED":       {status: "FAILED", code: 1, errCode: "task_failed", state: "accepted", taskID: textTaskID, next: nil},
+		"the task was CANCELED": {status: "CANCELED", code: 1, errCode: "task_failed", state: "accepted", taskID: textTaskID, next: nil},
+		"the task is still running at --timeout": {
+			status: "IN_PROGRESS", args: []string{"--timeout", "0"}, code: 8, errCode: "timed_out", state: "accepted", taskID: textTaskID, next: wait, recovery: wait,
 		},
-		"the preview was CANCELED": {
-			preview: "CANCELED", code: 1, errCode: "task_failed", creates: 1,
-			executed: []string{"preview:accepted:CANCELED"}, pending: []string{"refine"}, taskID: previewTaskID, status: "CANCELED", resume: nil,
+		"the create is refused": {
+			create: &reply{status: 402, body: `{"type":"insufficient_credits","code":"insufficient_credits","message":"no credits","doc_url":null}`},
+			code:   9, errCode: "credit", state: "rejected", taskID: nil, next: nil,
 		},
-		"the preview is still running at --timeout": {
-			preview: "IN_PROGRESS", args: []string{"--timeout", "0"}, code: 8, errCode: "timed_out", creates: 1,
-			executed: []string{"preview:accepted:IN_PROGRESS"}, pending: []string{"refine"}, taskID: previewTaskID, status: "IN_PROGRESS", resume: refineCommand,
-		},
-		"the refine is refused": {
-			preview: "SUCCEEDED", code: 9, errCode: "credit", creates: 2,
-			refineCreate: &reply{status: 402, body: `{"type":"insufficient_credits","code":"insufficient_credits","message":"no credits","doc_url":null}`},
-			executed:     []string{"preview:accepted:SUCCEEDED", "refine:rejected:"}, pending: []string{"refine"}, taskID: previewTaskID, status: "SUCCEEDED", resume: refineCommand,
-		},
-		"the refine was never sent": {
-			preview: "SUCCEEDED", gone: true, code: 7, errCode: "network", creates: 1,
-			executed: []string{"preview:accepted:SUCCEEDED"}, pending: []string{"refine"}, taskID: previewTaskID, status: "SUCCEEDED", resume: refineCommand,
-		},
-		"the refine's outcome is unknown": {
-			preview: "SUCCEEDED", code: 10, errCode: "submission_unknown", creates: 2,
-			refineCreate: &reply{status: 502, body: `bad gateway`},
-			executed:     []string{"preview:accepted:SUCCEEDED", "refine:unknown:"}, pending: nil, taskID: previewTaskID, status: "SUCCEEDED", resume: nil,
-		},
-		"the refine FAILED": {
-			preview: "SUCCEEDED", refine: "FAILED", code: 1, errCode: "task_failed", creates: 2,
-			executed: []string{"preview:accepted:SUCCEEDED", "refine:accepted:FAILED"}, pending: nil, taskID: refineTaskID, status: "FAILED", resume: nil,
+		"the create's outcome is unknown": {
+			create: &reply{status: 502, body: `bad gateway`},
+			code:   10, errCode: "submission_unknown", state: "unknown", taskID: nil, next: nil,
 		},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			s := newMakeServer(t)
-			s.set(previewTaskID, "text-to-3d-preview", c.preview)
-			if c.refine != "" {
-				s.set(refineTaskID, "text-to-3d-refine", c.refine)
+			if c.status != "" {
+				s.set(textTaskID, "text-to-3d", c.status)
 			}
-			if c.refineCreate != nil {
-				s.creates["refine"] = *c.refineCreate
-			}
-			if c.gone {
-				s.goneAfter = previewTaskID
+			if c.create != nil {
+				s.creates["text"] = *c.create
 			}
 			r := runEnv(t, s.env(t), append([]string{"make", "a low-poly fox", "--format", "json"}, c.args...)...)
 			env := r.envelope(t)
@@ -431,118 +368,21 @@ func TestMakeStopsWhereTheChainBreaks(t *testing.T) {
 				t.Fatalf("exit %d, error %v; want %d %s", r.code, field(env, "error"), c.code, c.errCode)
 			}
 			lines, _ := s.sent(t)
-			if n := len(slices.DeleteFunc(lines, func(l string) bool { return !strings.HasPrefix(l, "POST") })); n != c.creates {
-				t.Errorf("%d creates, want %d", n, c.creates)
+			if n := len(slices.DeleteFunc(lines, func(l string) bool { return !strings.HasPrefix(l, "POST") })); n != 1 {
+				t.Errorf("%d creates, want 1", n)
 			}
-			var executed []string
-			for _, e := range field(env, "result.executed").([]any) {
-				status, _ := field(e, "status").(string)
-				executed = append(executed, field(e, "action").(string)+":"+field(e, "state").(string)+":"+status)
+			if field(env, "result.route") != "text" || field(env, "result.estimated_credits") != 30.0 {
+				t.Errorf("result %v", field(env, "result"))
 			}
-			if !slices.Equal(executed, c.executed) {
-				t.Errorf("executed %q, want %q", executed, c.executed)
+			if field(env, "result.submission.state") != c.state || field(env, "result.task_id") != c.taskID || field(env, "result.next.wait") != c.next {
+				t.Errorf("submission %v, task_id %v, next %v; want %s, %v, %v",
+					field(env, "result.submission"), field(env, "result.task_id"), field(env, "result.next"), c.state, c.taskID, c.next)
 			}
-			var pending []string
-			for _, p := range field(env, "result.pending_steps").([]any) {
-				pending = append(pending, field(p, "action").(string))
+			if c.status != "" && field(env, "result.task.status") != c.status {
+				t.Errorf("task %v, want %s", field(env, "result.task"), c.status)
 			}
-			if !slices.Equal(pending, c.pending) {
-				t.Errorf("pending_steps %q, want %q", pending, c.pending)
-			}
-			if field(env, "result.task_id") != c.taskID || field(env, "result.task.status") != c.status || field(env, "result.resume") != c.resume {
-				t.Errorf("task_id %v, task.status %v, resume %v; want %v, %v, %v",
-					field(env, "result.task_id"), field(env, "result.task.status"), field(env, "result.resume"), c.taskID, c.status, c.resume)
-			}
-			// The task reported is the one the submission made.
-			if c.taskID != nil && field(env, "result.submission.task_id") != c.taskID {
-				t.Errorf("submission %v", field(env, "result.submission"))
-			}
-		})
-	}
-}
-
-// resume runs as printed: once the preview SUCCEEDED, it refines it and,
-// when the run saved files, saves the refine's where the run would have.
-func TestMakeResumeRunsAsPrinted(t *testing.T) {
-	s := newMakeServer(t)
-	s.set(previewTaskID, "text-to-3d-preview", "IN_PROGRESS")
-	env := s.env(t)
-	dir := outDir(t)
-	r := runEnv(t, env, "make", "a low-poly fox", "--timeout", "0", "-o", dir, "--format", "json")
-	if r.code != 8 {
-		t.Fatalf("exit %d, want 8\n%s", r.code, r.stdout)
-	}
-	e := r.envelope(t)
-	// The error's own recovery waits for the preview; resume continues.
-	if field(e, "error.recovery.command") != "meshy tasks wait "+previewTaskID {
-		t.Errorf("recovery %v", field(e, "error.recovery"))
-	}
-	resume, _ := field(e, "result.resume").(string)
-	words := splitCommand(t, resume)
-	if !slices.Contains(words, "-o") {
-		t.Fatalf("resume %q does not save", resume)
-	}
-	s.set(previewTaskID, "text-to-3d-preview", "SUCCEEDED")
-	s.set(refineTaskID, "text-to-3d-refine", "SUCCEEDED")
-	r = runEnv(t, env, append(words[1:], "--format", "json")...)
-	if r.code != 0 {
-		t.Fatalf("%s: exit %d\n%s", resume, r.code, r.stdout)
-	}
-	_, bodies := s.sent(t)
-	if got := bodies[len(bodies)-1]; !reflect.DeepEqual(got, decode(t, refineBody)) {
-		t.Errorf("refine body %v", got)
-	}
-	if got := savedNames(t, r.envelope(t)); !slices.Equal(got, []string{"model.glb", "thumbnail.png"}) {
-		t.Errorf("saved %q", got)
-	}
-}
-
-// Step progress goes to stderr in pretty, and stdout stays the result.
-func TestMakePrettyShowsTheSteps(t *testing.T) {
-	s := newMakeServer(t)
-	s.set(previewTaskID, "text-to-3d-preview", "SUCCEEDED")
-	s.set(refineTaskID, "text-to-3d-refine", "SUCCEEDED")
-	r := runEnv(t, s.env(t), "make", "a low-poly fox", "--format", "pretty")
-	if r.code != 0 {
-		t.Fatalf("exit %d\n%s%s", r.code, r.stdout, r.stderr)
-	}
-	for _, want := range []string{"make: step 1/2, text-to-3d preview", "make: step 2/2, text-to-3d refine"} {
-		if !strings.Contains(r.stderr, want) || strings.Contains(r.stdout, want) {
-			t.Errorf("stderr %q, stdout %q; want %q on stderr only", r.stderr, r.stdout, want)
-		}
-	}
-}
-
-// Pretty prints no result, so a run that stops where it can continue says
-// how in a hint line of its own, after the error's own hint.
-func TestMakePrettyShowsResume(t *testing.T) {
-	const creditHintStart = "Out of credits, or this request needs a paid plan"
-	resume := "once task " + previewTaskID + " SUCCEEDED, continue with: meshy text-to-3d create --mode refine --preview-task-id " + previewTaskID
-	for name, c := range map[string]struct {
-		preview string
-		refine  *reply
-		code    int
-		want    []string
-	}{
-		"the preview is still running": {"IN_PROGRESS", nil, 8, []string{
-			"error: task " + previewTaskID + " did not reach a final status", "\nhint: " + resume}},
-		"the refine is refused": {"SUCCEEDED", &reply{status: 402, body: `{"type":"insufficient_credits","code":"insufficient_credits","message":"no credits","doc_url":null}`}, 9, []string{
-			"\nhint: " + creditHintStart, "insufficient_credits\nhint: " + resume}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := newMakeServer(t)
-			s.set(previewTaskID, "text-to-3d-preview", c.preview)
-			if c.refine != nil {
-				s.creates["refine"] = *c.refine
-			}
-			r := runEnv(t, s.env(t), "make", "a low-poly fox", "--timeout", "0", "--format", "pretty")
-			if r.code != c.code {
-				t.Fatalf("exit %d\n%s%s", r.code, r.stdout, r.stderr)
-			}
-			for _, w := range c.want {
-				if !strings.Contains(r.stderr, w) {
-					t.Errorf("stderr %q; want %q", r.stderr, w)
-				}
+			if c.recovery != nil && field(env, "error.recovery.command") != c.recovery {
+				t.Errorf("recovery %v, want %v", field(env, "error.recovery"), c.recovery)
 			}
 		})
 	}
