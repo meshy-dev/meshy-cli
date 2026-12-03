@@ -21,9 +21,9 @@ func prepareParent() error {
 // childDetached reports whether this process has no console.
 func childDetached() bool { return !hasConsole() }
 
-// hasConsole reports whether this process is attached to a console:
-// GetConsoleCP returns 0 only when it is not. GetConsoleWindow cannot
-// tell, as a pseudo console (a CI runner's) has no window.
+// hasConsole reports whether this process is attached to a console: the
+// test takes a console code page as the sign of one, and GetConsoleCP
+// fails, returning 0, when there is none.
 func hasConsole() bool {
 	cp, _, _ := kernel32.NewProc("GetConsoleCP").Call()
 	return cp != 0
