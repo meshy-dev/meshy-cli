@@ -63,6 +63,12 @@ func newDoctorCommand() *cobra.Command {
 		Short: "Check this machine's setup: configuration directory, credential, key store and API base",
 		Long: "Check what API commands depend on and say what to fix. Each check is ok, warn, fail or\n" +
 			"skipped, with a fix command where one helps. No check prints a credential.\n\n" +
+			"A check's detail, and the error of a --check-api run, are the failure's own message, as other\n" +
+			"commands print it; fix is the exact command the failure names, and there is none when it names\n" +
+			"none. Without a fix: a login removed or replaced while doctor ran needs only another run of\n" +
+			"doctor; a credentials file that cannot be written must be made writable before anything else;\n" +
+			"and with MESHY_BASE_URL_V2 set, sign in again with it still pointing at the login's site and\n" +
+			"with the same --profile.\n\n" +
 			"Without --check-api, doctor sends no request and exits 0 whatever it finds; it opens the\n" +
 			"stored login (as auth status does) to check its key, and creates and removes a temporary\n" +
 			"file to check that the configuration directory is writable.\n\n" +
