@@ -48,7 +48,7 @@ var localCommands = map[string]bool{
 func (inv *Invocation) noticeUpdate(found *cobra.Command, failed bool) {
 	pkg := notifier.Package(inv.Getenv)
 	if pkg == "" || !(inv.stdinIsTerminal && inv.stdoutIsTerminal && inv.stderrIsTerminal) ||
-		inv.Globals.NoUpdateCheck || slices.ContainsFunc(inv.args, optsOut) ||
+		inv.Globals.NoUpdateCheck || (!inv.started && optedOut(inv.args)) ||
 		notifier.Off(inv.Getenv) || !(inv.started || failed) {
 		return
 	}
@@ -66,9 +66,19 @@ func (inv *Invocation) noticeUpdate(found *cobra.Command, failed bool) {
 	}
 }
 
-// optsOut reports whether an argument turns the notice off. Flag parsing
-// stops at a bad flag, and the run then fails before the flags after it are
-// read; one of them may still be --no-update-check (or =true).
+// optedOut reads the opt-out flag from the raw arguments, up to "--", for a
+// run whose flags cobra could not parse: flag parsing stops at a bad flag,
+// and the run then fails before the flags after it are read; one of them
+// may still be --no-update-check (or =true). Once the flags are parsed,
+// the parsed value decides (the last one given wins).
+func optedOut(args []string) bool {
+	if i := slices.Index(args, "--"); i >= 0 {
+		args = args[:i]
+	}
+	return slices.ContainsFunc(args, optsOut)
+}
+
+// optsOut reports whether an argument turns the notice off.
 func optsOut(arg string) bool {
 	v, ok := strings.CutPrefix(arg, "--no-update-check")
 	if !ok {

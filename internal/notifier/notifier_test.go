@@ -34,7 +34,10 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if pkg := os.Getenv(parentEnv); pkg != "" {
-		prepareParent()
+		if err := prepareParent(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		if err := Start(pkg); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -51,7 +54,9 @@ func TestMain(m *testing.M) {
 // run would not end; it leads a session of its own (Unix) or has no console
 // although its parent has one (Windows).
 func TestStartOutlivesItsParent(t *testing.T) {
-	answer := make(chan struct{})
+	// Buffered: with no request from the child, the test still reaches the
+	// check below and fails there instead of hanging on the send.
+	answer := make(chan struct{}, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-answer
 		io.WriteString(w, `{"version":"7.7.7"}`)

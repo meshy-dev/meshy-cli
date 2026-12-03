@@ -83,6 +83,8 @@ func TestUpdateNotice(t *testing.T) {
 		"--no-update-check after a bad flag": {checked: stale, args: []string{"balance", "get", "--nope", "--no-update-check"}},
 		"=true after a bad flag":             {checked: stale, args: []string{"balance", "get", "--nope", "--no-update-check=true"}},
 		"=false after a bad flag":            {checked: stale, args: []string{"balance", "get", "--nope", "--no-update-check=false"}, notice: true},
+		"=true, then =false":                 {checked: stale, args: []string{"balance", "get", "--no-update-check=true", "--no-update-check=false"}, notice: true, refresh: true},
+		"after --":                           {checked: stale, args: []string{"balance", "get", "--nope", "--", "--no-update-check"}, notice: true},
 		"MESHY_CLI_NO_UPDATE_NOTIFIER":       {checked: stale, env: map[string]string{"MESHY_CLI_NO_UPDATE_NOTIFIER": "1"}, args: []string{"balance", "get"}},
 		"CI":                                 {checked: stale, env: map[string]string{"CI": "true"}, args: []string{"balance", "get"}},
 		"not run by the npm launcher":        {checked: stale, env: map[string]string{"MESHY_CLI_NPM_PACKAGE": ""}, args: []string{"balance", "get"}},

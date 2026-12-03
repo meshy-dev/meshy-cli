@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func prepareParent() {}
+func prepareParent() error { return nil }
 
 // childDetached reports whether this process leads a session of its own,
 // out of reach of the signals of the terminal its parent ran at.
