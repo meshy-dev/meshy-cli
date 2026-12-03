@@ -41,6 +41,11 @@ commands:
   - auth status
   - tasks wait
   - download
+  - view
+  - inspect faces
+  - mesh prepare-print
+  - slicer detect
+  - slicer open
   - creative-lab
 
 # Per operation:
