@@ -47,6 +47,7 @@ commands:
   - slicer detect
   - slicer open
   - creative-lab
+  - doctor
 
 # Per operation:
 #   billing: may-charge or none. Every create needs one, so a new create
