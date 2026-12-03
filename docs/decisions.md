@@ -1804,7 +1804,7 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
 - Refused now, accepted by 0.8.8: on Windows, a workspace that does not exist
   yet, typed in a different case from the output path (`--workspace C:\Out
   -o C:\out\m.glb`). Nothing on disk says yet whether the two will be one
-  directory. Typing them alike, or creating the workspace first, works.
+  directory. Typing them alike works.
 - Reviewer check: a containment check goes through `inside` and `below`
   (`within`), never `filepath.Rel` alone. The test in
   `internal/files/paths_windows_test.go` must run on CI: on GitHub Actions
