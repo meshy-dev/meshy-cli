@@ -11,10 +11,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/meshy-dev/meshy-cli/internal/proxy/proxytest"
 )
 
 // parentEnv makes this test binary, copied as meshy, start the refresh of
@@ -238,6 +241,19 @@ func TestRefreshKeepsAVersionCachedWhileItWaited(t *testing.T) {
 	}
 	if s := read(dir, "meshy-cli"); s.Latest != "1.3.0" || s.CheckedAt <= 2 {
 		t.Errorf("cache %+v, want 1.3.0 with this attempt's time", s)
+	}
+}
+
+// The refresh asks the registry through the proxy the run's environment
+// names (D-099): HTTP_PROXY, as HTTPS_PROXY is unset.
+func TestRefreshGoesThroughTheProxy(t *testing.T) {
+	p := proxytest.Start(t, "127.0.0.1:1", proxytest.Options{Connect: http.StatusForbidden})
+	env := map[string]string{"HTTP_PROXY": p.URL, RegistryEnv: "https://registry.example.invalid"}
+	if err := Refresh(t.Context(), func(k string) string { return env[k] }, t.TempDir(), "meshy-cli"); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Connects(); !slices.Equal(got, []string{"registry.example.invalid:443"}) {
+		t.Errorf("CONNECTs %q, want the registry's", got)
 	}
 }
 

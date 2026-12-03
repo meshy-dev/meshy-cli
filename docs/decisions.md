@@ -1845,8 +1845,8 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
 - `internal/proxy` reads the variables as D-093 does, and every client that
   leaves this machine takes its transport from `proxy.Transport`, with the
   run's environment: the API (`exec`), sign-in, refresh and revocation
-  (`auth`), and file downloads (`files`). Lowercase spellings first; a
-  blank value is unset.
+  (`auth`), file downloads (`files`), and the update check's refresh
+  child (`notifier`). Lowercase spellings first; a blank value is unset.
 - `https:` URLs use `HTTPS_PROXY`, else `HTTP_PROXY`; `http:` URLs use
   `HTTP_PROXY` alone. Through an `https://` proxy Go forwards an `http:`
   URL over TLS, as curl does, where undici tunnelled it.
