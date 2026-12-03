@@ -583,8 +583,11 @@ func TestTasksStreamRefusedBeforeItOpens(t *testing.T) {
 		if r.code != output.ExitNotFound || len(got) != 1 || got[0]["event"] != "outcome" || got[0]["sequence"] != 1.0 {
 			t.Errorf("exit %d, lines %v", r.code, got)
 		}
-		if hint, _ := field(got[0], "error.hint").(string); !strings.Contains(hint, "not open to this account") {
-			t.Errorf("hint = %q, want the v2-not-open hint", hint)
+		if code := field(got[0], "error.details.code"); code != "route_not_found" {
+			t.Errorf("error.details.code = %v, want route_not_found", code)
+		}
+		if hint := field(got[0], "error.hint"); hint != nil {
+			t.Errorf("hint = %v, want none: the CLI does not guess why a documented route is missing", hint)
 		}
 	})
 }

@@ -9,7 +9,6 @@
     "http_status": 404,
     "retryable": false,
     "recovery": null,
-    "hint": "The v2 API is not open to this account yet. The command is not at fault; it works once v2 is available to the account.",
     "details": {
       "code": "route_not_found",
       "doc_url": null,
