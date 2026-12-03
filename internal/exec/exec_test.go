@@ -546,6 +546,12 @@ func TestResponseErrors(t *testing.T) {
 	if typed.Hint != "No such v2 route: check the method and path against the API reference." {
 		t.Errorf("typed route hint %q", typed.Hint)
 	}
+	// Only a missing route gets the path hint: a typed path to a missing task
+	// is a task_not_found, and the path is right.
+	typedTask := ResponseError(Call{Method: "GET", Path: "/v2/tasks/x"}, &Response{Status: 404, Body: []byte(`{"type":"not_found","code":"task_not_found","message":"x","doc_url":null}`)}, credentialFromEnv(), TypedRoute)
+	if typedTask.Hint != "" {
+		t.Errorf("typed task_not_found hint %q, want none", typedTask.Hint)
+	}
 }
 
 func TestRedirectIsNotFollowed(t *testing.T) {
