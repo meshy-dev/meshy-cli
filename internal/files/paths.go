@@ -50,16 +50,27 @@ func isNotDir(err error) bool { return errors.Is(err, syscall.ENOTDIR) }
 // same way in both. Both are absolute and clean; paths on different volumes
 // are never inside one another. filepath.Rel ignores case on Windows, where
 // a case-sensitive directory can hold both ws and WS, so the spelling is
-// checked too; below asks the file system about any other spelling. Root
-// itself is compared as is: joining "." to a UNC share root (\\host\share)
-// adds a separator.
+// checked too; below asks the file system about any other spelling. A UNC
+// share root (\\host\share) is given its trailing separator first, which
+// joining "." to it would add.
 func inside(root, path string) bool {
+	root, path = withRootSeparator(root), withRootSeparator(path)
 	rel, err := filepath.Rel(root, path)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return false
 	}
-	p := filepath.Clean(path)
-	return filepath.Clean(root) == p || filepath.Join(root, rel) == p
+	return filepath.Join(root, rel) == filepath.Clean(path)
+}
+
+// withRootSeparator spells a path that is only a UNC share root
+// (\\host\share) with its trailing separator. Go 1.27's filepath.Rel never
+// returns when one of two spellings of a share root has the separator and
+// the other does not (golang/go#79784, fixed in Go 1.28).
+func withRootSeparator(p string) string {
+	if v := filepath.VolumeName(p); len(v) > 2 && v == p {
+		return p + string(filepath.Separator)
+	}
+	return p
 }
 
 // within checks that target, a file or directory the CLI is about to write,
