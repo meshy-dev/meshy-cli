@@ -281,19 +281,21 @@ Exit codes: `0` ok · `1` task FAILED/CANCELED while waiting, or unclassified ·
   loads.
 - Exit 10 → never submit the same create again blindly; reconcile by hand:
   - Run `<resource> list` with the create's own credential, since `list` shows only
-    that account's tasks: the same `MESHY_API_KEY` in the environment if the create
-    used it, the same `--api-key` / `--api-key-file`, otherwise the same active profile
-    with none of those set; and the same `MESHY_REGION`. `meshy auth status` shows
-    which credential is in effect.
+    that account's tasks. The CLI uses the first one set of `--api-key`, `MESHY_API_KEY`,
+    `--api-key-file` and the active stored profile: give `list` the one the create used
+    and make sure none ahead of it is set (e.g. unset `MESHY_API_KEY` when the create
+    used `--api-key-file`). Keep `MESHY_REGION` and any base-URL override the same.
   - `list` is newest first, 10 per page: page on with `--page 2`, `--page 3`, … until
     the tasks are older than the operation's `started_at`
-    (`meshy operations show <operation-id>`).
+    (`meshy operations show <operation-id>`) or the list runs out. Compare
+    `result.items[].created_at` (epoch ms, `--format json`) with `started_at`.
   - Found → `meshy operations resolve <operation-id> --task-id <task-id>`.
   - Not found → not proof yet: the server may still be creating it. Check again a few
-    minutes after `started_at`, paging the same way. Only if it is still missing,
+    minutes after `started_at`, paging the same way. Only if that check also gets past
+    `started_at` without finding it,
     `meshy operations resolve <operation-id> --not-created` (the same `--operation-id`
-    then submits once). Unsure → leave it unresolved, tell the user, and do not create
-    again.
+    then submits once). A failed `list`, pages you could not reach, or any doubt →
+    leave it unresolved, tell the user, and do not create again.
   - A replay that says the operation is `started` is the same case (the earlier process
     was killed mid-request).
 - A `FAILED` task → relay `result.task.task_error.message` verbatim; do not guess a cause.

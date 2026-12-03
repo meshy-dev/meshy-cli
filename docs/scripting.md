@@ -57,23 +57,26 @@ one JSON document (`ndjson` streams emit one line per event plus a final
   re-running the create. Reconciling is a check you make by hand; the CLI cannot
   see whether the server created a task:
   - Run `<resource> list` with the credential the create used, because `list`
-    shows only that account's tasks. If the create took its key from
-    `MESHY_API_KEY`, set the same variable for `list`; the same goes for
-    `--api-key` and `--api-key-file`. With a stored login, keep the same active
-    profile and leave those three unset. Keep `MESHY_REGION` and the base URLs
-    the same too. `meshy auth status` shows which credential is in effect.
+    shows only that account's tasks. The CLI uses the first of `--api-key`,
+    `MESHY_API_KEY`, `--api-key-file` and the stored login (active profile)
+    that is set, so give `list` the same one the create had and make sure none
+    ahead of it is set (for example, unset `MESHY_API_KEY` when the create used
+    `--api-key-file`). Keep `MESHY_REGION` and any base-URL override the same.
   - `list` is newest first, 10 per page. Page on with `--page 2`, `--page 3`, …
     until the tasks are older than the operation's `started_at`
-    (`meshy operations show <operation-id>`); the task is not always on page 1.
+    (`meshy operations show <operation-id>`) or the list runs out. Compare
+    `result.items[].created_at` (epoch milliseconds) from `--format json`; the
+    terminal view shows only relative times.
   - Found: `meshy operations resolve <operation-id> --task-id <task-id>`
     (a replay of that `--operation-id` then returns it).
   - Not found: that does not prove no task exists yet; the server may still be
     creating it. Check again a few minutes after `started_at`, paging back the
-    same way. Only if it is still missing, run
-    `meshy operations resolve <operation-id> --not-created` (the record moves to
-    `operations/resolved/` and the same `--operation-id` submits again). When in
-    doubt, leave the operation unresolved and do not create again: a second
-    create is billed again.
+    same way. Only if that check also gets past `started_at` without finding
+    it, run `meshy operations resolve <operation-id> --not-created` (the record
+    moves to `operations/resolved/` and the same `--operation-id` submits
+    again). If a `list` call fails, you cannot page back that far, or you are
+    unsure for any other reason, leave the operation unresolved and do not
+    create again: a second create is billed again.
 
   A record still at `started` means the process was killed mid-request;
   reconcile it the same way.
