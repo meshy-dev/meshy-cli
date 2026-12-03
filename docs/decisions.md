@@ -1794,8 +1794,8 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   setCaseSensitiveInfo <dir> enable`, or a directory WSL created). In one,
   `ws` and `WS` are two directories. The containment check compared paths
   with `filepath.Rel`, which ignores case on Windows, so a file in `C:\p\WS`
-  passed as inside `--workspace C:\p\ws`, and a download could save files
-  outside the workspace.
+  passed as inside `--workspace C:\p\ws`: a download, `--save-json` or `mesh
+  prepare-print` (`--in-place` included) could write outside the workspace.
 - 0.8.8's check (`path.relative`) ignores case on Windows as well; the Go CLI
   is stricter on purpose. Both paths are resolved first, which gives each
   existing directory the case it has on disk. A path is then inside the
@@ -1809,7 +1809,7 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   -o C:\out\m.glb`). Nothing on disk says yet whether the two will be one
   directory. Typing them alike works.
 - Reviewer check: a containment check goes through `inside` and `below`
-  (`within`), never `filepath.Rel` alone. The test in
-  `internal/files/paths_windows_test.go` must run on CI: on GitHub Actions
-  it fails, rather than skips, when it cannot make a case-sensitive
-  directory.
+  (`within`, `Within` or `Contains`), never `filepath.Rel` alone. The tests
+  in `internal/files/paths_windows_test.go` and
+  `internal/cmd/mesh_windows_test.go` must run on CI: on GitHub Actions they
+  fail, rather than skip, when they cannot make a case-sensitive directory.
