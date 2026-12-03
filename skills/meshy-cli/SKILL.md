@@ -285,8 +285,9 @@ Exit codes: `0` ok · `1` task FAILED/CANCELED while waiting, or unclassified ·
     `--api-key-file`, a host app's injected `DSH_MESHY_CREDENTIAL` and the active stored
     profile: give `list` the one the create used and make sure none ahead of it is set
     (e.g. unset `MESHY_API_KEY` when the create used `--api-key-file`). A create a host
-    app sent is checked from that host's session. Keep `MESHY_REGION` and any base-URL
-    override the same.
+    app sent is checked from that host's session, but a host can switch logins within
+    one session: if you cannot confirm it still uses the create's account, leave the
+    operation unresolved. Keep `MESHY_REGION` and any base-URL override the same.
   - `list` is newest first, 10 per page: page on with `--page 2`, `--page 3`, … until
     the tasks are older than the operation's `started_at`
     (`meshy operations show <operation-id>`) or the list runs out. Compare

@@ -63,7 +63,10 @@ one JSON document (`ndjson` streams emit one line per event plus a final
     so give `list` the same one the create had and make sure none ahead of it
     is set (for example, unset `MESHY_API_KEY` when the create used
     `--api-key-file`). A create a host app sent is checked from that host's
-    session. Keep `MESHY_REGION` and any base-URL override the same.
+    session, but a host can switch logins within one session: if you cannot
+    confirm the session still uses the account the create used, leave the
+    operation unresolved. Keep `MESHY_REGION` and any base-URL override the
+    same.
   - `list` is newest first, 10 per page. Page on with `--page 2`, `--page 3`, …
     until the tasks are older than the operation's `started_at`
     (`meshy operations show <operation-id>`) or the list runs out. Compare
