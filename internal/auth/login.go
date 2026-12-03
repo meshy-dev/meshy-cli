@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
+	"github.com/meshy-dev/meshy-cli/internal/proxy"
 )
 
 // DeviceLogin signs in at the API base by the device authorization grant,
@@ -14,7 +15,7 @@ import (
 // user to approve it, and returns the profile to store, with a new login
 // id. Nothing is stored here.
 func (r *Resolver) DeviceLogin(ctx context.Context, baseURL, scope string, prompt func(DevicePrompt)) (*Profile, error) {
-	o, err := newOAuth(r.HTTPClient, baseURL)
+	o, err := newOAuth(r.oauthClient(), baseURL)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +50,7 @@ func (r *Resolver) DeviceLogin(ctx context.Context, baseURL, scope string, promp
 // login does, sending nothing but that GET. A device login needs the
 // DeviceAuthorization endpoint it returns.
 func (r *Resolver) Discover(ctx context.Context, baseURL string) (*Endpoints, error) {
-	o, err := newOAuth(r.HTTPClient, baseURL)
+	o, err := newOAuth(r.oauthClient(), baseURL)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +81,7 @@ func (r *Resolver) Revoke(ctx context.Context, siteBase string, store *Store, na
 	if err != nil {
 		return false, err
 	}
-	o, err := newOAuth(r.HTTPClient, base)
+	o, err := newOAuth(r.oauthClient(), base)
 	if err != nil {
 		return false, err
 	}
@@ -95,11 +96,11 @@ func (r *Resolver) Revoke(ctx context.Context, siteBase string, store *Store, na
 }
 
 // orUseAPIKey adds signing in with an API key to the hint of a login that
-// failed for a reason other than the user's decision, keeping its code,
-// retryability and recovery.
+// failed for a reason other than the user's decision or the proxy, keeping
+// its code, retryability and recovery.
 func orUseAPIKey(err error) error {
 	e, ok := errors.AsType[*output.Error](err)
-	if !ok || e.Recovery != nil && e.Recovery.Action == "use_api_key" {
+	if !ok || e.Recovery != nil && e.Recovery.Action == "use_api_key" || proxy.Failure(err) != nil {
 		return err
 	}
 	if d, _ := e.Details.(map[string]any); d["oauth_error"] == "access_denied" || d["oauth_error"] == "expired_token" {

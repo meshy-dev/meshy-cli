@@ -59,6 +59,7 @@ func (s saveFiles) run(ctx context.Context, inv *Invocation, task json.RawMessag
 		All:       s.all,
 		Rerun:     s.rerun(inv, id),
 		Client:    assetClient,
+		Getenv:    inv.Getenv,
 		Assets:    s.source().assets,
 	})
 }

@@ -17,6 +17,7 @@ import (
 
 	"github.com/meshy-dev/meshy-cli/internal/credential"
 	"github.com/meshy-dev/meshy-cli/internal/output"
+	"github.com/meshy-dev/meshy-cli/internal/proxy"
 	"github.com/meshy-dev/meshy-cli/internal/version"
 )
 
@@ -215,14 +216,16 @@ func (x *Executor) send(ctx context.Context, cred credential.Credential, c Call)
 }
 
 // describeSendError says what went wrong in words: the URL is dropped (the
-// caller names the call), a timeout names the limit that applied, and a
-// closed connection says so.
+// caller names the call), a failure at the proxy says so, a timeout names
+// the limit that applied, and a closed connection says so.
 func describeSendError(err error, read time.Duration) error {
 	if ue, ok := errors.AsType[*url.Error](err); ok {
 		err = ue.Err
 	}
 	var ne net.Error
-	switch {
+	switch pe := proxy.Failure(err); {
+	case pe != nil:
+		return pe
 	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()):
 		return fmt.Errorf("no response within %s (%s): %w", read, ReadTimeoutEnv, err)
 	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
@@ -238,7 +241,7 @@ func (x *Executor) httpClient() *http.Client {
 	connect, _ := timeouts(x.Getenv)
 	transport := x.Transport
 	if transport == nil {
-		t := http.DefaultTransport.(*http.Transport).Clone()
+		t := proxy.Transport(x.Getenv)
 		t.DialContext = (&net.Dialer{Timeout: connect, KeepAlive: 30 * time.Second}).DialContext
 		t.TLSHandshakeTimeout = connect
 		transport = t

@@ -505,7 +505,7 @@ func TestCheckURL(t *testing.T) {
 	}
 
 	// Redirects are checked hop by hop, and never from https to http.
-	client := assetClient()
+	client := assetClient(nil)
 	from, _ := http.NewRequest(http.MethodGet, "https://assets.meshy.test/a.glb", nil)
 	for raw, ok := range map[string]bool{"https://cdn.meshy.test/a.glb": true, "http://cdn.meshy.test/a.glb": false, "https://192.168.1.2/a.glb": false} {
 		to, _ := http.NewRequest(http.MethodGet, raw, nil)

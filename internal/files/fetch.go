@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
+	"github.com/meshy-dev/meshy-cli/internal/proxy"
 	"github.com/meshy-dev/meshy-cli/internal/version"
 )
 
@@ -31,11 +32,11 @@ var (
 
 // assetClient is the client that fetches task files. It is not the API's
 // client: it carries no API key or token and keeps no cookies, so a file's
-// host never sees a Meshy credential. It honors the proxy settings of the
-// environment, as the API's client does.
-func assetClient() *http.Client {
+// host never sees a Meshy credential. It goes through the proxy getenv
+// names (nil: the process's environment), as the API's client does.
+func assetClient(getenv func(string) string) *http.Client {
 	return &http.Client{
-		Transport: http.DefaultTransport.(*http.Transport).Clone(),
+		Transport: proxy.Transport(getenv),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			// The client names the previous link, signature included, in
 			// Referer; the next host has no business seeing it.
@@ -181,7 +182,9 @@ func fetch(ctx context.Context, client *http.Client, rawURL, target string, befo
 func safeCause(err error) string {
 	var dns *net.DNSError
 	var op *net.OpError
-	switch {
+	switch pe := proxy.Failure(err); {
+	case pe != nil:
+		return pe.Error()
 	case errors.As(err, &dns):
 		return "the host name did not resolve"
 	case errors.As(err, &op) && op.Err != nil:

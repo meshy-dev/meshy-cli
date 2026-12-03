@@ -1832,3 +1832,49 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
 - Reviewer check: a command that saves a task's files with `-o` builds its
   `saveFiles` in `outputFlag` or `downloadCommand`, never elsewhere;
   `TestOutputThatIsOnlyAnExtensionSendsNothing` asserts no request is sent.
+
+## D-099 The Go CLI reads the proxy variables as D-093 says
+
+- Every client of the Go CLI used Go's `http.ProxyFromEnvironment`, which
+  differs from D-093 where it matters behind a proxy: an `https:` URL uses
+  `HTTPS_PROXY` alone, so with only `HTTP_PROXY` set every API call,
+  sign-in and download went direct; a value it cannot parse is either
+  ignored, so the request goes direct too, or read with `http://` put in
+  front, which can name another host; and it reads the process
+  environment once, not the run's.
+- `internal/proxy` reads the variables as D-093 does, and every client that
+  leaves this machine takes its transport from `proxy.Transport`, with the
+  run's environment: the API (`exec`), sign-in, refresh and revocation
+  (`auth`), and file downloads (`files`). Lowercase spellings first; a
+  blank value is unset.
+- `https:` URLs use `HTTPS_PROXY`, else `HTTP_PROXY`; `http:` URLs use
+  `HTTP_PROXY` alone. Through an `https://` proxy Go forwards an `http:`
+  URL over TLS, as curl does, where undici tunnelled it.
+- The values accepted are 0.8's: `http://` or `https://`, a host, a numeric
+  port up to 65535, a user and password that decode, and nothing after the
+  host but `/`. Anything else, such as `host:port` without a scheme,
+  `socks5://` (which Go could use), a path or a query, stops every request
+  with 0.8's error, which names the variable and never its value.
+- This machine goes direct: `localhost` in any case, `127.0.0.0/8` and
+  `::1`, IPv4-mapped too. `NO_PROXY` is read as Go's `net/http` reads it
+  (`golang.org/x/net/http/httpproxy`, ported without its IDNA mapping so
+  that x/net and x/text are not dependencies): a domain covers its
+  subdomains, `.domain` and `*.domain` only the subdomains, IP addresses and
+  CIDR ranges, an optional `:port`, and `*` for every host. undici matched a
+  bare domain alone; Go's reading is the wider one curl also has.
+- A request that failed at the proxy says so, and nothing reached Meshy: a
+  CONNECT answered other than 200 (through `OnProxyConnectResponse`; Go's
+  own error is just the status text, "Forbidden", which reads as the API's
+  answer), a dial or TLS handshake with the proxy that failed (Go's
+  `proxyconnect` error), or an unusable value. The executor already knows
+  from `httptrace` that such a request was never written, so a create is
+  journaled as not submitted. Sign-in's hint names the proxy variables, not
+  an API key, which would go through the same proxy.
+- Not carried over: a plain forwarded request the proxy answers 407 comes
+  back as an HTTP 407 response. That takes an `http://` API base off this
+  machine; a create there is recorded as rejected, nothing created.
+- Reviewer check: `TestEveryClientGoesThroughTheProxy` fails on
+  `http.DefaultTransport`, `http.DefaultClient`, `http.Get` and its
+  siblings, an `http.Client` without a `Transport`, or an `http.Transport`
+  built outside `internal/proxy`. A new client takes
+  `proxy.Transport(getenv)` with the run's getenv.
