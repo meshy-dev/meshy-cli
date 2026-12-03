@@ -240,6 +240,8 @@ func TestServeGLTFNeighbours(t *testing.T) {
 		{"/.png", "", "", 404},
 		{"/tex/.png", "", "", 404},
 		{"/tex/a%20b.PNG/", "image/png", "png", 200},
+		{"/%2Ftex/a%20b.PNG", "image/png", "png", 200},
+		{"/%2Ftex/a%20b.PNG/", "image/png", "png", 200},
 	} {
 		code, h, b := get(t, s, "GET", c.target, "")
 		if code != c.code || (code == 200 && (h.Get("Content-Type") != c.typ || string(b) != c.body)) {

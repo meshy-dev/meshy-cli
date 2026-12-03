@@ -371,7 +371,8 @@ func TestViewMatches088(t *testing.T) {
 		{"scene/car.gltf", append(common,
 			"GET /tex/a.png", "GET /tex/%61.png", "GET /tex/b.jpeg", "GET /TEX/A.PNG", "GET /buf.bin", "HEAD /buf.bin",
 			"GET /notes.txt", "GET /car.gltf", "GET /../outside.png", "GET /..%2Foutside.png", "GET /..%5Coutside.png",
-			"GET /tex", "GET /tex/", "GET /.png", "GET /tex/.png", "GET /tex/a.png/")},
+			"GET /tex", "GET /tex/", "GET /.png", "GET /tex/.png", "GET /tex/a.png/",
+			"GET /%2Ftex/a.png", "GET /%2Ftex/a.png/")},
 	} {
 		goEnv, stop := serveView(t, c.model, "--no-open")
 		tsEnv := startTSView(t, d, c.model)
