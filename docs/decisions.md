@@ -1813,3 +1813,22 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   in `internal/files/paths_windows_test.go` and
   `internal/cmd/mesh_windows_test.go` must run on CI: on GitHub Actions they
   fail, rather than skip, when they cannot make a case-sensitive directory.
+
+## D-098 An -o file name that is only an extension is refused before any request
+
+- Extensions are read as 0.8.8 read them, with Node's `path.extname`
+  (`js.Extname`; `path.win32` on Windows): `meshy view`, `download` / `-o`
+  and local file inputs. Under that rule a name that is only a dot and an
+  extension (`.glb`, `.png`) has none, where `filepath.Ext` found one.
+- So `-o out/.glb` names no format. 0.8.8 found that out only after the task
+  had finished, a paid create included, and then refused the path or, for
+  an image, saved it as `.png.png`. The Go CLI refuses such a file name as a
+  usage error before any request: it checks where `-o` is read
+  (`outputFlag`, shared by `create --wait`, `tasks get` / `wait` / `stream`
+  and the Creative Lab commands, and `downloadCommand`), since the path
+  alone decides. A name `LooksLikeFile` takes for a file, such as `.hidden`,
+  is refused the same way; `.hidden/` is a directory.
+- `mesh prepare-print -o` names the OBJ it writes and is not affected.
+- Reviewer check: a command that saves a task's files with `-o` builds its
+  `saveFiles` in `outputFlag` or `downloadCommand`, never elsewhere;
+  `TestOutputThatIsOnlyAnExtensionSendsNothing` asserts no request is sent.

@@ -136,31 +136,7 @@ type Report struct {
 // does not start one: .obj has none).
 func DefaultOutputPath(input string) string {
 	base := filepath.Base(input)
-	return filepath.Join(filepath.Dir(input), strings.TrimSuffix(base, extname(base))+".print.obj")
-}
-
-// extname is Node's path.extname of a file name without separators.
-func extname(name string) string {
-	startDot, end, preDotState := -1, -1, 0
-	for i := len(name) - 1; i >= 0; i-- {
-		if end == -1 {
-			end = i + 1
-		}
-		if name[i] == '.' {
-			if startDot == -1 {
-				startDot = i
-			} else if preDotState != 1 {
-				preDotState = 1
-			}
-		} else if startDot != -1 {
-			preDotState = -1
-		}
-	}
-	if startDot == -1 || end == -1 || preDotState == 0 ||
-		(preDotState == 1 && startDot == end-1 && startDot == 1) {
-		return ""
-	}
-	return name[startDot:end]
+	return filepath.Join(filepath.Dir(input), strings.TrimSuffix(base, js.Extname(base))+".print.obj")
 }
 
 // Prepare rotates, scales and grounds the OBJ at input for printing. See

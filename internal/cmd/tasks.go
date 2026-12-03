@@ -492,6 +492,9 @@ func outputFlag(cmd *cobra.Command, out *string, src *taskSource) (*saveFiles, e
 	if *out == "" {
 		return nil, output.Errorf(output.CodeUsage, "-o is empty")
 	}
+	if err := files.CheckFileName(*out); err != nil {
+		return nil, err
+	}
 	return &saveFiles{output: *out, src: src}, nil
 }
 

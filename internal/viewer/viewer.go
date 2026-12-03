@@ -28,6 +28,7 @@ import (
 
 	"github.com/meshy-dev/meshy-cli/assets"
 	"github.com/meshy-dev/meshy-cli/internal/files"
+	"github.com/meshy-dev/meshy-cli/internal/js"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
@@ -72,9 +73,9 @@ func Resolve(input string) (*Model, error) {
 	if err != nil || !fi.Mode().IsRegular() {
 		return nil, output.Errorf(output.CodeUsage, "not a file: %s", input)
 	}
-	ext := strings.ToLower(filepath.Ext(abs))
+	ext := strings.ToLower(js.Extname(abs))
 	if ext != ".glb" && ext != ".gltf" {
-		got := filepath.Ext(abs)
+		got := js.Extname(abs)
 		if got == "" {
 			got = filepath.Base(abs)
 		}
@@ -225,7 +226,7 @@ func (h *handler) lookup(path string) (file, typ string) {
 	if h.model.Ext != ".gltf" {
 		return "", ""
 	}
-	typ = sideTypes[strings.ToLower(filepath.Ext(path))]
+	typ = sideTypes[strings.ToLower(js.Extname(path))]
 	if typ == "" {
 		return "", ""
 	}
