@@ -47,6 +47,7 @@ commands:
   - slicer detect
   - slicer open
   - creative-lab
+  - doctor
   - make
 
 # Per operation:
