@@ -46,14 +46,20 @@ func realPath(p string) (string, error) {
 // isNotDir reports an error from a path whose parent is a file.
 func isNotDir(err error) bool { return errors.Is(err, syscall.ENOTDIR) }
 
-// inside reports whether path is root or below it. Both are absolute and
-// clean; paths on different volumes are never inside one another.
+// inside reports whether path is root or below it, with root spelled the
+// same way in both. Both are absolute and clean; paths on different volumes
+// are never inside one another. filepath.Rel ignores case on Windows, where
+// a case-sensitive directory can hold both ws and WS, so the spelling is
+// checked too; below asks the file system about any other spelling. Root
+// itself is compared as is: joining "." to a UNC share root (\\host\share)
+// adds a separator.
 func inside(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
-	if err != nil {
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return false
 	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
+	p := filepath.Clean(path)
+	return filepath.Clean(root) == p || filepath.Join(root, rel) == p
 }
 
 // within checks that target, a file or directory the CLI is about to write,

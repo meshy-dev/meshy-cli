@@ -69,6 +69,10 @@ func TestInside(t *testing.T) {
 			{`C:\ws`, `D:\ws\a.glb`, false},
 			{`C:\ws`, `C:\ws2\a.glb`, false},
 			{`C:\ws`, `C:\`, false},
+			{`C:\ws`, `C:\WS`, false},
+			{`C:\ws`, `C:\WS\a.glb`, false},
+			{`\\srv\share`, `\\srv\share`, true},
+			{`\\srv\share`, `\\srv\share\a.glb`, true},
 		}
 	}
 	for _, c := range cases {
