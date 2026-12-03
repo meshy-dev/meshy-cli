@@ -92,7 +92,7 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 			return nil, nil, localIO(err)
 		}
 		if old != nil {
-			return replay(old, list)
+			return replay(old, list, cred)
 		}
 	}
 	// A new operation: the local check (such as an output path that would be
@@ -116,7 +116,7 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 		return nil, nil, localIO(err)
 	}
 	if existing {
-		return replay(rec, list)
+		return replay(rec, list, cred)
 	}
 
 	unknownState := func(reason string, resp *Response, cause error) error {
@@ -134,7 +134,7 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 			Message:    fmt.Sprintf("%s was sent but its outcome is unknown (%s); the server may or may not have created a task", c.Name(), reason),
 			HTTPStatus: status,
 			Recovery:   &output.Recovery{Action: "reconcile", Command: list},
-			Hint:       resolveHint(list, id, rec.StartedAt),
+			Hint:       EnvCredentialNote(cred) + resolveHint(list, id, rec.StartedAt),
 			Details:    details,
 			Result:     CreateResult{Task: nil, Submission: operations.Submission{State: operations.Unknown, OperationID: id}},
 			Warnings:   warnings,
@@ -209,8 +209,9 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 }
 
 // replay answers a create whose --operation-id has a record for the same
-// request, without sending anything.
-func replay(rec *operations.Record, list string) (any, []output.Warning, error) {
+// request, without sending anything. cred matched the record, whose
+// identity includes the credential's source.
+func replay(rec *operations.Record, list string, cred credential.Credential) (any, []output.Warning, error) {
 	sub := operations.SubmissionOf(rec)
 	switch rec.State {
 	case operations.Accepted:
@@ -226,7 +227,7 @@ func replay(rec *operations.Record, list string) (any, []output.Warning, error) 
 			Code:     output.CodeSubmissionUnknown,
 			Message:  fmt.Sprintf("operation %s is recorded as %s since %s; reconcile it before submitting again (nothing was sent now)", rec.OperationID, rec.State, rec.UpdatedAt),
 			Recovery: &output.Recovery{Action: "reconcile", Command: list},
-			Hint:     resolveHint(list, rec.OperationID, rec.StartedAt),
+			Hint:     EnvCredentialNote(cred) + resolveHint(list, rec.OperationID, rec.StartedAt),
 			Result:   CreateResult{Submission: sub},
 		}
 	}
@@ -259,6 +260,19 @@ func pinnedID(e *output.Error, id string) {
 		note = e.Hint + " " + note
 	}
 	e.Hint = note
+}
+
+// EnvCredentialNote opens the hint of a request whose outcome is unknown
+// when it was sent with the key in MESHY_API_KEY. The commands the hint
+// prints carry --profile and --api-key-file, not an environment variable:
+// run where MESHY_API_KEY is not the same, the list reads another account
+// and comes back empty. Empty for any other source.
+func EnvCredentialNote(cred credential.Credential) string {
+	if cred.Source != credential.SourceEnv {
+		return ""
+	}
+	return "This request was sent with the API key in " + credential.APIKeyEnv + ", which no flag carries: " +
+		"run the commands here with the same " + credential.APIKeyEnv + " set, or the list shows another account's tasks. "
 }
 
 // resolveHint says how to close out an operation whose outcome is unknown.

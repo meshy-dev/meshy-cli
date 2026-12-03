@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -394,10 +395,36 @@ func TestCreativeLabRecoveryKeepsTheCredential(t *testing.T) {
 	if r.code != 10 {
 		t.Fatalf("create: exit %d\n%s", r.code, r.stdout)
 	}
+	if hint, _ := field(r.envelope(t), "error.hint").(string); strings.Contains(hint, "MESHY_API_KEY") {
+		t.Errorf("a create with --api-key-file has the MESHY_API_KEY note: %q", hint)
+	}
 	list := splitCommand(t, field(r.envelope(t), "error.recovery.command").(string))
 	r = runEnv(t, env, append(list[1:], "--format", "json")...)
 	if got, _ := field(r.envelope(t), "result").([]any); r.code != 0 || len(got) != 1 {
 		t.Fatalf("%q: exit %d, result %v", list, r.code, r.envelope(t)["result"])
+	}
+
+	// A key from MESHY_API_KEY rides in no flag: the hint says to keep it
+	// set, and the list printed finds the task only with it.
+	withKey := maps.Clone(env)
+	withKey["MESHY_API_KEY"] = "msy_file_key"
+	create := []string{"creative-lab", "figure", "prototype", "create", "--image-url", "https://example.com/a.png", "--operation-id", "op-env-key", "--format", "json"}
+	// The second run replays the unknown operation, with nothing sent.
+	for range 2 {
+		r = runEnv(t, withKey, create...)
+		if hint, _ := field(r.envelope(t), "error.hint").(string); r.code != 10 || !strings.HasPrefix(hint, "This request was sent with the API key in MESHY_API_KEY, which no flag carries") {
+			t.Fatalf("create with MESHY_API_KEY: exit %d, hint %q", r.code, hint)
+		}
+	}
+	list = splitCommand(t, field(r.envelope(t), "error.recovery.command").(string))
+	for _, c := range []struct {
+		env  map[string]string
+		want int
+	}{{env, 0}, {withKey, 1}} {
+		r = runEnv(t, c.env, append(list[1:], "--format", "json")...)
+		if got, _ := field(r.envelope(t), "result").([]any); r.code != 0 || len(got) != c.want {
+			t.Errorf("%q with MESHY_API_KEY %q: exit %d, %d tasks, want %d", list, c.env["MESHY_API_KEY"], r.code, len(got), c.want)
+		}
 	}
 
 	r = runEnv(t, env, "creative-lab", "figure", "prototype", "wait", clTaskID, "--timeout", "0", "--api-key-file", keyFile, "--format", "json")

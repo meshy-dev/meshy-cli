@@ -611,4 +611,13 @@ func TestAPIUnknownPostKeepsTheCredential(t *testing.T) {
 	if got, _ := field(r.envelope(t), "error.recovery.command").(string); r.code != 10 || !strings.HasPrefix(got, "meshy tasks list --api-key-file ") {
 		t.Errorf("exit %d, recovery %q", r.code, got)
 	}
+	if hint, _ := field(r.envelope(t), "error.hint").(string); strings.Contains(hint, "MESHY_API_KEY") {
+		t.Errorf("a POST with --api-key-file has the MESHY_API_KEY note: %q", hint)
+	}
+	// A key from MESHY_API_KEY rides in no flag: the hint says to keep it set.
+	env["MESHY_API_KEY"] = "msy_test_key"
+	r = runEnv(t, env, "api", "POST", "/v2/remesh", "--data", "{}", "--format", "json")
+	if hint, _ := field(r.envelope(t), "error.hint").(string); r.code != 10 || !strings.HasPrefix(hint, "This request was sent with the API key in MESHY_API_KEY, which no flag carries") {
+		t.Errorf("POST with MESHY_API_KEY: exit %d, hint %q", r.code, hint)
+	}
 }

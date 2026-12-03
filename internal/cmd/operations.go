@@ -21,7 +21,8 @@ func newOperationsCommand() *cobra.Command {
 			"(a POST through meshy api is not).\n" +
 			"When its outcome is unknown (submission_unknown, exit 10), find the task with the list command the\n" +
 			"error's recovery names (meshy tasks list, or the stage's list for creative-lab), run with the same\n" +
-			"--profile or --api-key-file as the create, and record what you found with meshy operations resolve;\n" +
+			"--profile or --api-key-file as the create, and the same MESHY_API_KEY when the create took its key\n" +
+			"from there (no flag carries it), and record what you found with meshy operations resolve;\n" +
 			"its --help says when a task that is not in the list may be released. Until you are sure, leave the\n" +
 			"operation as it is and do not create again.\n" +
 			"Local only: no credential, no request.",
@@ -100,7 +101,8 @@ func newOperationsResolveCommand() *cobra.Command {
 		Use:   "resolve <operation-id> (--task-id <id> | --not-created)",
 		Short: "Record how a create whose outcome was unknown turned out",
 		Long: "Close out a started or unknown create after looking for its task in the list the error named,\n" +
-			"read with the create's own credential:\n" +
+			"read with the create's own credential (the same --profile or --api-key-file, and the same\n" +
+			"MESHY_API_KEY when the create took its key from there, since no flag carries it):\n" +
 			"--task-id when the task is there (a replay of the --operation-id then returns it without\n" +
 			"creating again). --not-created only if, several minutes after the create was sent, a fresh look\n" +
 			"at the list, paged back (--page-num) past that time, still shows no such task (the same\n" +
