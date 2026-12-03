@@ -191,6 +191,10 @@ func TestNoProxy(t *testing.T) {
 		{"[::ffff:10.1.2.3]", nil, []string{"http://[::ffff:10.1.2.3]/", "http://[::ffff:a01:203]/"}},
 		// A WHATWG URL has no IPv6 zone; Go reads the entry as a domain.
 		{"[fe80::1%en0]", nil, []string{"http://[fe80::1%25en0]/"}},
+		// Go matches a zoned address by its bytes, and reads a zoned entry
+		// as a domain.
+		{"fe80::/10", []string{"http://[fe80::1%25eth0]:8080/", "http://[fe80::1]/"}, []string{"http://[2001:db8::1]/"}},
+		{"fe80::1%eth0", nil, []string{"http://[fe80::1]/", "http://[fe80::1%25eth0]/"}},
 		// 0.8 compares ports as numbers, Go as text.
 		{"example.com:08443", []string{"https://example.com:8443/", "https://a.example.com:08443/"}, []string{"https://example.com:8444/", "https://example.com/"}},
 		{"example.com:8443", []string{"https://example.com:08443/"}, []string{"https://example.com:08444/"}},

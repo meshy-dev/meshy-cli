@@ -31,7 +31,9 @@ func (n noProxy) covers(u *url.URL) bool {
 	port := cmp.Or(u.Port(), map[string]string{"http": "80", "https": "443"}[u.Scheme])
 	host := strings.ToLower(u.Hostname())
 	ip, err := netip.ParseAddr(host)
-	if n.std.covers(host, port, ip.Unmap(), err == nil) {
+	// Go compares the address's bytes, so a zone (fe80::1%eth0) does not
+	// keep it out of a range.
+	if n.std.covers(host, port, ip.WithZone("").Unmap(), err == nil) {
 		return true
 	}
 	// undici reads the host as a WHATWG URL writes it: an IPv6 address in
@@ -98,7 +100,8 @@ func parseGoNoProxy(list string) goNoProxy {
 		} else if host == "" {
 			continue
 		}
-		if ip, err := netip.ParseAddr(host); err == nil {
+		// net.ParseIP takes no zone: Go reads fe80::1%eth0 as a domain.
+		if ip, err := netip.ParseAddr(host); err == nil && ip.Zone() == "" {
 			ip = ip.Unmap()
 			n.ips = append(n.ips, ipEntry{prefix: netip.PrefixFrom(ip, ip.BitLen()), port: port})
 			continue
