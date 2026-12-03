@@ -35,26 +35,27 @@ In CI, set `MESHY_API_KEY` instead; it wins over a stored login. Get a key at
 
 ## Quick start
 
-One command, one model. `make` chains the documented flow — a prompt runs
-text-to-3D preview then refine; an image runs one textured image-to-3D task:
+One command, one model. `make` runs the documented flow as one task: a prompt
+runs one textured text-to-3D task, an image one textured image-to-3D task:
 
 ```bash
 meshy make "a lovely baby husky"
-meshy make ./cat.png -o out/cat/                # -o saves model.glb + thumbnail + meta.json
-meshy make "a red sports car" --dry-run         # steps and credit estimate, no spend
+meshy make ./cat.png -o out/cat/                # -o saves model.glb, the thumbnail if any, meta.json
+meshy make "a red sports car" --dry-run         # the request and credit estimate, no spend
 ```
 
 ```text
-✓ [1/2] text-to-3d preview (geometry)                 01a0c94c-…   1m 27s
-✓ [2/2] text-to-3d refine (textures)                  01a0c94d-…   5m 36s
-
-✓ SUCCEEDED  text-to-3d-refine
-Task     01a0c94d-eaba-710e-b5b7-da5b2f620c95
-Took     7m 03s
-Credits  ~30 (estimate for the whole chain)
-Assets   glb, fbx · textures: base_color, metallic, normal, roughness · thumbnail
-
-tip: download it now:  meshy download --resource text-to-3d --task-id 01a0c94d-… --all --output-dir ./a-lovely-baby-husky
+task 01a0c94d-eaba-710e-b5b7-da5b2f620c95: SUCCEEDED 100%
+route: text
+estimated_credits: 30
+task_id: 01a0c94d-eaba-710e-b5b7-da5b2f620c95
+task:
+  type: text-to-3d
+  status: SUCCEEDED
+  output:
+    model_urls:
+      glb: https://…/model.glb
+    …
 ```
 
 Every Meshy endpoint is also a command of its own, with the same verbs:

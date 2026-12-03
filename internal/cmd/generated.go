@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -271,8 +272,13 @@ func apiCommand(c *catalog.Command, src *taskSource) *cobra.Command {
 		if err := files.InlineMedia(c, req.Body, o.DryRun); err != nil {
 			return nil, nil, err
 		}
+		pre := requestWarnings(c, req.Body)
 		x := newExecutor(inv)
 		result, warnings, err := x.Run(ctx, c, req, o)
+		warnings = slices.Concat(pre, warnings)
+		if e, ok := errors.AsType[*output.Error](err); ok {
+			e.Warnings = slices.Concat(pre, e.Warnings)
+		}
 		if o.DryRun {
 			return result, warnings, err
 		}

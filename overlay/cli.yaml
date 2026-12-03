@@ -48,6 +48,7 @@ commands:
   - slicer open
   - creative-lab
   - doctor
+  - make
 
 # Per operation:
 #   billing: may-charge or none. Every create needs one, so a new create
