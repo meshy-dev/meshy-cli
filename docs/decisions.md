@@ -1796,11 +1796,13 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   passed as inside `--workspace C:\p\ws`, and a download could save files
   outside the workspace.
 - 0.8.8's check (`path.relative`) ignores case on Windows as well; the Go CLI
-  is stricter on purpose. A path is inside the workspace when it starts with
-  the workspace spelled as on disk, or when the file system says one of its
-  existing ancestors is the workspace directory (`os.SameFile`, the check
-  that already lets a case-insensitive volume take any spelling). macOS and
-  Linux compared exactly before, so nothing changes there.
+  is stricter on purpose. Both paths are resolved first, which gives each
+  existing directory the case it has on disk. A path is then inside the
+  workspace when it starts with the workspace spelled the same way, or when
+  the file system says one of its existing ancestors is the workspace
+  directory (`os.SameFile`, the check that already lets a case-insensitive
+  volume take any spelling). macOS and Linux compared exactly before, so
+  nothing changes there.
 - Refused now, accepted by 0.8.8: on Windows, a workspace that does not exist
   yet, typed in a different case from the output path (`--workspace C:\Out
   -o C:\out\m.glb`). Nothing on disk says yet whether the two will be one
