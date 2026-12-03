@@ -61,7 +61,7 @@ task:
 Every Meshy endpoint is also a command of its own, with the same verbs:
 
 ```bash
-meshy text-to-3d create --mode preview --prompt "a red sports car"
+meshy text-to-3d create --prompt "a red sports car" --texture-model meshy-7
 meshy image-to-3d create --image-url ./cat.png --async     # returns the task id at once
 meshy image-to-3d wait <task-id> -o out/cat/
 meshy text-to-3d list
@@ -83,7 +83,7 @@ rendering is JSON automatically. Say `--format json` and the shape never
 depends on how you are run:
 
 ```bash
-meshy text-to-3d create --mode preview --prompt "a cactus" --async --format json \
+meshy text-to-3d create --prompt "a cactus" --texture-model meshy-7 --async --format json \
   | jq -r .result.submission.task_id
 ```
 

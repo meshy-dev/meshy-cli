@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/meshy-dev/meshy-cli/internal/files"
+	"github.com/meshy-dev/meshy-cli/internal/js"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
@@ -211,19 +212,9 @@ func resolve(cwd, file string) (string, error) {
 	return filepath.Join(cwd, file), nil
 }
 
-// extension is Node's path.extname without the dot, lowercased: the text
-// after the last dot of the last element, empty when the element has no dot,
-// starts with its only dots ("..", ".stl") or ends in a dot.
+// extension is Node's path.extname without the dot, lowercased.
 func extension(path string) string {
-	base := filepath.Base(path)
-	if base == ".." {
-		return ""
-	}
-	dot := strings.LastIndexByte(base, '.')
-	if dot <= 0 {
-		return ""
-	}
-	return strings.ToLower(base[dot+1:])
+	return strings.ToLower(strings.TrimPrefix(js.Extname(path), "."))
 }
 
 // causeOf is the reason inside a path error, whose own message repeats the

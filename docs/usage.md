@@ -146,8 +146,7 @@ again creates a new task and pays again.
 meshy-cli balance
 
 # text → 3D (sync by default: blocks until the task finishes)
-meshy-cli text-to-3d create --mode preview --prompt "a red sports car"
-meshy-cli text-to-3d create --mode refine  --preview-task-id <id> --texture-resolution 4k
+meshy-cli text-to-3d create --prompt "a red sports car" --texture-model meshy-7 --texture-resolution 4k
 
 # image → 3D, textured by default like the API (full PBR maps, 4k base color);
 # --should-texture false is the untextured draft (texture it later with retexture);
@@ -170,11 +169,11 @@ meshy-cli text-to-motion create --prompt "a character waving" --duration 3
 # smart topology: component-aware low-poly with a native polycount (triangles only).
 # meshy-t2.5 (CLI default): 100-30000, default the API's 15000;
 # --ai-model meshy-t2: 100-15000, CLI default 10000. Credits for either: 5 mesh only,
-# 15 textured at 2k/4k, 20 at 8k. A meshy-t2.5 preview refines like any other.
+# 15 textured at 2k/4k, 20 at 8k.
 meshy-cli image-to-3d create --image-url cat.png --model-type smart-topology
 meshy-cli image-to-3d create --image-url cat.png --model-type smart-topology --target-polycount 25000
 meshy-cli image-to-3d create --image-url cat.png --model-type smart-topology --ai-model meshy-t2
-meshy-cli text-to-3d create --mode preview --prompt "a toy robot" --model-type smart-topology --target-polycount 8000
+meshy-cli text-to-3d create --prompt "a toy robot" --model-type smart-topology --target-polycount 8000 --texture-model meshy-7
 
 # printability with a print size: also checks (analyze) or thickens (repair) thin walls
 meshy-cli analyze-printability create --input-task-id <id> --printer-type fdm --intended-print-height-mm 120
@@ -232,7 +231,7 @@ meshy operations list --state unknown     # the local journal of create requests
 
 # raw passthrough for any endpoint
 meshy-cli api GET  /balance
-meshy-cli api POST /text-to-3d --data '{"mode":"preview","prompt":"a cactus"}'
+meshy-cli api POST /text-to-3d --data '{"prompt":"a cactus","texture_model":"meshy-7"}'
 ```
 
 ## What a person sees at a terminal

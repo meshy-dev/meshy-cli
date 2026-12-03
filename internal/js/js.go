@@ -1,15 +1,51 @@
 // Package js holds the JavaScript rules the ports of meshy-cli 0.8.8's
 // local commands keep, so the same input reads and prints the same in both
-// releases: which characters trim removes, how String(n) spells a number and
-// how JSON.stringify spells a string.
+// releases: which characters trim removes, how String(n) spells a number,
+// how JSON.stringify spells a string and where path.extname finds an
+// extension.
 package js
 
 import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"os"
 	"strings"
 )
+
+// Extname is Node's path.extname on this platform (path.win32 on Windows):
+// the last element of path, trailing separators skipped, from its last dot
+// on. It is "" when that element has no dot, starts with its only dot
+// (".glb") or is "..". filepath.Ext differs on both counts: it gives ".glb"
+// an extension and stops at a trailing separator. Like win32, it sets aside
+// a drive letter (C:) but reads no UNC volume, so //host/a.png ends in a.png
+// where filepath.Base finds no element.
+func Extname(path string) string {
+	start := 0
+	if os.PathSeparator == '\\' && len(path) >= 2 && path[1] == ':' {
+		if c := path[0]; 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' {
+			start = 2
+		}
+	}
+	end := len(path)
+	for end > start && os.IsPathSeparator(path[end-1]) {
+		end--
+	}
+	name := path[start:end]
+	for i := len(name) - 1; i >= 0; i-- {
+		if os.IsPathSeparator(name[i]) {
+			name = name[i+1:]
+			break
+		}
+	}
+	if name == ".." {
+		return ""
+	}
+	if dot := strings.LastIndexByte(name, '.'); dot > 0 {
+		return name[dot:]
+	}
+	return ""
+}
 
 // IsSpace reports whether r is white space to JavaScript's
 // String.prototype.trim and the \s of its regular expressions: the Unicode
