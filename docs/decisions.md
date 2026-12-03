@@ -1786,3 +1786,27 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   delete; the shared `meshy delete` was not checked against relief tasks.
 - Reviewer check: a new rule must come from the API reference, and must hold
   for the same field in `--data`.
+
+## D-097 On Windows a workspace is not a directory whose name differs only in case
+
+- NTFS can make a single directory case-sensitive (`fsutil file
+  setCaseSensitiveInfo <dir> enable`, or a directory WSL created). In one,
+  `ws` and `WS` are two directories. The containment check compared paths
+  with `filepath.Rel`, which ignores case on Windows, so a file in `C:\p\WS`
+  passed as inside `--workspace C:\p\ws`, and a download could save files
+  outside the workspace.
+- 0.8.8's check (`path.relative`) ignores case on Windows as well; the Go CLI
+  is stricter on purpose. A path is inside the workspace when it starts with
+  the workspace spelled as on disk, or when the file system says one of its
+  existing ancestors is the workspace directory (`os.SameFile`, the check
+  that already lets a case-insensitive volume take any spelling). macOS and
+  Linux compared exactly before, so nothing changes there.
+- Refused now, accepted by 0.8.8: on Windows, a workspace that does not exist
+  yet, typed in a different case from the output path (`--workspace C:\Out
+  -o C:\out\m.glb`). Nothing on disk says yet whether the two will be one
+  directory. Typing them alike, or creating the workspace first, works.
+- Reviewer check: a containment check goes through `inside` and `below`
+  (`within`), never `filepath.Rel` alone. The test in
+  `internal/files/paths_windows_test.go` must run on CI: on GitHub Actions
+  it fails, rather than skips, when it cannot make a case-sensitive
+  directory.
