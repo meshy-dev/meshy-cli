@@ -3,6 +3,7 @@ package files
 import (
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestLooksLikeFile(t *testing.T) {
@@ -73,11 +74,23 @@ func TestInside(t *testing.T) {
 			{`C:\ws`, `C:\WS\a.glb`, false},
 			{`\\srv\share`, `\\srv\share`, true},
 			{`\\srv\share`, `\\srv\share\a.glb`, true},
+			{`\\srv\share`, `\\srv\share\`, true},
+			{`\\srv\share\`, `\\srv\share`, true},
+			{`\\srv\share\`, `\\srv\share\a.glb`, true},
+			{`\\srv\share`, `\\SRV\share\`, false},
 		}
 	}
 	for _, c := range cases {
-		if got := inside(c.root, c.path); got != c.want {
-			t.Errorf("inside(%q, %q) = %v, want %v", c.root, c.path, got, c.want)
+		// filepath.Rel can loop forever on two spellings of a share root.
+		done := make(chan bool, 1)
+		go func() { done <- inside(c.root, c.path) }()
+		select {
+		case got := <-done:
+			if got != c.want {
+				t.Errorf("inside(%q, %q) = %v, want %v", c.root, c.path, got, c.want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("inside(%q, %q) did not return", c.root, c.path)
 		}
 	}
 }
