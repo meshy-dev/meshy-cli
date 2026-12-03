@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -27,7 +28,8 @@ import (
 //
 // The input alone picks the chain: no step is added, skipped or swapped by
 // a guess, and nothing stops between steps to ask. Each create goes through
-// the executor like any create (journaled, sent once), each wait is tasks
+// the executor like any create (journaled; one whose outcome is unknown, or
+// that may have taken effect, is never sent again), each wait is tasks
 // wait, and -o saves the last task's files as create --wait -o does. To
 // compose anything else, use the API commands.
 
@@ -85,6 +87,11 @@ var (
 	// pathPrefix makes an argument look like a path.
 	pathPrefix = regexp.MustCompile(`^(\.\.?[/\\]|[/\\]|~[/\\]|[A-Za-z]:[/\\])`)
 )
+
+// makeOutput is, as a task object for files.PreflightTask, what the last
+// task of every route is sure to bring: the GLB it asks for and the primary
+// preview. -o is checked against it before the first create.
+var makeOutput = json.RawMessage(`{"id":"new","output":{"model_urls":{"glb":"https://files.invalid/model.glb"},"thumbnail_url":"https://files.invalid/thumbnail.png"}}`)
 
 // planMake reads the argument as a prompt or an image. An argument shaped
 // like a path that names no file is refused rather than sent as a prompt:
@@ -349,10 +356,9 @@ func runMake(ctx context.Context, inv *Invocation, cat *catalog.Catalog, x *exec
 		var o exec.Options
 		if i == 0 && save != nil {
 			// A path that would be refused once the tasks are paid for is
-			// refused before the first create. Every route ends in a task
-			// asked for GLB only.
+			// refused before the first create.
 			out := save.output
-			o.BeforeSubmit = func() error { return files.PreflightModel(out, inv.Globals.Workspace, "glb") }
+			o.BeforeSubmit = func() error { return files.PreflightTask(out, inv.Globals.Workspace, makeOutput) }
 		}
 		r, more, err := x.Run(ctx, c, req, o)
 		warnings = append(warnings, more...)

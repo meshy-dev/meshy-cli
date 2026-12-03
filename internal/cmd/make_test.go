@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -273,6 +274,8 @@ func TestMakeRefusesBeforeSending(t *testing.T) {
 	os.WriteFile(taken, nil, 0o644)
 	holdsModel := t.TempDir()
 	os.WriteFile(filepath.Join(holdsModel, "model.glb"), nil, 0o644)
+	holdsPreview := t.TempDir()
+	os.WriteFile(filepath.Join(holdsPreview, "thumbnail.png"), nil, 0o644)
 	cases := map[string]struct {
 		args []string
 		code int
@@ -286,8 +289,9 @@ func TestMakeRefusesBeforeSending(t *testing.T) {
 		"an empty prompt":                    {[]string{"  "}, 2, "needs a prompt"},
 		"a negative --timeout":               {[]string{"a fox", "--timeout", "-1"}, 2, "--timeout"},
 		"-o naming a file that exists":       {[]string{"a fox", "-o", taken}, 11, "nothing was submitted"},
-		"-o naming another model format":     {[]string{"a fox", "-o", filepath.Join(t.TempDir(), "fox.fbx")}, 2, "the model comes as .glb"},
+		"-o naming another model format":     {[]string{"a fox", "-o", filepath.Join(t.TempDir(), "fox.fbx")}, 2, "names none of the files the task will bring (model.glb, thumbnail.png)"},
 		"-o a directory holding model.glb":   {[]string{"a fox", "-o", holdsModel + string(filepath.Separator)}, 11, "model.glb already exists"},
+		"-o a directory holding the preview": {[]string{"a fox", "-o", holdsPreview + string(filepath.Separator)}, 11, "thumbnail.png already exists"},
 		"no argument":                        {nil, 2, "accepts 1 arg"},
 	}
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
@@ -316,6 +320,46 @@ func TestMakeRefusesBeforeSending(t *testing.T) {
 	r := runEnv(t, env, "make", "a fox", "--max-credits", "30", "--dry-run", "--format", "json")
 	if r.code != 0 {
 		t.Errorf("--max-credits 30: exit %d\n%s", r.code, r.stdout)
+	}
+}
+
+// -o naming an image saves the preview, as 0.8 does: the download picks
+// the file by the path's extension.
+func TestMakeSavesThePreviewToAnImagePath(t *testing.T) {
+	s := newMakeServer(t)
+	s.set(imageTaskID, "image-to-3d", "SUCCEEDED")
+	out := filepath.Join(outDir(t), "fox.png")
+	r := runEnv(t, s.env(t), "make", "https://h.test/cat.png", "-o", out, "--format", "json")
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.stdout)
+	}
+	if got := savedNames(t, r.envelope(t)); !slices.Equal(got, []string{"fox.png"}) {
+		t.Errorf("saved %q", got)
+	}
+	if b, _ := os.ReadFile(out); !bytes.Equal(b, pngFile) {
+		t.Errorf("fox.png holds %d bytes, not the preview", len(b))
+	}
+}
+
+// Above a --workspace not created yet, the check that the output directory
+// takes a file writes nothing: a read-only parent does not stop the run
+// before it is sent, and nothing appears in it.
+func TestMakeWritesNothingAboveANewWorkspace(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("permission bits stop neither Windows nor root")
+	}
+	s := newMakeServer(t)
+	s.set(imageTaskID, "image-to-3d", "SUCCEEDED")
+	parent := t.TempDir()
+	os.Chmod(parent, 0o555)
+	t.Cleanup(func() { os.Chmod(parent, 0o755) })
+	ws := filepath.Join(parent, "ws")
+	runEnv(t, s.env(t), "make", "https://h.test/cat.png", "--workspace", ws, "-o", filepath.Join(ws, "out")+string(filepath.Separator), "--format", "json")
+	if lines, _ := s.sent(t); len(lines) == 0 || lines[0] != "POST /openapi/v2/image-to-3d" {
+		t.Errorf("requests %q, want the create sent", lines)
+	}
+	if entries, _ := os.ReadDir(parent); len(entries) != 0 {
+		t.Errorf("%s holds %v", parent, entries)
 	}
 }
 

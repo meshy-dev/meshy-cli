@@ -219,8 +219,38 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 	return d, warnings, nil
 }
 
-// plan picks the files and their paths, and checks every path.
+// plan picks the files and their paths, and checks every path: inside the
+// workspace, and not taken by a file no earlier download of the task saved.
 func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, error) {
+	p, warnings, err := r.layout(taskID, assets)
+	if err != nil {
+		return nil, warnings, err
+	}
+	p.earlier = readSidecar(p.sidecar, taskID)
+	var taken []string
+	for _, t := range append(targets(p.jobs), p.sidecar) {
+		if _, err := os.Lstat(t); err != nil {
+			continue
+		}
+		if p.earlier != nil && (t == p.sidecar || p.listed(t)) {
+			continue
+		}
+		taken = append(taken, t)
+	}
+	if len(taken) > 0 {
+		return nil, warnings, &output.Error{
+			Code: output.CodeLocalIO,
+			Message: fmt.Sprintf("refusing to overwrite %s, which no earlier download of task %s saved under that name; delete it, choose another output path, or spell the path as the earlier download did (nothing was downloaded)",
+				strings.Join(taken, ", "), taskID),
+			Recovery: &output.Recovery{Action: "choose_path"},
+		}
+	}
+	return p, warnings, nil
+}
+
+// layout picks the files and their paths, and keeps every path inside the
+// workspace. It reads nothing but the paths themselves.
+func (r Request) layout(taskID string, assets []Asset) (*plan, []output.Warning, error) {
 	byKey := map[string]Asset{}
 	for _, a := range assets {
 		byKey[a.Key] = a
@@ -327,26 +357,6 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 	p.sidecar = sidecarPath(p.dir, out, p.single)
 	if p.sidecar, err = within(p.sidecar, p.root, "the sidecar"); err != nil {
 		return nil, warnings, err
-	}
-
-	p.earlier = readSidecar(p.sidecar, taskID)
-	var taken []string
-	for _, t := range append(targets(p.jobs), p.sidecar) {
-		if _, err := os.Lstat(t); err != nil {
-			continue
-		}
-		if p.earlier != nil && (t == p.sidecar || p.listed(t)) {
-			continue
-		}
-		taken = append(taken, t)
-	}
-	if len(taken) > 0 {
-		return nil, warnings, &output.Error{
-			Code: output.CodeLocalIO,
-			Message: fmt.Sprintf("refusing to overwrite %s, which no earlier download of task %s saved under that name; delete it, choose another output path, or spell the path as the earlier download did (nothing was downloaded)",
-				strings.Join(taken, ", "), taskID),
-			Recovery: &output.Recovery{Action: "choose_path"},
-		}
 	}
 	return p, warnings, nil
 }
@@ -669,36 +679,60 @@ func Preflight(outputPath, workspace string) error {
 	return nil
 }
 
-// PreflightModel is Preflight for a create whose task will return its
-// model in one known format: a file path must end in that format, a
-// directory must not hold the model's file already, and the directory (or
-// the nearest one above it that exists) must take a new file.
-func PreflightModel(outputPath, workspace, format string) error {
-	if err := Preflight(outputPath, workspace); err != nil {
+// PreflightTask checks -o before the first create of a run whose last task
+// will bring at least the files of task, a placeholder object holding them.
+// The download is laid out by the rules the real one follows (the file a
+// file path names, the names in a directory, the workspace), with nothing
+// fetched or written: a file path that names none of those files, or a
+// file or sidecar already at a path the download would write (a new task's
+// files replace nothing), is refused. Then the directory the files go to,
+// or the nearest one above it that exists, must take a new file. That
+// check writes a file and removes it, so it is skipped when that directory
+// is outside --workspace (a workspace not created yet).
+func PreflightTask(outputPath, workspace string, task json.RawMessage) error {
+	notSubmitted := func(err error) error {
+		if e, ok := errors.AsType[*output.Error](err); ok {
+			e.Message += " (nothing was submitted)"
+		}
 		return err
 	}
-	out, err := filepath.Abs(outputPath)
+	assets, err := Assets(task)
 	if err != nil {
-		return pathError("resolve", outputPath, err)
+		return err
 	}
-	dir := out
+	const taskID = "to be created"
+	r := Request{Task: task, Output: outputPath, Workspace: workspace}
 	if LooksLikeFile(outputPath) {
-		if ext := extOf(out); !sameFormat(ext, format) {
-			return output.Errorf(output.CodeUsage, "-o %s: the model comes as .%s; give a path ending in .%s, or a directory (nothing was submitted)",
-				outputPath, format, format)
+		out, err := filepath.Abs(outputPath)
+		if err != nil {
+			return pathError("resolve", outputPath, err)
 		}
-		dir = filepath.Dir(out)
-	} else {
-		// The name Assets gives model_urls.<format>.
-		model := filepath.Join(dir, "model."+format)
-		if _, err := os.Lstat(model); err == nil {
+		selected, skipped := DefaultSelection(assets)
+		if _, err := r.pickOne(taskID, out, assets, selected, skipped); err != nil {
+			names := make([]string, 0, len(selected))
+			for _, a := range selected {
+				names = append(names, a.Name)
+			}
+			return output.Errorf(output.CodeUsage, "-o %s names none of the files the task will bring (%s); give a path ending in one of their extensions, or a directory (nothing was submitted)",
+				outputPath, strings.Join(names, ", "))
+		}
+	}
+	p, _, err := r.layout(taskID, assets)
+	if err != nil {
+		return notSubmitted(err)
+	}
+	for _, t := range append(targets(p.jobs), p.sidecar) {
+		if _, err := os.Lstat(t); err == nil {
 			return &output.Error{
 				Code:     output.CodeLocalIO,
-				Message:  fmt.Sprintf("-o %s: %s already exists, and a new task's files replace nothing; choose another path (nothing was submitted)", outputPath, model),
+				Message:  fmt.Sprintf("-o %s: %s already exists, and a new task's files replace nothing; choose another path (nothing was submitted)", outputPath, t),
 				Recovery: &output.Recovery{Action: "choose_path"},
 			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return notSubmitted(pathError("read", t, err))
 		}
 	}
+	dir := p.dir
 	for {
 		if _, err := os.Stat(dir); err == nil {
 			break
@@ -708,6 +742,11 @@ func PreflightModel(outputPath, workspace, format string) error {
 			break
 		}
 		dir = parent
+	}
+	if workspace != "" {
+		if _, err := within(dir, workspace, "the directory"); err != nil {
+			return nil
+		}
 	}
 	// Permission bits do not tell on every system (ACLs, read-only
 	// mounts): a file is created and removed.
