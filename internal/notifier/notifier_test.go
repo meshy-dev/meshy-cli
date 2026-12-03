@@ -206,6 +206,32 @@ func at(t time.Time) string {
 	return fmt.Sprintf(`{"latest_version":"1.0.0","checked_at":%d}`, t.UnixMilli())
 }
 
+// A refresh that gets no answer keeps a version another refresh cached
+// while it waited.
+func TestRefreshKeepsAVersionCachedWhileItWaited(t *testing.T) {
+	asked, fail := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(asked)
+		<-fail
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	writeState(t, dir, mainFile, `{"latest_version":"1.0.0","checked_at":1}`)
+	getenv := func(k string) string { return map[string]string{RegistryEnv: srv.URL}[k] }
+	done := make(chan error, 1)
+	go func() { done <- Refresh(t.Context(), getenv, dir, "meshy-cli") }()
+	<-asked
+	writeState(t, dir, mainFile, `{"latest_version":"1.3.0","checked_at":2}`)
+	close(fail)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if s := read(dir, "meshy-cli"); s.Latest != "1.3.0" || s.CheckedAt <= 2 {
+		t.Errorf("cache %+v, want 1.3.0 with this attempt's time", s)
+	}
+}
+
 func TestRefresh(t *testing.T) {
 	var paths []string
 	status := http.StatusOK

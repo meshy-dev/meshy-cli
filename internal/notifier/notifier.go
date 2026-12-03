@@ -136,13 +136,16 @@ func newer(latest, current string) bool {
 // Refresh asks the registry which version pkg's latest dist-tag names and
 // caches the answer. The time of the attempt is cached even when there is
 // no answer, keeping the version known before, so an offline machine asks
-// once a day rather than on every command.
+// once a day rather than on every command. The cache is read once the
+// answer is in: another refresh may have cached a version while this one
+// waited, and a failed one keeps it.
 func Refresh(ctx context.Context, getenv func(string) string, dir, pkg string) error {
 	if packages[pkg] == "" {
 		return fmt.Errorf("not a package of this CLI: %q", pkg)
 	}
+	v, err := fetch(ctx, getenv, pkg)
 	s := read(dir, pkg)
-	if v, err := fetch(ctx, getenv, pkg); err == nil {
+	if err == nil {
 		s.Latest = v
 	}
 	s.CheckedAt = time.Now().UnixMilli()
