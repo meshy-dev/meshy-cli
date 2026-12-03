@@ -507,7 +507,7 @@ func TestResponseErrors(t *testing.T) {
 		detail     string
 		hint       string
 	}{
-		{"route not found", `{"type":"not_found","code":"route_not_found","message":"no route","doc_url":null}`, 404, output.CodeNotFound, "route_not_found", "not open to this account"},
+		{"route not found", `{"type":"not_found","code":"route_not_found","message":"no route","doc_url":null}`, 404, output.CodeNotFound, "route_not_found", ""},
 		{"task not found", `{"type":"not_found","code":"task_not_found","message":"no task","doc_url":null}`, 404, output.CodeNotFound, "task_not_found", ""},
 		{"bad key", `{"type":"authentication_error","code":"api_key_invalid","message":"bad key","doc_url":null}`, 401, output.CodeAuth, "api_key_invalid", "MESHY_API_KEY was rejected"},
 		{"credits", `{"type":"insufficient_credits","code":"insufficient_credits","message":"no credits","doc_url":null}`, 402, output.CodeCredit, "insufficient_credits", "meshy balance get"},
@@ -543,7 +543,7 @@ func TestResponseErrors(t *testing.T) {
 		})
 	}
 	typed := ResponseError(Call{Method: "GET", Path: "/v2/nope"}, &Response{Status: 404, Body: []byte(`{"type":"not_found","code":"route_not_found","message":"x","doc_url":null}`)}, credentialFromEnv(), TypedRoute)
-	if !strings.Contains(typed.Hint, "check the method and path") {
+	if typed.Hint != "No such v2 route: check the method and path against the API reference." {
 		t.Errorf("typed route hint %q", typed.Hint)
 	}
 }
