@@ -11,7 +11,9 @@ name: release
 # No npm token is stored anywhere: both packages publish through npm trusted
 # publishing (GitHub OIDC), with provenance. On npmjs.com each package trusts
 # meshy-dev/meshy-cli, this workflow file (release.yml) and the `release`
-# environment, which only `main` may deploy to. Renaming the file or the
+# environment, which only `main` may deploy to. Once meshy-cli 1.0 is on
+# `main`, 0.8 releases run from the `release/0.8` branch, which the
+# environment then has to allow as well. Renaming the file or the
 # environment breaks publishing until both npm settings are recreated.
 
 on:

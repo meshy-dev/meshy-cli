@@ -1820,6 +1820,11 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   it), so `@latest` in the notice installs 1.0, while an install that asks for
   0.8 (`meshy-cli@legacy`, `meshy-cli@0.8`, a `^0.8` range) gets the release
   with the notice.
+- 1.0 lands on `main` at its release, and 0.8 moves to a `release/0.8`
+  branch cut from the last 0.8 commit there. This change merges into that
+  branch, and 0.8.10 is released from it once both meshy-cli 1.0 and the 1.x
+  Meshy 3D Agent skills are out, so the upgrades the notice names can be
+  installed. The `release` environment has to allow `release/0.8` for that run.
 - Every command outside `LOCAL_COMMANDS` ends with two `notice:` lines on stderr,
   after the result and the update hint, and after a failed command's error:
   the 2027-03-15 date, then the upgrade command for the package the build was installed
