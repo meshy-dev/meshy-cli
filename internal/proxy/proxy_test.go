@@ -119,6 +119,11 @@ func TestAnInvalidProxyStopsEveryRequestAndNamesOnlyTheVariable(t *testing.T) {
 		"http://4294967296:3128",
 		"http://0xffffffffffffffffffff:3128",
 		`http://user:a\b@proxy.example:3128`,
+		// A WHATWG URL refuses a % left in a host, an IPv6 zone included,
+		// also once a tab is dropped.
+		"http://user:s3cret@[fe80::1%25en0]:3128",
+		"http://[::\t1%25lo0]:3128",
+		"http://100%25.example:3128",
 	} {
 		s := proxy.FromEnv(env("HTTPS_PROXY", value, "HTTP_PROXY", "http://fine:3128", "NO_PROXY", "*"))
 		for _, u := range []string{"https://api.meshy.ai/x", "http://127.0.0.1:1/x", "http://api.example.com/"} {
@@ -152,12 +157,16 @@ func TestValidProxyValues(t *testing.T) {
 		"http://1.2.3.4.:3128":   "http://1.2.3.4:3128",
 		"http://4294967295:3128": "http://255.255.255.255:3128",
 		"http://123.foo:3128":    "http://123.foo:3128",
+		// 0.8 dropped tabs and line breaks wherever they were.
+		"ht\ntp://pro\txy:31\r\n28": "http://proxy:3128",
 	} {
 		if got, err := via(t, proxy.FromEnv(env("HTTP_PROXY", value)), "http://api.example.com/"); got != want || err != nil {
 			t.Errorf("%q: via %q (%v), want %q", value, got, err, want)
 		}
 	}
-	// The user and password reach the proxy as typed, as 0.8 sent them.
+	// The user and password the proxy gets, as 0.8 sent them: characters as
+	// typed, escapes decoded, literal tabs and line breaks dropped; nothing
+	// unless both are given.
 	for value, want := range map[string]string{
 		"http://user:demo[42]@proxy:3128":            "user:demo[42]",
 		"http://user:demo word@proxy:3128":           "user:demo word",
@@ -166,14 +175,26 @@ func TestValidProxyValues(t *testing.T) {
 		"http://user:pa%20ss@proxy:3128":             "user:pa ss",
 		"http://user:p'w(x)*!$&+,;=~@proxy:3128":     "user:p'w(x)*!$&+,;=~",
 		"http://user:contraseña@proxy:3128":          "user:contraseña",
+		"http://us\ter:demo\r\nword@proxy:3128":      "user:demoword",
+		"http://user:pa%0A%09ss@proxy:3128":          "user:pa\n\tss",
+		"http://user@proxy:3128":                     "",
+		"http://user:@proxy:3128":                    "",
+		"http://:fixture@proxy:3128":                 "",
+		"http://:@proxy:3128":                        "",
+		"http://us\ner:\n@proxy:31\n28":              "",
 	} {
 		p, err := proxy.FromEnv(env("HTTPS_PROXY", value)).Proxy(&url.URL{Scheme: "https", Host: "api.example.com"})
 		if err != nil || p == nil || p.Host != "proxy:3128" {
 			t.Errorf("%q: proxy %v (%v)", value, p, err)
 			continue
 		}
-		if password, _ := p.User.Password(); p.User.Username()+":"+password != want {
-			t.Errorf("%q: credentials %q:%q, want %q", value, p.User.Username(), password, want)
+		got := "" // no credentials
+		if p.User != nil {
+			password, _ := p.User.Password()
+			got = p.User.Username() + ":" + password
+		}
+		if got != want {
+			t.Errorf("%q: credentials %q, want %q", value, got, want)
 		}
 	}
 }

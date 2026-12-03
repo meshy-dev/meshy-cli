@@ -1854,11 +1854,15 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   `http://` or `https://`, a host, a numeric port up to 65535, a user and
   password that decode to UTF-8, and nothing after the host but `/`. A
   user or password may hold letters outside ASCII, a space or any of
-  ``"<>[]^`{|}`` as typed, as 0.8 took them. A host whose last label is a
+  ``"<>[]^`{|}`` as typed, as 0.8 took them. Tabs and line breaks are
+  dropped wherever they are, as 0.8 dropped them; an escaped one, such as
+  `%0A`, stays. The proxy gets credentials only when both a user and a
+  password are given, as undici sent them. A host whose last label is a
   number is an IPv4 address, so `10.1` is `10.0.0.1` and `192.168.1.999`
   is refused. Anything else, such as `host:port` without a scheme,
-  `socks5://` (which Go could use), a path or a query, stops every request
-  with 0.8's error, which names the variable and never its value.
+  `socks5://` or an IPv6 zone (which Go could use), a path or a query,
+  stops every request with 0.8's error, which names the variable and never
+  its value.
 - This machine goes direct: `localhost` in any case, `127.0.0.0/8` and
   `::1`, IPv4-mapped too. A host also goes direct when either 0.8's
   reading of `NO_PROXY` or Go's `net/http` reading covers it. Each reads
