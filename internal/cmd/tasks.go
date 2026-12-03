@@ -43,9 +43,9 @@ var pollInterval = 5 * time.Second
 
 const timeoutUsage = "seconds to wait (0 = a single query); the task keeps running after it, and the API advises allowing up to 60 min"
 
-// newTasksWaitCommand is tasks wait: tasks get, repeated until the task
-// reaches a final status.
-func newTasksWaitCommand() *cobra.Command {
+// newWaitCommand is the wait of a task source (tasks wait): its get,
+// repeated until the task reaches a final status.
+func newWaitCommand(src *taskSource) *cobra.Command {
 	var timeout float64
 	cmd := &cobra.Command{
 		Use:   "wait <id>",
@@ -55,7 +55,7 @@ func newTasksWaitCommand() *cobra.Command {
 			"connection is retried at the next poll; a 401, a 404 or a response that is not a task ends the wait.\n\n" +
 			"Exit codes: 0 when the task SUCCEEDED, 1 when it FAILED or was CANCELED, 8 when --timeout passed\n" +
 			"first (the task keeps running; run this again to keep waiting), 130 on Ctrl-C (nothing is deleted).",
-		Example: "  meshy tasks wait 0193…\n  meshy tasks wait 0193… --timeout 3600",
+		Example: "  " + src.group + " wait 0193…\n  " + src.group + " wait 0193… --timeout 3600",
 		Args:    cobra.ExactArgs(1),
 	}
 	cmd.Flags().Float64Var(&timeout, flagTimeout, defaultTimeout, timeoutUsage)
@@ -69,7 +69,7 @@ func newTasksWaitCommand() *cobra.Command {
 		if id == "" {
 			return nil, nil, output.Errorf(output.CodeUsage, "the task id is empty")
 		}
-		save, err := outputFlag(cmd, out)
+		save, err := outputFlag(cmd, out, src)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -78,7 +78,7 @@ func newTasksWaitCommand() *cobra.Command {
 		if err != nil {
 			return nil, nil, err
 		}
-		return waitForTask(ctx, inv, x, cred, id, budget, nil, save)
+		return waitForTask(ctx, inv, x, cred, src, id, budget, nil, save)
 	})
 	return cmd
 }
@@ -88,15 +88,49 @@ func newTasksWaitCommand() *cobra.Command {
 type nextCommands struct {
 	Get    string `json:"get"`
 	Wait   string `json:"wait"`
-	Stream string `json:"stream"`
+	Stream string `json:"stream,omitempty"`
 }
 
-func nextFor(id string) *nextCommands {
-	return &nextCommands{
-		Get:    "meshy tasks get " + id,
-		Wait:   "meshy tasks wait " + id,
-		Stream: "meshy tasks stream " + id + " --format ndjson",
+// taskSource is where a kind of task is read, and the commands that read
+// it: the v2 tasks, or one stage of a Creative Lab product, which the v2
+// tasks do not have.
+type taskSource struct {
+	// path is a task's API path.
+	path func(id string) string
+	// group is the command group with its get and wait: "meshy tasks".
+	group string
+	// download is the command that saves a task's files: "meshy download".
+	download string
+	// stream says whether the group has a stream command.
+	stream bool
+	// assets lists a task's files; nil is files.Assets.
+	assets func(task json.RawMessage) ([]files.Asset, error)
+	// cancels: delete cancels the task rather than deleting it.
+	cancels bool
+}
+
+var v2Tasks = taskSource{
+	path:     func(id string) string { return "/v2/tasks/" + url.PathEscape(id) },
+	group:    "meshy tasks",
+	download: "meshy download",
+	stream:   true,
+}
+
+// command is the catalog name of a command of the group: tasks.get.
+func (s *taskSource) command(verb string) string {
+	return strings.ReplaceAll(strings.TrimPrefix(s.group, rootName+" "), " ", ".") + "." + verb
+}
+
+// next are the commands that read the task id on, with the flags that chose
+// this run's credential: run with another, a list or a read can miss it.
+func (s *taskSource) next(inv *Invocation, id string) *nextCommands {
+	cred := credentialFlags(inv)
+	with := func(words ...string) string { return strings.Join(append(words, cred...), " ") }
+	n := &nextCommands{Get: with(s.group, "get", id), Wait: with(s.group, "wait", id)}
+	if s.stream {
+		n.Stream = with(s.group, "stream", id, "--format", "ndjson")
 	}
+	return n
 }
 
 // waitResult is the result of tasks wait and create --wait.
@@ -137,10 +171,10 @@ type pollError struct {
 //
 // With save, the files of a task that SUCCEEDED are saved; a failure to
 // save them keeps its own code, with the task in the result.
-func waitForTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred credential.Credential, id string, budget time.Duration, sub *operations.Submission, save *saveFiles) (any, []output.Warning, error) {
+func waitForTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred credential.Credential, src *taskSource, id string, budget time.Duration, sub *operations.Submission, save *saveFiles) (any, []output.Warning, error) {
 	start := time.Now()
 	progress := newProgress(inv, id)
-	res, err := tasks.Wait(ctx, fetchTask(x, cred, id), tasks.WaitOptions{
+	res, err := tasks.Wait(ctx, fetchTask(x, cred, src, id), tasks.WaitOptions{
 		Timeout:  budget,
 		Interval: pollInterval,
 		OnTask:   progress.show,
@@ -152,7 +186,7 @@ func waitForTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred cr
 		Wait:       waitInfo{TimedOut: res.TimedOut, ElapsedSeconds: elapsedSeconds(start), Polls: res.Polls},
 	}
 	if res.Task == nil || !res.Task.Terminal() {
-		view.Next = nextWith(inv, id, save)
+		view.Next = nextWith(inv, src, id, save)
 	}
 	var warnings []output.Warning
 	if res.FailedPolls > 0 {
@@ -164,7 +198,7 @@ func waitForTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred cr
 			Message: fmt.Sprintf("%d status request(s) failed and were retried at the next poll (last: %s)", res.FailedPolls, last.Message),
 		})
 	}
-	resume := &output.Recovery{Action: "wait", Command: waitCommand(inv, id, save)}
+	resume := &output.Recovery{Action: "wait", Command: waitCommand(inv, src, id, save)}
 	fail := func(e *output.Error) (any, []output.Warning, error) {
 		e.Result = view
 		e.Warnings = append(warnings, e.Warnings...)
@@ -217,8 +251,8 @@ func taskFailed(t *tasks.Task, id string) *output.Error {
 
 // fetchTask is one GET of the task, sent once: the wait decides when to
 // read again.
-func fetchTask(x *exec.Executor, cred credential.Credential, id string) tasks.Fetch {
-	call := exec.Call{Method: http.MethodGet, Path: "/v2/tasks/" + url.PathEscape(id)}
+func fetchTask(x *exec.Executor, cred credential.Credential, src *taskSource, id string) tasks.Fetch {
+	call := exec.Call{Method: http.MethodGet, Path: src.path(id)}
 	return func(ctx context.Context) ([]byte, time.Duration, error) {
 		resp, err := x.Do(ctx, cred, call)
 		if err != nil {
@@ -253,7 +287,7 @@ func newTasksStreamCommand(c *catalog.Command) *cobra.Command {
 	dryRun := cmd.Flags().Bool(flagDryRun, false, "print the request that would be sent, and send nothing")
 	out := addOutputFlag(cmd)
 	cmd.RunE = RunE(func(ctx context.Context, inv *Invocation, args []string) (any, []output.Warning, error) {
-		save, err := outputFlag(cmd, out)
+		save, err := outputFlag(cmd, out, &v2Tasks)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -345,9 +379,9 @@ func followTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred cre
 	})
 	view := &streamResult{TaskID: id, Task: res.Task, Stream: streamInfo{Events: res.Events, Ended: res.End, ElapsedSeconds: elapsedSeconds(start)}}
 	if res.Task == nil || !res.Task.Terminal() {
-		view.Next = nextWith(inv, id, save)
+		view.Next = nextWith(inv, &v2Tasks, id, save)
 	}
-	resume := &output.Recovery{Action: "wait", Command: waitCommand(inv, id, save)}
+	resume := &output.Recovery{Action: "wait", Command: waitCommand(inv, &v2Tasks, id, save)}
 	fail := func(e *output.Error) (any, []output.Warning, error) {
 		e.Result = view
 		e.Warnings = append(warnings, e.Warnings...)
@@ -432,7 +466,7 @@ type taskResult struct {
 func saveGot(ctx context.Context, inv *Invocation, r taskResult, id string, save saveFiles, warnings []output.Warning) (any, []output.Warning, error) {
 	t, err := tasks.ParseTask(r.Task)
 	if err != nil {
-		return nil, warnings, &output.Error{Code: output.CodeProtocol, Message: fmt.Sprintf("GET /v2/tasks/%s returned %v", id, err), Result: r}
+		return nil, warnings, &output.Error{Code: output.CodeProtocol, Message: fmt.Sprintf("GET %s returned %v", save.source().path(id), err), Result: r}
 	}
 	if t.Status != "SUCCEEDED" {
 		r.Downloads = files.NotReady()
@@ -449,15 +483,16 @@ func saveGot(ctx context.Context, inv *Invocation, r taskResult, id string, save
 	return r, warnings, nil
 }
 
-// outputFlag is the saveFiles of -o, or nil when it was not given.
-func outputFlag(cmd *cobra.Command, out *string) (*saveFiles, error) {
+// outputFlag is the saveFiles of -o for tasks of src, or nil when it was
+// not given.
+func outputFlag(cmd *cobra.Command, out *string, src *taskSource) (*saveFiles, error) {
 	if !cmd.Flags().Changed(flagOutput) {
 		return nil, nil
 	}
 	if *out == "" {
 		return nil, output.Errorf(output.CodeUsage, "-o is empty")
 	}
-	return &saveFiles{output: *out}, nil
+	return &saveFiles{output: *out, src: src}, nil
 }
 
 // taskDeleted is the result of tasks delete.
@@ -466,16 +501,25 @@ type taskDeleted struct {
 	Deleted bool   `json:"deleted"`
 }
 
+// taskCanceled is the result of a delete that cancels the task.
+type taskCanceled struct {
+	TaskID   string `json:"task_id"`
+	Canceled bool   `json:"canceled"`
+}
+
 // shapeResult turns the executor's result of tasks get and tasks delete
 // into theirs; any other command's result passes through unchanged.
-func shapeResult(c *catalog.Command, args []string, result any, err error) (any, error) {
+func shapeResult(inv *Invocation, c *catalog.Command, src *taskSource, args []string, result any, err error) (any, error) {
 	switch c.Name() {
-	case "tasks.get":
+	case src.command("get"):
 		if raw, ok := result.(json.RawMessage); ok && err == nil {
 			return taskResult{Task: raw}, nil
 		}
-	case "tasks.delete":
+	case src.command("delete"):
 		id := args[0]
+		if err == nil && src.cancels {
+			return taskCanceled{TaskID: id, Canceled: true}, nil
+		}
 		if err == nil {
 			return taskDeleted{TaskID: id, Deleted: true}, nil
 		}
@@ -483,7 +527,7 @@ func shapeResult(c *catalog.Command, args []string, result any, err error) (any,
 		// so the way on is to wait for its result.
 		if e, ok := errors.AsType[*output.Error](err); ok && e.Code == output.CodeConflict {
 			e.Message += fmt.Sprintf(" (task %s was not deleted)", id)
-			e.Recovery = &output.Recovery{Action: "wait", Command: nextFor(id).Wait}
+			e.Recovery = &output.Recovery{Action: "wait", Command: src.next(inv, id).Wait}
 			e.Result = taskDeleted{TaskID: id}
 		}
 	}
@@ -518,7 +562,7 @@ func optionalStatus(status int) *int {
 
 // createAndWait waits for the task a create just submitted (or replayed),
 // with the create's submission in the result.
-func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, result any, warnings []output.Warning, budget time.Duration, save *saveFiles) (any, []output.Warning, error) {
+func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *taskSource, result any, warnings []output.Warning, budget time.Duration, save *saveFiles) (any, []output.Warning, error) {
 	created, ok := result.(exec.CreateResult)
 	if !ok || created.Submission.TaskID == nil {
 		return nil, warnings, fmt.Errorf("the create returned no task id to wait for: %v", result)
@@ -530,12 +574,12 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, resul
 		// The task exists: keep its id, the submission and the commands
 		// that pick it up, so that nobody creates it again.
 		e := output.Classify(err)
-		e.Message += fmt.Sprintf(" (task %s was created and keeps running; `%s` waits for it)", id, waitCommand(inv, id, save))
-		e.Result = &waitResult{TaskID: id, Submission: &sub, Next: nextWith(inv, id, save)}
+		e.Message += fmt.Sprintf(" (task %s was created and keeps running; `%s` waits for it)", id, waitCommand(inv, src, id, save))
+		e.Result = &waitResult{TaskID: id, Submission: &sub, Next: nextWith(inv, src, id, save)}
 		e.Warnings = append(warnings, e.Warnings...)
 		return nil, nil, e
 	}
-	r, more, err := waitForTask(ctx, inv, x, cred, id, budget, &sub, save)
+	r, more, err := waitForTask(ctx, inv, x, cred, src, id, budget, &sub, save)
 	warnings = append(warnings, more...)
 	if e, ok := errors.AsType[*output.Error](err); ok {
 		e.Warnings = append(warnings, e.Warnings...)

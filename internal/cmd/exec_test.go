@@ -596,3 +596,28 @@ func TestARunKeepsItsBase(t *testing.T) {
 		t.Errorf("the base moved from %s to %s within one run", first, again)
 	}
 }
+
+// The list a POST through meshy api with an unknown outcome points at is
+// read with the credential the POST used.
+func TestAPIUnknownPostKeepsTheCredential(t *testing.T) {
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	env := a.env(t)
+	delete(env, "MESHY_API_KEY")
+	keyFile := filepath.Join(t.TempDir(), "meshy.env")
+	os.WriteFile(keyFile, []byte("MESHY_API_KEY=msy_test_key\n"), 0o600)
+	r := runEnv(t, env, "api", "POST", "/v2/remesh", "--data", "{}", "--api-key-file", keyFile, "--format", "json")
+	if got, _ := field(r.envelope(t), "error.recovery.command").(string); r.code != 10 || !strings.HasPrefix(got, "meshy tasks list --api-key-file ") {
+		t.Errorf("exit %d, recovery %q", r.code, got)
+	}
+	if hint, _ := field(r.envelope(t), "error.hint").(string); strings.Contains(hint, "MESHY_API_KEY") {
+		t.Errorf("a POST with --api-key-file has the MESHY_API_KEY note: %q", hint)
+	}
+	// A key from MESHY_API_KEY rides in no flag: the hint says to keep it set.
+	env["MESHY_API_KEY"] = "msy_test_key"
+	r = runEnv(t, env, "api", "POST", "/v2/remesh", "--data", "{}", "--format", "json")
+	if hint, _ := field(r.envelope(t), "error.hint").(string); r.code != 10 || !strings.HasPrefix(hint, "This request was sent with the API key in MESHY_API_KEY, which no flag carries") {
+		t.Errorf("POST with MESHY_API_KEY: exit %d, hint %q", r.code, hint)
+	}
+}

@@ -146,7 +146,9 @@ type Param struct {
 	// parameter.
 	Name string `json:"name"`
 	// Field is the name on the wire: the body field, query parameter, header
-	// or path parameter.
+	// or path parameter. A dotted body field (output.format) is a field of
+	// an object body field: its flag sets that one field, over what the
+	// object's own flag sent.
 	Field       string `json:"field"`
 	In          string `json:"in"`
 	Required    bool   `json:"required,omitempty"`

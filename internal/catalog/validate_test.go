@@ -216,3 +216,21 @@ func TestEmbeddedCatalogValidates(t *testing.T) {
 		t.Fatalf("image-to-3d without texturing: Validate = %v", err)
 	}
 }
+
+// A dotted field goes inside its object, made when missing, which keeps its
+// other fields; a value that is not an object has no fields to set.
+func TestSetBody(t *testing.T) {
+	r := Request{Body: obj{"options": obj{"a": 1, "b": false}, "list": []any{1}}}
+	for field, v := range map[string]any{"options.b": true, "output.format": "zip", "name": "x"} {
+		if err := r.SetBody(field, v); err != nil {
+			t.Fatalf("%s: %v", field, err)
+		}
+	}
+	got, _ := json.Marshal(r.Body)
+	if want := `{"list":[1],"name":"x","options":{"a":1,"b":true},"output":{"format":"zip"}}`; string(got) != want {
+		t.Errorf("body %s, want %s", got, want)
+	}
+	if err := r.SetBody("list.x", true); err == nil || !strings.Contains(err.Error(), "list is not a JSON object") {
+		t.Errorf("into a list: %v", err)
+	}
+}
