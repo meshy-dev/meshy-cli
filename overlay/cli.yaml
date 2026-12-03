@@ -40,6 +40,11 @@ commands:
   - auth status
   - tasks wait
   - download
+  - view
+  - inspect faces
+  - mesh prepare-print
+  - slicer detect
+  - slicer open
 
 # Per operation:
 #   billing: may-charge or none. Every create needs one, so a new create
