@@ -1826,7 +1826,9 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   has none and, like a bare `meshy`, prints nothing; an unknown option after
   an API command's name still gets the notice, and so does a command left
   without its subcommand (`meshy auth` prints its usage and exits 1). Help
-  that was asked for exits 0 with no notice.
+  that was asked for exits 0 with no notice. A help target a command does not
+  have (`meshy auth help logn`) is a usage error like `meshy auth logn`: it
+  prints the usage, exits 1 and gets the notice.
 - A stderr nobody reads any more (EPIPE) is ignored: the notice never changes
   the command's exit code.
 - Unlike the update notifier (D-014, D-085), which skips CI and

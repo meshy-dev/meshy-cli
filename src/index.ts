@@ -59,7 +59,8 @@ async function main(): Promise<number> {
       return 0;
     } else {
       // Usage Commander prints because a command was left incomplete
-      // (`meshy auth`): a failed run of that command, so it gets the notice (D-098).
+      // (`meshy auth`) or asked for help on a subcommand it does not have
+      // (`meshy auth help logn`): a failed run of that command, so it gets the notice (D-098).
       exitCode = err.exitCode;
     }
   }
