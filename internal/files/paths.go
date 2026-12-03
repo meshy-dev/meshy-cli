@@ -184,13 +184,12 @@ func extOf(name string) string {
 
 func stripExt(p string) string { return strings.TrimSuffix(p, js.Extname(p)) }
 
-// namesAFormat refuses a file path whose name is only a dot and an
+// CheckFileName refuses an -o file path whose name is only a dot and an
 // extension (out/.glb): it has no extension as Node's path.extname reads
-// it, so it names no format. A model or an image of known format could not
-// match it, and an image of unknown format would be saved as .png.png.
-// Download and Preflight both ask, so a create is refused before it is sent.
-func namesAFormat(outputPath string) error {
-	if extOf(outputPath) != "" {
+// it, so it names no format. It looks at the path alone, so the commands
+// that take -o call it before they read, wait for or create a task.
+func CheckFileName(outputPath string) error {
+	if !LooksLikeFile(outputPath) || extOf(outputPath) != "" {
 		return nil
 	}
 	name := filepath.Base(outputPath)

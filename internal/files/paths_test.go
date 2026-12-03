@@ -4,6 +4,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
 func TestLooksLikeFile(t *testing.T) {
@@ -44,6 +46,30 @@ func TestExtOfAndStripExt(t *testing.T) {
 		if got := [2]string{extOf(name), stripExt(name)}; got != want {
 			t.Errorf("%q: extOf, stripExt = %q, want %q", name, got, want)
 		}
+	}
+}
+
+// A file path whose name is only a dot and an extension names no format;
+// a directory, or a name with an extension, passes.
+func TestCheckFileName(t *testing.T) {
+	for path, refused := range map[string]bool{
+		"out/.glb":  true,
+		".png":      true,
+		"out/.json": true,
+		"car.glb":   false,
+		"out/..glb": false,
+		"out":       false,
+		"out/.png/": false,
+		".cache/":   false,
+	} {
+		err := CheckFileName(path)
+		if (err != nil) != refused || (err != nil && codeOf(err) != output.CodeUsage) {
+			t.Errorf("%q: %v, want refused=%v", path, err, refused)
+		}
+	}
+	err := CheckFileName("out/.glb")
+	if want := "-o out/.glb: the file name .glb is only an extension; give a name such as model.glb, or a directory"; err == nil || err.Error() != want {
+		t.Errorf("message %q, want %q", err, want)
 	}
 }
 

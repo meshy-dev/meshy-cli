@@ -390,39 +390,6 @@ func TestDownloadOneFile(t *testing.T) {
 	}
 }
 
-// A file path whose name is only an extension (.glb) names no format, as
-// Node's path.extname reads it: it is refused before anything is fetched,
-// whatever the task holds.
-func TestDownloadRefusesAPathThatIsOnlyAnExtension(t *testing.T) {
-	h := textured(t)
-	for name, c := range map[string]struct {
-		task, output string
-		keys         []string
-	}{
-		"a model asked for by key":    {imageTo3DTextured, ".glb", []string{"model_urls.glb"}},
-		"the default selection":       {imageTo3DTextured, ".glb", nil},
-		"an image of a known format":  {`{"id":"t","output":{"thumbnail_url":"https://f.test/o/thumb.png"}}`, ".png", nil},
-		"an image of no known format": {`{"id":"t7","type":"text-to-image","output":{"image_urls":["https://f.test/u/image_0"]}}`, ".png", nil},
-		"a task without files":        {analyze, ".json", nil},
-	} {
-		t.Run(name, func(t *testing.T) {
-			dir := outDir(t)
-			before := len(h.reqs)
-			_, _, err := Download(t.Context(), Request{Task: h.task(c.task), Output: filepath.Join(dir, c.output), Keys: c.keys})
-			var e *output.Error
-			if !errors.As(err, &e) || e.Code != output.CodeUsage || !strings.Contains(e.Message, "the file name "+c.output+" is only an extension; give a name such as model"+c.output) {
-				t.Fatalf("got %v", err)
-			}
-			if len(h.reqs) != before {
-				t.Errorf("%d file requests", len(h.reqs)-before)
-			}
-			if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-				t.Errorf("the directory holds %d entries", len(entries))
-			}
-		})
-	}
-}
-
 func TestDownloadOBJWithItsMaterials(t *testing.T) {
 	h := textured(t)
 	dir := outDir(t)
@@ -572,9 +539,6 @@ func TestPreflight(t *testing.T) {
 	}
 	if err := Preflight(filepath.Join(t.TempDir(), "out"), dir); codeOf(err) != output.CodeLocalIO {
 		t.Errorf("outside the workspace: %v", err)
-	}
-	if err := Preflight(filepath.Join(dir, ".glb"), ""); codeOf(err) != output.CodeUsage {
-		t.Errorf("a file name that is only an extension: %v", err)
 	}
 }
 

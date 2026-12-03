@@ -258,11 +258,6 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 		return nil, nil, pathError("resolve", r.Output, err)
 	}
 	p := &plan{single: LooksLikeFile(r.Output)}
-	if p.single {
-		if err := namesAFormat(r.Output); err != nil {
-			return nil, nil, err
-		}
-	}
 	var warnings []output.Warning
 	if len(assets) == 0 {
 		// A verdict, such as print analyze's, has no files: the task in
@@ -649,9 +644,6 @@ func Preflight(outputPath, workspace string) error {
 	single := LooksLikeFile(outputPath)
 	dir := out
 	if single {
-		if err := namesAFormat(outputPath); err != nil {
-			return err
-		}
 		dir = filepath.Dir(out)
 	}
 	root := workspace

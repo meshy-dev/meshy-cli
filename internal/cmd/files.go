@@ -217,6 +217,9 @@ func downloadCommand(src *taskSource, long, example string) *cobra.Command {
 		case len(s.keys) > 0 && s.all:
 			return nil, nil, output.Errorf(output.CodeUsage, "--asset and --all cannot be used together")
 		}
+		if err := files.CheckFileName(s.output); err != nil {
+			return nil, nil, err
+		}
 		x := newExecutor(inv)
 		cred, err := x.Credential(ctx)
 		if err != nil {
