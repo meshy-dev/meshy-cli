@@ -103,9 +103,11 @@ test("the command Commander runs decides, not a global option's value that names
     const usage = await runCli(["balance", "--bogus"], { env: api.env() });
     assert.equal(usage.code, 2, usage.stderr);
     assert.ok(usage.stderr.endsWith(V1_NOTICE), `an unknown option on an API command: ${usage.stderr}`);
-    const rejected = await runCli(["--bogus", "balance"], { env: api.env() });
-    assert.equal(rejected.code, 2, rejected.stderr);
-    assert.ok(!rejected.stderr.includes("notice:"), `a command line the root rejects before dispatch: ${rejected.stderr}`);
+    for (const args of [["--bogus", "balance"], ["--format", "yaml", "balance"], ["balance", "--format", "yaml"]]) {
+      const rejected = await runCli(args, { env: api.env() });
+      assert.equal(rejected.code, 2, `${args.join(" ")}: ${rejected.stderr}`);
+      assert.ok(!rejected.stderr.includes("notice:"), `a command line the root rejects before dispatch, ${args.join(" ")}: ${rejected.stderr}`);
+    }
     const helpTarget = await runCli(["auth", "help", "logn"], { env: api.env() });
     assert.equal(helpTarget.code, 1, helpTarget.stderr);
     assert.match(helpTarget.stderr, /^Usage: \S+ auth /, "the usage Commander prints stays");
