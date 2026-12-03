@@ -71,11 +71,10 @@ var (
 var makeOutput = json.RawMessage(`{"id":"new","output":{"model_urls":{"glb":"https://files.invalid/model.glb"},"thumbnail_url":"https://files.invalid/thumbnail.png"}}`)
 
 // planMake reads the argument as a prompt or an image. An argument that
-// names a file, exactly as given (spaces included), is that image, whatever
-// its name (one that is not an image is refused before the create). An
-// argument shaped like a path that names no file is refused rather than
-// sent as a prompt: generating "./cat.png" as text would spend credits on a
-// typo.
+// names a file is that image, whatever its name (one that is not an image
+// is refused before the create). An argument shaped like a path that names
+// no file is refused rather than sent as a prompt: generating "./cat.png"
+// as text would spend credits on a typo.
 func planMake(input string) (makePlan, error) {
 	value := strings.TrimSpace(input)
 	lower := strings.ToLower(value)
@@ -87,14 +86,29 @@ func planMake(input string) (makePlan, error) {
 	case strings.HasPrefix(lower, "http://"), strings.HasPrefix(lower, "https://"):
 		return imagePlan(value), nil
 	}
-	if st, err := os.Stat(input); err == nil && st.Mode().IsRegular() {
-		return imagePlan(input), nil
+	// Windows drops a path's trailing spaces and dots, so an argument with
+	// spaces around it or a dot at its end may name a file it does not
+	// spell. When it names one, as given or trimmed, make refuses rather
+	// than pay for either reading, the same on every system.
+	if bare := strings.TrimRight(value, ". "); value != input || bare != value {
+		if isFile(input) || isFile(value) || isFile(bare) {
+			return makePlan{}, output.Errorf(output.CodeUsage,
+				"%q could be a prompt or a file; drop the spaces around it and any dot at its end to send the file, or use text-to-3d create or image-to-3d create", input)
+		}
+	}
+	if isFile(value) {
+		return imagePlan(value), nil
 	}
 	if pathPrefix.MatchString(value) || imageExtension.MatchString(value) {
 		return makePlan{}, output.Errorf(output.CodeUsage,
 			"no such image: %s; pass an existing image file or an http(s) URL (an argument shaped like an image path is never sent as a prompt)", value)
 	}
 	return textPlan(value), nil
+}
+
+func isFile(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular()
 }
 
 // textPlan and imagePlan send the same textured request: 4K PBR textures

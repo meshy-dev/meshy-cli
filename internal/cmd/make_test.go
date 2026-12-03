@@ -208,23 +208,21 @@ func TestMakeTakesAnExistingFileAsTheImage(t *testing.T) {
 	if lines, _ := s.sent(t); r.code != 2 || len(lines) != 2 {
 		t.Errorf("a file that is not an image: exit %d, requests %q\n%s", r.code, lines, r.stdout)
 	}
-	if runtime.GOOS == "windows" {
-		return // Windows file names cannot end in a space.
+	// An argument with spaces around it or a dot at its end that names a
+	// file, as given or trimmed (Windows drops a path's trailing spaces
+	// and dots), is refused rather than guessed: nothing is sent.
+	for _, arg := range []string{"reference ", " reference", "reference."} {
+		r = runEnv(t, s.env(t), "make", arg, "--format", "json")
+		if lines, _ := s.sent(t); r.code != 2 || len(lines) != 2 {
+			t.Errorf("%q: exit %d, requests %q\n%s", arg, r.code, lines, r.stdout)
+		}
 	}
-	// The file is looked up by the argument exactly as given: "reference "
-	// names no file, so it is the prompt "reference"; a file named
-	// "spaced " is the image.
-	os.WriteFile(filepath.Join(dir, "spaced "), pngFile, 0o644)
+	// With no file to match, it is a prompt, with its spaces trimmed.
 	s.set(textTaskID, "text-to-3d", "SUCCEEDED")
-	r = runEnv(t, s.env(t), "make", "reference ", "--format", "json")
+	r = runEnv(t, s.env(t), "make", " a low-poly fox. ", "--format", "json")
 	lines, bodies = s.sent(t)
-	if r.code != 0 || len(lines) < 3 || lines[2] != "POST /openapi/v2/text-to-3d" || bodies[1]["prompt"] != "reference" {
-		t.Errorf("\"reference \": exit %d, requests %q\n%s", r.code, lines, r.stdout)
-	}
-	r = runEnv(t, s.env(t), "make", "spaced ", "--format", "json")
-	lines, bodies = s.sent(t)
-	if r.code != 0 || len(lines) < 5 || lines[4] != "POST /openapi/v2/image-to-3d" || bodies[2]["image_url"] != "data:image/png;base64,"+base64.StdEncoding.EncodeToString(pngFile) {
-		t.Errorf("\"spaced \": exit %d, requests %q\n%s", r.code, lines, r.stdout)
+	if r.code != 0 || len(lines) != 4 || lines[2] != "POST /openapi/v2/text-to-3d" || bodies[1]["prompt"] != "a low-poly fox." {
+		t.Errorf("a prompt with spaces and a dot: exit %d, requests %q\n%s", r.code, lines, r.stdout)
 	}
 }
 
