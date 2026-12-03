@@ -180,6 +180,13 @@ func TestNoProxy(t *testing.T) {
 		{"192.168.1.1:8080", []string{"http://192.168.1.1:8080/"}, []string{"http://192.168.1.1/"}},
 		{"[2001:db8::1]:443,2001:db8::2,2001:db9::/32,[2001:db8::3]", []string{"https://[2001:db8::1]/", "https://[2001:db8::2]:8443/", "https://[2001:db9::5]/", "https://[2001:db8::3]/"}, []string{"http://[2001:db8::1]/"}},
 		{"::ffff:10.0.0.0/104", []string{"http://10.1.2.3/", "http://[::ffff:10.1.2.3]/"}, []string{"http://11.0.0.1/"}},
+		// Each reading is applied to the whole list; neither takes these.
+		{"intranet.example *", []string{"https://intranet.example/"}, []string{"https://api.meshy.ai/"}},
+		{"intranet.example 10.0.0.0/8", []string{"https://intranet.example/"}, []string{"http://10.1.2.3/"}},
+		{"[intranet.example]", nil, []string{"https://intranet.example/"}},
+		// 0.8 compares ports as numbers, Go as text.
+		{"example.com:08443", []string{"https://example.com:8443/", "https://a.example.com:08443/"}, []string{"https://example.com:8444/", "https://example.com/"}},
+		{"example.com:8443", []string{"https://example.com:08443/"}, []string{"https://example.com:08444/"}},
 		{",, ,", nil, []string{"https://api.meshy.ai/"}},
 	} {
 		s := proxy.FromEnv(env("HTTP_PROXY", "http://p:3128", "NO_PROXY", c.list))

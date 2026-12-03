@@ -142,16 +142,10 @@ func (s Settings) goesDirect(u *url.URL) bool {
 	if host == "localhost" {
 		return true
 	}
-	ip, err := netip.ParseAddr(host)
-	ip = ip.Unmap()
-	if err == nil && ip.IsLoopback() {
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Unmap().IsLoopback() {
 		return true
 	}
-	port := u.Port()
-	if port == "" {
-		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
-	}
-	return s.direct.match(host, port, ip, err == nil)
+	return s.direct.covers(u)
 }
 
 // Transport is a clone of http.DefaultTransport whose requests go through

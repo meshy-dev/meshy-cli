@@ -1857,17 +1857,21 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   scheme, `socks5://` (which Go could use), a path or a query, stops every
   request with 0.8's error, which names the variable and never its value.
 - This machine goes direct: `localhost` in any case, `127.0.0.0/8` and
-  `::1`, IPv4-mapped too. A host also goes direct when either 0.8 or Go's
-  `net/http` would read `NO_PROXY` as covering it, so nothing that went
-  direct under either now goes through the proxy. 0.8 (undici 7) splits the
-  list on commas and white space, takes `.domain` and `*.domain` as
-  `domain`, which covers itself and its subdomains, and compares an IPv6
-  entry with its brackets. Go splits on commas, keeps `.domain` and
-  `*.domain` to the subdomains, and reads IP addresses and CIDR ranges,
-  IPv4-mapped ones included. Both take an optional `:port`, and `*` for
-  every host. Go's matching is ported, not imported (x/net would bring
-  x/text along), and without its IDNA mapping: a domain outside ASCII is
-  listed in `NO_PROXY` as the URL writes it.
+  `::1`, IPv4-mapped too. A host also goes direct when either 0.8's
+  reading of `NO_PROXY` or Go's `net/http` reading covers it. Each reads
+  the whole list by its own rules and only the answers are combined, so
+  nothing that went direct under either now goes through the proxy, and
+  nothing goes direct that neither sent direct.
+  - 0.8 (undici 7) splits on commas and white space, reads `.domain` and
+    `*.domain` as `domain`, which covers itself and its subdomains,
+    compares a `:port` as a number and an IPv6 entry with its brackets,
+    and takes `*` only as the whole value.
+  - Go splits on commas, keeps `.domain` and `*.domain` to the subdomains,
+    reads IP addresses and CIDR ranges (an IPv4-mapped range as IPv4),
+    compares a `:port` as text, and takes any `*` entry.
+  - Go's matching is ported, not imported (x/net would bring x/text
+    along), and without its IDNA mapping: a domain outside ASCII is listed
+    in `NO_PROXY` as the URL writes it.
 - A request that failed at the proxy says so, and nothing reached Meshy: a
   CONNECT answered other than 200 (through `OnProxyConnectResponse`; Go's
   own error is just the status text, "Forbidden", which reads as the API's
