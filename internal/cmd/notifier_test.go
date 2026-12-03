@@ -77,6 +77,7 @@ func TestUpdateNotice(t *testing.T) {
 		"auth status":                        {checked: stale, args: []string{"auth", "status"}, notice: true},
 		"view":                               {checked: stale, args: []string{"view", "missing.glb"}, notice: true},
 		"--dry-run":                          {checked: stale, args: []string{"balance", "get", "--dry-run"}, notice: true},
+		"--dry-run=false":                    {checked: stale, args: []string{"balance", "get", "--dry-run=false"}, notice: true, refresh: true},
 		"an unknown flag":                    {checked: stale, args: []string{"balance", "get", "--nope"}, notice: true},
 		"--no-update-check":                  {checked: stale, args: []string{"balance", "get", "--no-update-check"}},
 		"--no-update-check=true":             {checked: stale, args: []string{"balance", "get", "--no-update-check=true"}},

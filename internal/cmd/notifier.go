@@ -94,12 +94,13 @@ func optsOut(arg string) bool {
 	return strings.HasPrefix(v, "=") && err == nil && on
 }
 
-// sendsNothing reports whether c is a local command or was given --dry-run.
+// sendsNothing reports whether c is a local command or runs as a dry run
+// (--dry-run, not --dry-run=false).
 func sendsNothing(c *cobra.Command) bool {
 	path := strings.Fields(strings.TrimPrefix(c.CommandPath(), rootName))
 	if len(path) > 0 && localCommands[path[0]] {
 		return true
 	}
 	f := c.Flags().Lookup(flagDryRun)
-	return f != nil && f.Changed
+	return f != nil && f.Value.String() == "true"
 }
