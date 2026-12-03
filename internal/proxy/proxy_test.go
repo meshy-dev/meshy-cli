@@ -119,6 +119,11 @@ func TestAnInvalidProxyStopsEveryRequestAndNamesOnlyTheVariable(t *testing.T) {
 		"http://4294967296:3128",
 		"http://0xffffffffffffffffffff:3128",
 		`http://user:a\b@proxy.example:3128`,
+		// A WHATWG URL refuses a % left in a host, an IPv6 zone included,
+		// also once a tab is dropped.
+		"http://user:s3cret@[fe80::1%25en0]:3128",
+		"http://[::\t1%25lo0]:3128",
+		"http://100%25.example:3128",
 	} {
 		s := proxy.FromEnv(env("HTTPS_PROXY", value, "HTTP_PROXY", "http://fine:3128", "NO_PROXY", "*"))
 		for _, u := range []string{"https://api.meshy.ai/x", "http://127.0.0.1:1/x", "http://api.example.com/"} {

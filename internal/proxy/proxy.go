@@ -91,7 +91,10 @@ func parse(value string) (*url.URL, bool) {
 	// one, such as %0A, stays.
 	value = strings.NewReplacer("\t", "", "\r", "", "\n", "").Replace(value)
 	u, err := url.Parse(escape(value))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Opaque != "" || u.Hostname() == "" {
+	// A WHATWG URL refuses a % left in a host once it is decoded, and so an
+	// IPv6 zone (fe80::1%25en0), which Go takes.
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Opaque != "" || u.Hostname() == "" ||
+		strings.Contains(u.Hostname(), "%") {
 		return nil, false
 	}
 	// A WHATWG URL reads a host whose last label is a number as an IPv4
