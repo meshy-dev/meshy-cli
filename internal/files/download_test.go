@@ -342,15 +342,12 @@ func TestDownloadOneFile(t *testing.T) {
 		saved   string
 		warning string
 		magic   []byte
-		meta    string // the sidecar, when not <output's stem>_meta.json
 	}{
-		"the model of the path's format":      {imageTo3DTextured, "car.glb", nil, "car.glb", "", []byte("glTF"), ""},
-		"an alternate format left by -o":      {rig, "hero.fbx", nil, "hero.fbx", "", []byte("Kaydara"), ""},
-		"an image converted as the path asks": {oneImage, "picture.jpg", nil, "picture.jpg", "image_converted", []byte{0xff, 0xd8}, ""},
-		"a format the CLI does not convert":   {oneImage, "picture.webp", nil, "picture.png", "extension_corrected", []byte("\x89PNG"), ""},
-		"an OBJ asked for alone":              {imageTo3DTextured, "car.obj", []string{"model_urls.obj"}, "car.obj", "needs_left_out", []byte("mtllib"), ""},
-		// As 0.8.8 reads it, .png has no extension: the server's is added.
-		"an image path that is only an extension": {oneImage, ".png", nil, ".png.png", "", []byte("\x89PNG"), ".png_meta.json"},
+		"the model of the path's format":      {imageTo3DTextured, "car.glb", nil, "car.glb", "", []byte("glTF")},
+		"an alternate format left by -o":      {rig, "hero.fbx", nil, "hero.fbx", "", []byte("Kaydara")},
+		"an image converted as the path asks": {oneImage, "picture.jpg", nil, "picture.jpg", "image_converted", []byte{0xff, 0xd8}},
+		"a format the CLI does not convert":   {oneImage, "picture.webp", nil, "picture.png", "extension_corrected", []byte("\x89PNG")},
+		"an OBJ asked for alone":              {imageTo3DTextured, "car.obj", []string{"model_urls.obj"}, "car.obj", "needs_left_out", []byte("mtllib")},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -370,11 +367,7 @@ func TestDownloadOneFile(t *testing.T) {
 				t.Errorf("warnings = %v, want %q", warnings, c.warning)
 			}
 			real, _ := filepath.EvalSymlinks(dir)
-			meta := c.meta
-			if meta == "" {
-				meta = strings.TrimSuffix(c.output, filepath.Ext(c.output)) + "_meta.json"
-			}
-			sidecar := filepath.Join(real, meta)
+			sidecar := filepath.Join(real, strings.TrimSuffix(c.output, filepath.Ext(c.output))+"_meta.json")
 			if d.MetadataPath == nil || *d.MetadataPath != sidecar {
 				t.Errorf("metadata_path = %v, want %s", *d.MetadataPath, sidecar)
 			}
@@ -397,18 +390,36 @@ func TestDownloadOneFile(t *testing.T) {
 	}
 }
 
-// A model path that is only an extension names no format, as 0.8.8 reads
-// it, so a model asked for by key is refused before anything is fetched.
-func TestDownloadModelToAPathThatIsOnlyAnExtension(t *testing.T) {
+// A file path whose name is only an extension (.glb) names no format, as
+// Node's path.extname reads it: it is refused before anything is fetched,
+// whatever the task holds.
+func TestDownloadRefusesAPathThatIsOnlyAnExtension(t *testing.T) {
 	h := textured(t)
-	dir := outDir(t)
-	_, _, err := Download(t.Context(), Request{Task: h.task(imageTo3DTextured), Output: filepath.Join(dir, ".glb"), Keys: []string{"model_urls.glb"}})
-	var e *output.Error
-	if !errors.As(err, &e) || e.Code != output.CodeUsage || !strings.Contains(e.Message, "has no extension; give a path ending in .glb") {
-		t.Fatalf("got %v", err)
-	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-		t.Errorf("the directory holds %d entries", len(entries))
+	for name, c := range map[string]struct {
+		task, output string
+		keys         []string
+	}{
+		"a model asked for by key":    {imageTo3DTextured, ".glb", []string{"model_urls.glb"}},
+		"the default selection":       {imageTo3DTextured, ".glb", nil},
+		"an image of a known format":  {`{"id":"t","output":{"thumbnail_url":"https://f.test/o/thumb.png"}}`, ".png", nil},
+		"an image of no known format": {`{"id":"t7","type":"text-to-image","output":{"image_urls":["https://f.test/u/image_0"]}}`, ".png", nil},
+		"a task without files":        {analyze, ".json", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := outDir(t)
+			before := len(h.reqs)
+			_, _, err := Download(t.Context(), Request{Task: h.task(c.task), Output: filepath.Join(dir, c.output), Keys: c.keys})
+			var e *output.Error
+			if !errors.As(err, &e) || e.Code != output.CodeUsage || !strings.Contains(e.Message, "the file name "+c.output+" is only an extension; give a name such as model"+c.output) {
+				t.Fatalf("got %v", err)
+			}
+			if len(h.reqs) != before {
+				t.Errorf("%d file requests", len(h.reqs)-before)
+			}
+			if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+				t.Errorf("the directory holds %d entries", len(entries))
+			}
+		})
 	}
 }
 
@@ -561,6 +572,9 @@ func TestPreflight(t *testing.T) {
 	}
 	if err := Preflight(filepath.Join(t.TempDir(), "out"), dir); codeOf(err) != output.CodeLocalIO {
 		t.Errorf("outside the workspace: %v", err)
+	}
+	if err := Preflight(filepath.Join(dir, ".glb"), ""); codeOf(err) != output.CodeUsage {
+		t.Errorf("a file name that is only an extension: %v", err)
 	}
 }
 

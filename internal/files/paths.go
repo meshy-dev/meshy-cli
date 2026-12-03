@@ -184,6 +184,19 @@ func extOf(name string) string {
 
 func stripExt(p string) string { return strings.TrimSuffix(p, js.Extname(p)) }
 
+// namesAFormat refuses a file path whose name is only a dot and an
+// extension (out/.glb): it has no extension as Node's path.extname reads
+// it, so it names no format. A model or an image of known format could not
+// match it, and an image of unknown format would be saved as .png.png.
+// Download and Preflight both ask, so a create is refused before it is sent.
+func namesAFormat(outputPath string) error {
+	if extOf(outputPath) != "" {
+		return nil
+	}
+	name := filepath.Base(outputPath)
+	return output.Errorf(output.CodeUsage, "-o %s: the file name %s is only an extension; give a name such as model%s, or a directory", outputPath, name, name)
+}
+
 var (
 	plainWord        = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
 	plainWindowsWord = regexp.MustCompile(`^[A-Za-z0-9_./:\\-]+$`)

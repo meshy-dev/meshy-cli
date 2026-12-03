@@ -258,6 +258,11 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 		return nil, nil, pathError("resolve", r.Output, err)
 	}
 	p := &plan{single: LooksLikeFile(r.Output)}
+	if p.single {
+		if err := namesAFormat(r.Output); err != nil {
+			return nil, nil, err
+		}
+	}
 	var warnings []output.Warning
 	if len(assets) == 0 {
 		// A verdict, such as print analyze's, has no files: the task in
@@ -368,12 +373,8 @@ func (r Request) pickOne(taskID, out string, assets, selected []Asset, skipped [
 		// or have its extension corrected.
 		a := selected[0]
 		if a.Format != "" && !imageLike(a) && !sameFormat(a.Format, ext) {
-			asks := "asks for ." + ext
-			if ext == "" {
-				asks = "has no extension"
-			}
-			return Asset{}, output.Errorf(output.CodeUsage, "%s is a .%s file, and %s %s; give a path ending in .%s, or a directory",
-				a.Key, a.Format, r.Output, asks, a.Format)
+			return Asset{}, output.Errorf(output.CodeUsage, "%s is a .%s file, and %s asks for .%s; give a path ending in .%s, or a directory",
+				a.Key, a.Format, r.Output, ext, a.Format)
 		}
 		return a, nil
 	}
@@ -648,6 +649,9 @@ func Preflight(outputPath, workspace string) error {
 	single := LooksLikeFile(outputPath)
 	dir := out
 	if single {
+		if err := namesAFormat(outputPath); err != nil {
+			return err
+		}
 		dir = filepath.Dir(out)
 	}
 	root := workspace
