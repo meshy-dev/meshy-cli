@@ -265,8 +265,9 @@ func pinnedID(e *output.Error, id string) {
 // EnvCredentialNote opens the hint of a request whose outcome is unknown
 // when it was sent with the key in MESHY_API_KEY. The commands the hint
 // prints carry --profile and --api-key-file, not an environment variable:
-// run where MESHY_API_KEY is not the same, the list reads another account
-// and comes back empty. Empty for any other source.
+// run where MESHY_API_KEY is not the same, the list reads another
+// account's tasks, which do not include this one. Empty for any other
+// source.
 func EnvCredentialNote(cred credential.Credential) string {
 	if cred.Source != credential.SourceEnv {
 		return ""
