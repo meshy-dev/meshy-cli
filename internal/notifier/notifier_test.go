@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -216,14 +217,22 @@ func TestRefreshKeepsAVersionCachedWhileItWaited(t *testing.T) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer srv.Close()
+	// Runs before srv.Close, which waits for the handler, also when the
+	// test stops early.
+	release := sync.OnceFunc(func() { close(fail) })
+	defer release()
 	dir := t.TempDir()
 	writeState(t, dir, mainFile, `{"latest_version":"1.0.0","checked_at":1}`)
 	getenv := func(k string) string { return map[string]string{RegistryEnv: srv.URL}[k] }
 	done := make(chan error, 1)
 	go func() { done <- Refresh(t.Context(), getenv, dir, "meshy-cli") }()
-	<-asked
+	select {
+	case <-asked:
+	case err := <-done:
+		t.Fatalf("the refresh ended before it asked the registry: %v", err)
+	}
 	writeState(t, dir, mainFile, `{"latest_version":"1.3.0","checked_at":2}`)
-	close(fail)
+	release()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
