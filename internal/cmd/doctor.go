@@ -17,6 +17,7 @@ import (
 	"github.com/meshy-dev/meshy-cli/internal/auth"
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
+	"github.com/meshy-dev/meshy-cli/internal/files"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 	"github.com/meshy-dev/meshy-cli/internal/version"
 )
@@ -54,21 +55,26 @@ type doctorReport struct {
 	LoginReady *bool         `json:"login_ready"`
 	APIReady   *bool         `json:"api_ready"`
 	Checks     []doctorCheck `json:"checks"`
+	// SavedJSON is the file --save-json wrote; the file holds the report
+	// as it was before this was set.
+	SavedJSON *savedJSON `json:"saved_json"`
 }
 
 func newDoctorCommand() *cobra.Command {
 	var checkAPI bool
+	var saveJSON string
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check this machine's setup: configuration directory, credential, key store and API base",
 		Long: "Check what API commands depend on and say what to fix. Each check is ok, warn, fail or\n" +
 			"skipped, with a fix command where one helps. No check prints a credential.\n\n" +
-			"A check's detail, and the error of a --check-api run, are the failure's own message, as other\n" +
-			"commands print it; fix is the exact command the failure names, and there is none when it names\n" +
-			"none. Without a fix: a login removed or replaced while doctor ran needs only another run of\n" +
-			"doctor; a credentials file that cannot be written must be made writable before anything else;\n" +
-			"and with MESHY_BASE_URL_V2 set, sign in again with it still pointing at the login's site and\n" +
-			"with the same --profile.\n\n" +
+			"When a check fails on a credential or API error, its detail, and the error of a --check-api\n" +
+			"run, are that error's message as other commands print it, and the credential and api checks\n" +
+			"give as fix only the exact command the error names. Without a fix: a login removed or replaced\n" +
+			"while doctor ran needs only another run of doctor; a credentials file that cannot be written\n" +
+			"must be made writable before anything else; and a new login goes to the same --profile on the\n" +
+			"login's own site: for a production login, unset MESHY_BASE_URL_V2 and pass --region; for any\n" +
+			"other site, keep MESHY_BASE_URL_V2 pointing at it.\n\n" +
 			"Without --check-api, doctor sends no request and exits 0 whatever it finds; it opens the\n" +
 			"stored login (as auth status does) to check its key, and creates and removes a temporary\n" +
 			"file to check that the configuration directory is writable.\n\n" +
@@ -78,13 +84,21 @@ func newDoctorCommand() *cobra.Command {
 			"get does, which is free (api_ready): that read refreshes an expired login, which calls the\n" +
 			"token endpoint, and retries a failed GET as any command does. It then exits as meshy balance\n" +
 			"get would: 3 when the credential is refused or there is none, 7 on a network error, and any\n" +
-			"other failure's own code.",
-		Example: "  meshy doctor\n  meshy doctor --check-api --format json",
+			"other failure's own code.\n\n" +
+			"--save-json <file> also saves the report, never over an existing file and inside --workspace\n" +
+			"when it is set, also when --check-api fails; a failed save is the run's error. Installed\n" +
+			"slicers are checked by meshy slicer detect (0.8's --check-slicers).",
+		Example: "  meshy doctor\n  meshy doctor --check-api --format json\n  meshy doctor --save-json doctor.json",
 		Args:    cobra.NoArgs,
 	}
 	cmd.Flags().BoolVar(&checkAPI, "check-api", false, "also read the OAuth metadata and the balance, as meshy balance get does (free)")
+	cmd.Flags().StringVar(&saveJSON, "save-json", "", "also save the report as JSON to this file (never overwrites)")
 	cmd.RunE = RunE(func(ctx context.Context, inv *Invocation, _ []string) (any, []output.Warning, error) {
-		return runDoctor(ctx, inv, checkAPI)
+		res, warnings, err := runDoctor(ctx, inv, checkAPI)
+		if saveJSON == "" {
+			return res, warnings, err
+		}
+		return saveReport(saveJSON, inv.Globals.Workspace, res, warnings, err)
 	})
 	return cmd
 }
@@ -143,6 +157,33 @@ func doctorFailed(err error, rep *doctorReport) (any, []output.Warning, error) {
 	e := *output.Classify(err)
 	e.Result = rep
 	return nil, nil, &e
+}
+
+// saveReport saves with --save-json the report of a run: its result, or
+// the result of the error a --check-api run failed with. As inspect faces
+// does, it never writes over an existing file, and only inside --workspace
+// when it is set. A failed save is the run's error, with the report as its
+// result.
+func saveReport(target, workspace string, res any, warnings []output.Warning, runErr error) (any, []output.Warning, error) {
+	rep, _ := res.(*doctorReport)
+	if e, ok := errors.AsType[*output.Error](runErr); ok && rep == nil {
+		rep, _ = e.Result.(*doctorReport)
+	}
+	if rep == nil {
+		return res, warnings, runErr
+	}
+	body, err := json.Marshal(rep)
+	if err != nil {
+		return nil, warnings, err
+	}
+	path, n, err := files.SaveJSON(target, workspace, body, "--save-json target")
+	if err != nil {
+		e := *output.Classify(err)
+		e.Result = rep
+		return nil, warnings, &e
+	}
+	rep.SavedJSON = &savedJSON{Path: path, Bytes: n}
+	return res, warnings, runErr
 }
 
 // errorText is an error's message and its hint.

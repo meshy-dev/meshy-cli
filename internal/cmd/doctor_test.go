@@ -2,11 +2,13 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -555,5 +557,60 @@ func TestDoctorNamesWhatChoseTheAPIBase(t *testing.T) {
 			}
 			expect(t, checks(t, env), "base_url", "ok", c.want)
 		})
+	}
+}
+
+// --save-json saves the report the run returns, also when --check-api
+// fails, never over an existing file and never outside --workspace.
+func TestDoctorSavesTheReport(t *testing.T) {
+	e, _ := oauthEnv(t)
+	ws, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := filepath.Join(ws, "runs", "doctor.json") // runs/ does not exist yet
+	r, env := doctor(t, e, "--save-json", saved, "--workspace", ws)
+	if r.code != 0 || field(env, "result.saved_json.path") != saved {
+		t.Fatalf("exit %d\n%s", r.code, r.stdout)
+	}
+	b, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file map[string]any
+	if err := json.Unmarshal(b, &file); err != nil || !strings.HasPrefix(string(b), "{\n  \"cli\": ") {
+		t.Fatalf("saved %q: %v", b, err)
+	}
+	if !reflect.DeepEqual(file["checks"], result(env)["checks"]) || field(env, "result.saved_json.bytes") != float64(len(b)) {
+		t.Errorf("saved %s\nreport %s", b, r.stdout)
+	}
+
+	// Never over an existing file: the save is the error, the report its result.
+	r, env = doctor(t, e, "--save-json", saved)
+	if r.code != 11 || field(env, "error.code") != "local_io" || field(env, "error.recovery.action") != "choose_path" {
+		t.Errorf("existing file: exit %d\n%s", r.code, r.stdout)
+	}
+	checks(t, env)
+	if again, _ := os.ReadFile(saved); string(again) != string(b) {
+		t.Errorf("the existing file changed:\n%s", again)
+	}
+
+	// Never outside --workspace.
+	outside := filepath.Join(t.TempDir(), "doctor.json")
+	if r, _ := doctor(t, e, "--save-json", outside, "--workspace", ws); r.code != 11 {
+		t.Errorf("outside the workspace: exit %d\n%s", r.code, r.stdout)
+	}
+	if _, err := os.Stat(outside); !os.IsNotExist(err) {
+		t.Errorf("a file was written outside the workspace: %v", err)
+	}
+
+	// A --check-api run that fails is saved too, and keeps its own code.
+	failed := filepath.Join(ws, "failed.json")
+	r, env = doctor(t, e, "--check-api", "--api-key-file", filepath.Join(t.TempDir(), "gone.env"), "--save-json", failed)
+	if r.code != 2 || field(env, "error.code") != "usage" || field(env, "result.saved_json.path") != failed {
+		t.Errorf("failed --check-api: exit %d\n%s", r.code, r.stdout)
+	}
+	if b, err := os.ReadFile(failed); err != nil || !strings.Contains(string(b), `"api_ready": false`) {
+		t.Errorf("saved %q: %v", b, err)
 	}
 }
