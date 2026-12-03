@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/meshy-dev/meshy-cli/internal/auth"
 	"github.com/meshy-dev/meshy-cli/internal/auth/oauthtest"
@@ -70,8 +71,9 @@ func TestDoctorSendsNothingWithoutCheckAPI(t *testing.T) {
 	expect(t, cs, "workspace", "skipped", "--workspace not given")
 	expect(t, cs, "oauth", "skipped", "--check-api")
 	expect(t, cs, "api", "skipped", "--check-api")
-	if cs["credential"]["fix"] != "meshy auth login" {
-		t.Errorf("credential fix %v", cs["credential"]["fix"])
+	// No error names a profile to sign in to, so there is no fix.
+	if fix, ok := cs["credential"]["fix"]; ok {
+		t.Errorf("credential fix %v, want none", fix)
 	}
 	res := result(env)
 	if v, ok := res["login_ready"]; !ok || v != nil {
@@ -82,6 +84,10 @@ func TestDoctorSendsNothingWithoutCheckAPI(t *testing.T) {
 	}
 	if _, err := os.Stat(e["MESHY_CONFIG_DIR"]); !os.IsNotExist(err) {
 		t.Errorf("the configuration directory: %v, want it not created", err)
+	}
+	// The probe of the parent leaves nothing behind.
+	if ents, err := os.ReadDir(filepath.Dir(e["MESHY_CONFIG_DIR"])); err != nil || len(ents) != 0 {
+		t.Errorf("the parent holds %v (%v), want nothing", ents, err)
 	}
 }
 
@@ -277,7 +283,7 @@ func TestDoctorReportsWhatIsBroken(t *testing.T) {
 			t.Fatalf("exit %d\n%s", r.code, r.stdout)
 		}
 		cs := checks(t, env)
-		expect(t, cs, "key_store", "warn", "in plain text, in the credentials.json a release before 0.8 wrote")
+		expect(t, cs, "key_store", "warn", "in plain text, in the credentials file a release before 0.8 wrote")
 		if cs["key_store"]["fix"] != "meshy auth login --region global" {
 			t.Errorf("key_store fix %v", cs["key_store"]["fix"])
 		}
@@ -303,12 +309,13 @@ func TestDoctorReportsWhatIsBroken(t *testing.T) {
 			t.Errorf("key_store fix %v, want none", fix)
 		}
 	})
-	t.Run("a --profile whose stored key is the placeholder", func(t *testing.T) {
+	t.Run("an active profile whose stored key is the placeholder", func(t *testing.T) {
 		e := newAuthEnv(t)
+		// SaveProfile makes work the active profile, as auth use does.
 		if _, err := e.store(t).SaveProfile(t.Context(), "work", auth.Profile{Kind: auth.KindAPIKey, APIKey: "YOUR_MESHY_API_KEY_HERE"}); err != nil {
 			t.Fatal(err)
 		}
-		r, env := doctor(t, e, "--profile", "work")
+		r, env := doctor(t, e)
 		if r.code != 0 {
 			t.Fatalf("exit %d\n%s", r.code, r.stdout)
 		}
@@ -341,6 +348,21 @@ func TestDoctorReportsWhatIsBroken(t *testing.T) {
 		}
 		expect(t, checks(t, env), "config_dir", "fail", "is not writable")
 	})
+	t.Run("a configuration directory that cannot be created", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("permission bits stop neither Windows nor root")
+		}
+		e := newAuthEnv(t)
+		ro := filepath.Join(t.TempDir(), "ro")
+		os.Mkdir(ro, 0o555)
+		t.Cleanup(func() { os.Chmod(ro, 0o755) })
+		e["MESHY_CONFIG_DIR"] = filepath.Join(ro, "a", "meshy")
+		r, env := doctor(t, e)
+		if r.code != 0 {
+			t.Fatalf("exit %d\n%s", r.code, r.stdout)
+		}
+		expect(t, checks(t, env), "config_dir", "fail", "meshy auth login cannot create it: "+ro+" is not writable")
+	})
 	t.Run("a workspace that does not exist", func(t *testing.T) {
 		e := newAuthEnv(t)
 		r, env := doctor(t, e, "--workspace", filepath.Join(t.TempDir(), "nope"))
@@ -360,6 +382,37 @@ func TestDoctorReportsWhatIsBroken(t *testing.T) {
 		expect(t, cs, "base_url", "fail", "")
 		expect(t, cs, "credential", "skipped", "see base_url")
 	})
+}
+
+// --check-api reads the balance as balance get does: a stored login due for
+// a refresh is refreshed once, and the new tokens are stored.
+func TestDoctorCheckAPIRefreshesALogin(t *testing.T) {
+	e, srv := oauthEnv(t)
+	dueLogin(t, e, srv)
+	store := e.store(t)
+	before, err := store.Secrets(t.Context(), e.profile(t, "default"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, env := doctor(t, e, "--check-api")
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	expect(t, checks(t, env), "api", "ok", "GET /v2/balance answered: 100 credits")
+	if refreshes, _, _, _, calls := srv.Counts(); refreshes != 1 || calls != 1 {
+		t.Errorf("%d refreshes, %d API calls; want 1, 1", refreshes, calls)
+	}
+	p := e.profile(t, "default")
+	after, err := store.Secrets(t.Context(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if now := srv.Logins()[0]; after.AccessToken != now.AccessToken || after.RefreshToken != now.RefreshToken || after.AccessToken == before.AccessToken {
+		t.Errorf("stored tokens are not the refreshed ones")
+	}
+	if p.ExpiresAt <= time.Now().UnixMilli()+10*time.Minute.Milliseconds() {
+		t.Errorf("stored expiry %d is not the new one", p.ExpiresAt)
+	}
 }
 
 // Without --check-api, a stored login due for a refresh is not refreshed:

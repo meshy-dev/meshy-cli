@@ -77,7 +77,8 @@ func newDoctorCommand() *cobra.Command {
 			"other site, keep MESHY_BASE_URL_V2 pointing at it.\n\n" +
 			"Without --check-api, doctor sends no request and exits 0 whatever it finds; it opens the\n" +
 			"stored login (as auth status does) to check its key, and creates and removes a temporary\n" +
-			"file to check that the configuration directory is writable.\n\n" +
+			"file to check that the configuration directory, or the directory a login would create it in,\n" +
+			"is writable.\n\n" +
 			"--check-api also reads the API's OAuth metadata (login_ready: it is valid and names the device\n" +
 			"and token endpoints meshy auth login uses; this check does not call them, as a device request\n" +
 			"would start a login) and reads the balance with the credential in effect, as meshy balance\n" +
@@ -228,7 +229,20 @@ func configDirCheck(inv *Invocation) doctorCheck {
 	st, err := os.Stat(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		c.Status, c.Detail = checkOK, dir+" does not exist yet; meshy auth login creates it"
+		// doctor does not create it; a login does, inside its nearest
+		// existing parent, which must take a new file.
+		parent := filepath.Dir(dir)
+		for {
+			if _, err := os.Stat(parent); !errors.Is(err, fs.ErrNotExist) || filepath.Dir(parent) == parent {
+				break
+			}
+			parent = filepath.Dir(parent)
+		}
+		if err := writable(parent); err != nil {
+			c.Status, c.Detail = checkFail, fmt.Sprintf("%s does not exist yet, and meshy auth login cannot create it: %s is not writable: %v", dir, parent, err)
+		} else {
+			c.Status, c.Detail = checkOK, dir+" does not exist yet; meshy auth login creates it"
+		}
 	case err != nil:
 		c.Status, c.Detail = checkFail, err.Error()
 	case !st.IsDir():
@@ -275,13 +289,10 @@ func credentialCheck(ctx context.Context, inv *Invocation, site *auth.Site) doct
 	if err != nil {
 		// AuthRequired is the error of no usable credential (no active
 		// login, or a stored placeholder key), as opposed to one that is
-		// there and cannot be used. A bare login writes the default
-		// profile, so it is the fix only when --profile names no other.
+		// there and cannot be used. It names no profile, so there is no
+		// fix: a login guessed here could replace a working one.
 		if e := output.Classify(err); e.Code == output.CodeAuth && e.Message == auth.AuthRequired().Message {
 			c.Status, c.Detail = checkWarn, "no credential: API commands need a login or an API key (MESHY_API_KEY, --api-key-file)"
-			if inv.Globals.Profile == "" {
-				c.Fix = "meshy auth login"
-			}
 			return c
 		}
 		c.Status, c.Detail, c.Fix = checkFail, errorText(err), loginFix(err)
@@ -338,10 +349,10 @@ func keyStoreCheck(ctx context.Context, inv *Invocation, site *auth.Site) doctor
 	relogin, hint := r.Relogin(site.BaseURL, name, p)
 	switch {
 	case p.APIKey != "" || p.AccessToken != "" || p.RefreshToken != "":
-		// Only the credentials.json of a release before 0.8, read while
+		// Only the credentials file of a release before 0.8, read while
 		// the v2 file does not exist, holds secrets in the clear.
 		c.Status, c.Detail, c.Fix = checkWarn,
-			fmt.Sprintf("the stored login %q is in plain text, in the credentials.json a release before 0.8 wrote; sign in again to move it, encrypted, to %s", name, store.Path), relogin
+			fmt.Sprintf("the stored login %q is in plain text, in the credentials file a release before 0.8 wrote; sign in again to move it, encrypted, to %s", name, store.Path), relogin
 		if relogin == "" {
 			c.Detail += ". " + hint
 		}
