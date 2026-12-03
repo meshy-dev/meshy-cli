@@ -27,6 +27,26 @@ func TestLooksLikeFile(t *testing.T) {
 	}
 }
 
+// extOf and stripExt read the extension as Node's path.extname, as 0.8.8's
+// download and file input did.
+func TestExtOfAndStripExt(t *testing.T) {
+	for name, want := range map[string][2]string{
+		"car.glb":      {"glb", "car"},
+		"Car.GLB":      {"glb", "Car"},
+		".glb":         {"", ".glb"},
+		"..glb":        {"glb", "."},
+		"a.tar.gz":     {"gz", "a.tar"},
+		"report":       {"", "report"},
+		"x.toolongext": {"", "x"},
+		"x.p-g":        {"", "x"},
+		"out/.png":     {"", "out/.png"},
+	} {
+		if got := [2]string{extOf(name), stripExt(name)}; got != want {
+			t.Errorf("%q: extOf, stripExt = %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestShellWord(t *testing.T) {
 	type pair struct{ in, posix, windows string }
 	cases := []pair{

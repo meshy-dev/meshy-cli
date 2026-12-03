@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/meshy-dev/meshy-cli/internal/js"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
@@ -165,9 +166,11 @@ func safeName(s, fallback string) string {
 }
 
 // extOf is the lowercase extension of a file name without the dot, or ""
-// when it has none of 1 to 8 letters or digits.
+// when it has none of 1 to 8 letters or digits. The extension is Node's
+// path.extname, as in 0.8.8: a name that is only a dot and an extension
+// (.png) has none.
 func extOf(name string) string {
-	e := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
+	e := strings.ToLower(strings.TrimPrefix(js.Extname(name), "."))
 	for _, r := range e {
 		if (r < 'a' || r > 'z') && (r < '0' || r > '9') {
 			return ""
@@ -179,7 +182,7 @@ func extOf(name string) string {
 	return e
 }
 
-func stripExt(p string) string { return strings.TrimSuffix(p, filepath.Ext(p)) }
+func stripExt(p string) string { return strings.TrimSuffix(p, js.Extname(p)) }
 
 var (
 	plainWord        = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)

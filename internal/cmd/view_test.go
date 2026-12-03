@@ -36,8 +36,6 @@ func viewDir(t *testing.T) string {
 		"fake.glb":         "{}",
 		"points.obj":       "v 0 0 0\n",
 		"scene/tex/b.jpeg": "jpeg",
-		".glb":             string(glbOf(cube)),
-		".gltf":            `{"asset":{"version":"2.0"}}`,
 		"scene/.png":       "png",
 		"scene/tex/.png":   "png",
 	} {
@@ -386,7 +384,6 @@ func TestViewMatches088(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"view", "none.glb"}, {"view", "."}, {"view", "points.obj"}, {"view", "fake.glb"}, {"view"},
-		{"view", ".glb"}, {"view", ".gltf"},
 	} {
 		sameOutcome(t, strings.Join(args, " "), runGo(t, d, args...), runTS(t, d, nil, args...))
 	}

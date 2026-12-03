@@ -368,8 +368,12 @@ func (r Request) pickOne(taskID, out string, assets, selected []Asset, skipped [
 		// or have its extension corrected.
 		a := selected[0]
 		if a.Format != "" && !imageLike(a) && !sameFormat(a.Format, ext) {
-			return Asset{}, output.Errorf(output.CodeUsage, "%s is a .%s file, and %s asks for .%s; give a path ending in .%s, or a directory",
-				a.Key, a.Format, r.Output, ext, a.Format)
+			asks := "asks for ." + ext
+			if ext == "" {
+				asks = "has no extension"
+			}
+			return Asset{}, output.Errorf(output.CodeUsage, "%s is a .%s file, and %s %s; give a path ending in .%s, or a directory",
+				a.Key, a.Format, r.Output, asks, a.Format)
 		}
 		return a, nil
 	}
