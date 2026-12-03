@@ -111,6 +111,8 @@ func parse(value string) (*url.URL, bool) {
 	}
 	if password, _ := u.User.Password(); !utf8.ValidString(u.User.Username()) || !utf8.ValidString(password) {
 		return nil, false
+	} else if u.User.Username() == "" || password == "" {
+		u.User = nil // undici sent credentials only with both a user and a password
 	}
 	if p := u.Port(); p != "" {
 		if n, err := strconv.Atoi(p); err != nil || n > 65535 {

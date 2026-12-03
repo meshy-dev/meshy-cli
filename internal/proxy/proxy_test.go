@@ -164,7 +164,9 @@ func TestValidProxyValues(t *testing.T) {
 			t.Errorf("%q: via %q (%v), want %q", value, got, err, want)
 		}
 	}
-	// The user and password reach the proxy as typed, as 0.8 sent them.
+	// The user and password the proxy gets, as 0.8 sent them: characters as
+	// typed, escapes decoded, literal tabs and line breaks dropped; nothing
+	// unless both are given.
 	for value, want := range map[string]string{
 		"http://user:demo[42]@proxy:3128":            "user:demo[42]",
 		"http://user:demo word@proxy:3128":           "user:demo word",
@@ -175,14 +177,24 @@ func TestValidProxyValues(t *testing.T) {
 		"http://user:contraseña@proxy:3128":          "user:contraseña",
 		"http://us\ter:demo\r\nword@proxy:3128":      "user:demoword",
 		"http://user:pa%0A%09ss@proxy:3128":          "user:pa\n\tss",
+		"http://user@proxy:3128":                     "",
+		"http://user:@proxy:3128":                    "",
+		"http://:fixture@proxy:3128":                 "",
+		"http://:@proxy:3128":                        "",
+		"http://us\ner:\n@proxy:31\n28":              "",
 	} {
 		p, err := proxy.FromEnv(env("HTTPS_PROXY", value)).Proxy(&url.URL{Scheme: "https", Host: "api.example.com"})
 		if err != nil || p == nil || p.Host != "proxy:3128" {
 			t.Errorf("%q: proxy %v (%v)", value, p, err)
 			continue
 		}
-		if password, _ := p.User.Password(); p.User.Username()+":"+password != want {
-			t.Errorf("%q: credentials %q:%q, want %q", value, p.User.Username(), password, want)
+		got := "" // no credentials
+		if p.User != nil {
+			password, _ := p.User.Password()
+			got = p.User.Username() + ":" + password
+		}
+		if got != want {
+			t.Errorf("%q: credentials %q, want %q", value, got, want)
 		}
 	}
 }
