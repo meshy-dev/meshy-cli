@@ -15,6 +15,7 @@ import (
 
 	"github.com/meshy-dev/meshy-cli/internal/auth"
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
+	"github.com/meshy-dev/meshy-cli/internal/notifier"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 	"github.com/meshy-dev/meshy-cli/internal/version"
 )
@@ -38,6 +39,8 @@ type Globals struct {
 	Workspace string
 	// Debug logs request and decision details to stderr.
 	Debug bool
+	// NoUpdateCheck turns off the notice of a newer release and its check.
+	NoUpdateCheck bool
 }
 
 // Options are the process-level inputs of one run.
@@ -50,6 +53,9 @@ type Options struct {
 	// StderrIsTerminal is whether a person is likely watching: auth login
 	// then opens its link in a browser.
 	StderrIsTerminal bool
+	// StdinIsTerminal, with the other two, is a person at a terminal: the
+	// notice of a newer release is for them alone.
+	StdinIsTerminal bool
 }
 
 // Invocation is what a running command can read about its run.
@@ -66,6 +72,8 @@ type Invocation struct {
 
 	stdoutIsTerminal bool
 	stderrIsTerminal bool
+	stdinIsTerminal  bool
+	args             []string
 	auth             *auth.Resolver
 	// started is set once a command's action runs; an untyped error before
 	// that came from parsing the command line.
@@ -132,6 +140,14 @@ func Execute(ctx context.Context, o Options) int {
 }
 
 func execute(ctx context.Context, o Options, extra ...*cobra.Command) int {
+	if len(o.Args) == 2 && o.Args[0] == notifier.RefreshCommand {
+		// The child a run starts to refresh the update cache: no envelope,
+		// and nothing printed (it has no streams).
+		if dir, err := auth.ConfigDir(o.Getenv); err == nil {
+			_ = notifier.Refresh(ctx, o.Getenv, dir, o.Args[1])
+		}
+		return output.ExitOK
+	}
 	inv := &Invocation{
 		Log:              newLogger(o.Stderr, slog.LevelWarn),
 		Stdout:           o.Stdout,
@@ -139,16 +155,20 @@ func execute(ctx context.Context, o Options, extra ...*cobra.Command) int {
 		Getenv:           o.Getenv,
 		stdoutIsTerminal: o.StdoutIsTerminal,
 		stderrIsTerminal: o.StderrIsTerminal,
+		stdinIsTerminal:  o.StdinIsTerminal,
+		args:             o.Args,
 	}
 	root := newRoot(inv, extra...)
 	root.SetArgs(o.Args)
 	root.SetOut(o.Stdout)
 	root.SetErr(o.Stderr)
 	found, err := root.ExecuteContextC(context.WithValue(ctx, invocationKey{}, inv))
-	if err == nil {
-		return output.ExitOK
+	code := output.ExitOK
+	if err != nil {
+		code = inv.fail(found, err)
 	}
-	return inv.fail(found, err)
+	inv.noticeUpdate(found, err != nil)
+	return code
 }
 
 func newRoot(inv *Invocation, extra ...*cobra.Command) *cobra.Command {
@@ -174,6 +194,7 @@ func newRoot(inv *Invocation, extra ...*cobra.Command) *cobra.Command {
 	g.StringVar(&inv.Globals.Format, "format", "", "output format: json, pretty or ndjson (default: pretty on a terminal, json otherwise)")
 	g.StringVar(&inv.Globals.Workspace, "workspace", "", "confine the files commands write as output to this directory (the configuration directory, with credentials and the operations journal, is not affected)")
 	g.BoolVar(&inv.Globals.Debug, "debug", false, "log debug details to stderr")
+	g.BoolVar(&inv.Globals.NoUpdateCheck, "no-update-check", false, "do not check npm for a newer release, or say there is one (also "+notifier.OptOutEnv+"=1)")
 
 	for _, c := range extra {
 		root.AddCommand(c)

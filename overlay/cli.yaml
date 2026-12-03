@@ -16,6 +16,7 @@ cli_flags:
   - name: format
   - name: workspace
   - name: debug
+  - name: no-update-check
   # On generated commands.
   - name: dry-run
   - name: operation-id
