@@ -89,8 +89,9 @@ var (
 )
 
 // makeOutput is, as a task object for files.PreflightTask, what the last
-// task of every route is sure to bring: the GLB it asks for and the primary
-// preview. -o is checked against it before the first create.
+// task of every route normally brings: the GLB it asks for and the primary
+// preview, which the API may leave out. -o is checked against both before
+// the first create; -o x.png saves the preview only if the task has one.
 var makeOutput = json.RawMessage(`{"id":"new","output":{"model_urls":{"glb":"https://files.invalid/model.glb"},"thumbnail_url":"https://files.invalid/thumbnail.png"}}`)
 
 // planMake reads the argument as a prompt or an image. An argument shaped
