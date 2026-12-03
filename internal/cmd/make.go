@@ -70,11 +70,12 @@ var (
 // the create; -o x.png saves the preview only if the task has one.
 var makeOutput = json.RawMessage(`{"id":"new","output":{"model_urls":{"glb":"https://files.invalid/model.glb"},"thumbnail_url":"https://files.invalid/thumbnail.png"}}`)
 
-// planMake reads the argument as a prompt or an image. A file that exists
-// is the image, whatever its name (one that is not an image is refused
-// before the create). An argument shaped like a path that names no file is
-// refused rather than sent as a prompt: generating "./cat.png" as text
-// would spend credits on a typo.
+// planMake reads the argument as a prompt or an image. An argument that
+// names a file, exactly as given (spaces included), is that image, whatever
+// its name (one that is not an image is refused before the create). An
+// argument shaped like a path that names no file is refused rather than
+// sent as a prompt: generating "./cat.png" as text would spend credits on a
+// typo.
 func planMake(input string) (makePlan, error) {
 	value := strings.TrimSpace(input)
 	lower := strings.ToLower(value)
@@ -86,8 +87,8 @@ func planMake(input string) (makePlan, error) {
 	case strings.HasPrefix(lower, "http://"), strings.HasPrefix(lower, "https://"):
 		return imagePlan(value), nil
 	}
-	if st, err := os.Stat(value); err == nil && st.Mode().IsRegular() {
-		return imagePlan(value), nil
+	if st, err := os.Stat(input); err == nil && st.Mode().IsRegular() {
+		return imagePlan(input), nil
 	}
 	if pathPrefix.MatchString(value) || imageExtension.MatchString(value) {
 		return makePlan{}, output.Errorf(output.CodeUsage,
