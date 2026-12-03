@@ -115,32 +115,29 @@ is and never refreshed or stored), `DSH_MESHY_REGION` (its site),
 
 ## One model, one command
 
-`make` chains the documented flows so a caller who wants a model does not have
-to pick an endpoint and carry task ids between steps:
+`make` runs the documented flow as one task, so a caller who wants a model does
+not have to pick an endpoint:
 
 ```bash
-meshy make "a red sports car" -o car.glb   # text-to-3d preview → refine
-meshy make ./cat.png -o out/cat/           # image-to-3d, textured
+meshy make "a red sports car" -o car.glb   # one textured text-to-3d task
+meshy make ./cat.png -o out/cat/           # one textured image-to-3d task
 ```
 
-The input decides the chain: a prompt runs the two-stage text flow, an image
-runs the single textured `image-to-3d` task. There is no third judgement — no
-route picked by inspecting the input, no image step inserted ahead of a prompt,
-no pause between stages. Those are opinions, and a CLI that acts on its own
-opinions spends someone else's credits. Compose anything else from the resource
-commands below.
+The input decides the route: a prompt runs `text-to-3d` in one call, an image
+runs `image-to-3d`, both with 4K PBR textures and a GLB. There is no other
+judgement — no route picked from what the prompt or the image shows, no image
+step inserted ahead of a prompt. Those are opinions, and a CLI that acts on its
+own opinions spends someone else's credits. Compose anything else from the
+resource commands below.
 
 ```bash
-meshy make "a red sports car" --dry-run            # the steps and the estimate, no spend, no network
+meshy make "a red sports car" --dry-run            # the request and the estimate, nothing sent
 meshy make "a red sports car" --max-credits 25     # refuse to start when over budget
-meshy make "a red sports car" --async              # submit step 1 (one POST), return its id + pending_steps
-meshy make "a red sports car" --stop-after-first   # wait for step 1, then return the resume command
 ```
 
-All guards run before the first task is created. If a later step fails, the
-error carries the finished step's task id and the command that resumes from it —
-running that beats starting over, which would pay for the finished step twice.
-`--async` and `--stop-after-first` are mutually exclusive.
+All guards run before the task is created. If the wait ends early, the task
+keeps running and the result's `next` commands wait for it; running `make`
+again creates a new task and pays again.
 
 ## At a glance
 
