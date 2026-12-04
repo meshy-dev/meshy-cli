@@ -590,10 +590,11 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 			e.Retryable, e.Recovery = false, &output.Recovery{Action: "wait", Command: wait}
 			e.Hint = fmt.Sprintf("Run: %s  (running the create again could create another task)", wait)
 		case errors.Is(err, auth.ErrLoginChanged):
-			// The one failure after an accepted create without
-			// result.next: run as they are, its commands read the task as
-			// the account another run would use, whose answer (404) reads
-			// as "no such task" to a caller that might create it again.
+			// No result.next here, though the task may still be running
+			// (an exception to D-034): run as they are, its commands read
+			// the task as the account another run would use, whose answer
+			// (404) reads as "no such task" to a caller that might create
+			// it again.
 			e.Hint = fmt.Sprintf("Task %s belongs to the account this command started with: signed in as that account, run: %s", id, wait)
 			next = nil
 		}
