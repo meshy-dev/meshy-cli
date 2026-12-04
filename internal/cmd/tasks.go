@@ -582,6 +582,7 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 		// again: it waits for it instead. A login that may be another
 		// account's cannot wait for it: the task is the first account's.
 		wait := waitCommand(inv, src, id, save)
+		next := nextWith(inv, src, id, save)
 		e := output.Classify(err)
 		e.Message += fmt.Sprintf(" (task %s was created and keeps running; `%s` waits for it)", id, wait)
 		switch {
@@ -589,9 +590,14 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 			e.Retryable, e.Recovery = false, &output.Recovery{Action: "wait", Command: wait}
 			e.Hint = fmt.Sprintf("Run: %s  (running the create again could create another task)", wait)
 		case errors.Is(err, auth.ErrLoginChanged):
+			// The one failure after an accepted create without
+			// result.next: run as they are, its commands read the task as
+			// the account another run would use, whose answer (404) reads
+			// as "no such task" to a caller that might create it again.
 			e.Hint = fmt.Sprintf("Task %s belongs to the account this command started with: signed in as that account, run: %s", id, wait)
+			next = nil
 		}
-		e.Result = &waitResult{TaskID: id, Submission: &sub, Next: nextWith(inv, src, id, save)}
+		e.Result = &waitResult{TaskID: id, Submission: &sub, Next: next}
 		e.Warnings = append(warnings, e.Warnings...)
 		return nil, nil, e
 	}

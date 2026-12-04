@@ -341,6 +341,12 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 			if field(env, "result.task_id") != taskID || field(env, "result.submission.state") != "accepted" {
 				t.Errorf("result %v, want the created task", field(env, "result"))
 			}
+			// The commands that read the task on, only where they run as
+			// the account that created it.
+			withNext := c.want.action == "wait"
+			if (field(env, "result.next") != nil) != withNext || (withNext && field(env, "result.next.wait") != c.want.command) {
+				t.Errorf("result.next %v, want it only with the wait recovery", field(env, "result.next"))
+			}
 			if strings.Contains(r.stderr, "Run the command again") {
 				t.Errorf("stderr %q says to run the create again", r.stderr)
 			}
