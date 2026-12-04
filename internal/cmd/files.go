@@ -24,7 +24,7 @@ import (
 // parameter takes the name.
 const flagOutput = "output"
 
-const outputUsage = "save the task's files once it SUCCEEDED: in this directory, with a meta.json sidecar, or, for a path ending in an extension (car.glb), the one file of that format; run one download at a time into a directory, and leave it and --workspace in place while it runs; saving fails, with nothing saved, when the API sent no link to the task's files"
+const outputUsage = "save the task's files once it SUCCEEDED: in this directory, with a meta.json sidecar, or, for a path ending in an extension (car.glb), the one file of that format; run one download at a time into a directory, and leave it and --workspace in place while it runs; saving fails, with nothing saved, when the API sent no link to the task's files, unless the path names one it did link, such as a .png for the preview"
 
 // assetClient fetches task files; nil is a client without any credential.
 // Tests replace it.

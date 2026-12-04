@@ -98,6 +98,24 @@ func TestDownloadRefusesWithheldLinks(t *testing.T) {
 	}
 }
 
+// A path the download refuses stays a path error on a task whose links
+// were left out, whether the selection found the preview or not.
+func TestWithheldLinksKeepPathErrors(t *testing.T) {
+	const task = `{"id":"t1","output":{"model_urls":{},"thumbnail_url":"https://f.test/p.png"}}`
+	for _, r := range []Request{
+		{Output: "p.png"},
+		{Output: "out", Keys: []string{"thumbnail_url"}},
+		{Output: "out"},
+	} {
+		outside := t.TempDir()
+		r.Task, r.Output, r.Workspace, r.Client = json.RawMessage(task), filepath.Join(outside, r.Output), t.TempDir(), refusingClient(t)
+		_, _, err := Download(t.Context(), r)
+		if e, ok := errors.AsType[*output.Error](err); !ok || e.Code != output.CodeLocalIO || errors.Is(err, ErrLinksWithheld) {
+			t.Errorf("%+v outside the workspace: %#v", r, err)
+		}
+	}
+}
+
 // The preview of a task whose other links were left out is still saved
 // when it is asked for by name or by a file path.
 func TestDownloadSavesAPreviewAskedFor(t *testing.T) {

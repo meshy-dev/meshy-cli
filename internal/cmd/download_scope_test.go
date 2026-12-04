@@ -100,8 +100,10 @@ func TestLoginAsksForTheDownloadScope(t *testing.T) {
 }
 
 // A task whose file links the API left out is refused, with nothing saved,
-// however its files are asked for; the error says why when the credential
-// the task was read with tells.
+// when its files are asked for in a directory, with or without --all, or by
+// the name or path of a file left out (a preview asked for so is saved, see
+// TestDownloadSavesAPreviewAskedFor); the error says why when the
+// credential the task was read with tells.
 func TestDownloadOfATaskWhoseLinksWereLeftOut(t *testing.T) {
 	cases := map[string]struct {
 		// token is the stored login's access token; "" uses an API key.

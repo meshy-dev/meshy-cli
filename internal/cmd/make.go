@@ -149,7 +149,8 @@ func newMakeCommand() *cobra.Command {
 			"(with -o, and save its files). Running make again creates a new task and pays again.\n\n" +
 			"Exit codes as for create --wait: 0 when the task SUCCEEDED, 1 when it FAILED or was CANCELED,\n" +
 			"8 when --timeout passed first, 130 on Ctrl-C. With -o, 1 also when the API sent no link to the\n" +
-			"model (nothing is saved; the task keeps it, and download gets it later), and 3 when that is because\n" +
+			"model (nothing is saved, though a path ending in .png still gets the preview; the task keeps the\n" +
+			"model, and download gets it later), and 3 when that is because\n" +
 			"the login lacks the permission to download files (sign in again, then save the task's files as the\n" +
 			"error's hint says, without running make again).",
 		Example: "  meshy make \"a low-poly fox\" --dry-run\n" +

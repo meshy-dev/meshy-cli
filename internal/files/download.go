@@ -234,11 +234,16 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 // file that an explicit selection (--asset, or a file path) found among the
 // links that came, such as its preview. It refuses the rest with the
 // withheld error: a directory would hold the previews alone, and a
-// selection that found nothing most likely asked for a file left out.
+// selection that found nothing (a usage error) most likely asked for a file
+// left out. A path it refuses stays a path error.
 func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, error) {
 	p, warnings, err := r.layout(taskID, assets)
-	if linksWithheld(r.Task, assets) && (err != nil || len(r.Keys) == 0 && !p.single || len(p.jobs) == 0) {
-		return nil, nil, withheldError(taskID, len(assets) > 0, r.Rerun)
+	if linksWithheld(r.Task, assets) {
+		var e *output.Error
+		missed := errors.As(err, &e) && e.Code == output.CodeUsage
+		if missed || err == nil && (len(r.Keys) == 0 && !p.single || len(p.jobs) == 0) {
+			return nil, nil, withheldError(taskID, len(assets) > 0, r.Rerun)
+		}
 	}
 	if err != nil {
 		return nil, warnings, err
