@@ -240,70 +240,100 @@ func (r replaceOnPeek) Peek(ctx context.Context, q credential.Query) (credential
 	return c, err
 }
 
+// oauthLogin stores profile name as an OAuth login of user, valid for an
+// hour.
+func oauthLogin(ctx context.Context, t *testing.T, e authEnv, name, login, user string) {
+	now := time.Now()
+	if _, err := e.store(t).SaveProfile(ctx, name, auth.Profile{Kind: auth.KindOAuth, AccessToken: "at_" + login, RefreshToken: "rt_" + login,
+		LoginID: login, UserID: user, IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(time.Hour).UnixMilli()}); err != nil {
+		t.Error(err)
+	}
+}
+
+const (
+	sameAccountAgain = "Run the command again: profile 'work' now holds a new login of the same account."
+	checkAccount     = "Profile 'work' now holds another login, or none: check which account it holds (meshy auth status --profile work), and run the command again only if that is the account to use."
+)
+
 // A login replaced under the same profile before a create is sent stops the
-// create with nothing sent and nothing recorded, and the way on is another
-// run, not a login: one without --profile writes the default profile.
-func TestALoginReplacedBeforeACreateIsSentAsksForAnotherRun(t *testing.T) {
-	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTeapot) })
-	e := newAuthEnv(t)
-	e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
-	save := func(ctx context.Context, login string) {
-		now := time.Now()
-		if _, err := e.store(t).SaveProfile(ctx, "work", auth.Profile{Kind: auth.KindOAuth, AccessToken: "at_" + login, RefreshToken: "rt_" + login,
-			LoginID: login, IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(time.Hour).UnixMilli()}); err != nil {
-			t.Error(err)
-		}
+// create with nothing sent and nothing recorded. The way on is another run,
+// not a login (one without --profile writes the default profile), and only
+// when the profile holds the same account: otherwise that run would pay
+// with another account, so a person checks it first.
+func TestALoginReplacedBeforeACreateIsSent(t *testing.T) {
+	cases := map[string]struct {
+		user string
+		want recoveryOf
+	}{
+		"by a login of the same account": {"user-1", recoveryOf{exit: 3, hint: sameAccountAgain, action: "retry", retryable: true}},
+		"by a login of another account":  {"user-2", recoveryOf{exit: 3, hint: checkAccount}},
 	}
-	save(t.Context(), "login-1")
-	orig := newExecutor
-	t.Cleanup(func() { newExecutor = orig })
-	newExecutor = func(inv *Invocation) *exec.Executor {
-		x := orig(inv)
-		x.Credentials = replaceOnPeek{x.Credentials, func(ctx context.Context) { save(ctx, "login-2") }}
-		return x
-	}
-	r, env := e.run(t, "rigging", "create", "--model-url", "https://assets.test/m.glb")
-	checkRecovery(t, r, env, recoveryOf{exit: 3, hint: "Run the command again: it then uses what profile 'work' holds now.", action: "retry", retryable: true})
-	if len(a.got) != 0 {
-		t.Errorf("requests %v, want none", a.got)
-	}
-	if records, _ := filepath.Glob(filepath.Join(e["MESHY_CONFIG_DIR"], "operations", "*.json")); len(records) != 0 {
-		t.Errorf("operation records %v, want none", records)
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			a := newAPI(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTeapot) })
+			e := newAuthEnv(t)
+			e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
+			oauthLogin(t.Context(), t, e, "work", "login-1", "user-1")
+			orig := newExecutor
+			t.Cleanup(func() { newExecutor = orig })
+			newExecutor = func(inv *Invocation) *exec.Executor {
+				x := orig(inv)
+				x.Credentials = replaceOnPeek{x.Credentials, func(ctx context.Context) { oauthLogin(ctx, t, e, "work", "login-2", c.user) }}
+				return x
+			}
+			r, env := e.run(t, "rigging", "create", "--model-url", "https://assets.test/m.glb")
+			checkRecovery(t, r, env, c.want)
+			if len(a.got) != 0 {
+				t.Errorf("requests %v, want none", a.got)
+			}
+			if records, _ := filepath.Glob(filepath.Join(e["MESHY_CONFIG_DIR"], "operations", "*.json")); len(records) != 0 {
+				t.Errorf("operation records %v, want none", records)
+			}
+		})
 	}
 }
 
 // A login replaced under the same profile after create --wait created its
-// task: the recovery waits for that task, and nothing says to run the
-// create again, which would create another one.
-func TestCreateWaitAfterALoginWasReplacedWaitsForTheTask(t *testing.T) {
-	var e authEnv
-	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			t.Errorf("%s %s after the create", r.Method, r.URL)
-			return
-		}
-		if _, err := e.store(t).SaveProfile(r.Context(), "default", auth.Profile{Kind: auth.KindAPIKey, APIKey: "msy_second_login_00000"}); err != nil {
-			t.Error(err)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusAccepted)
-		io.WriteString(w, task("PENDING", 0, ""))
-	})
-	e = newAuthEnv(t)
-	e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
-	if _, err := e.store(t).SaveProfile(t.Context(), "default", auth.Profile{Kind: auth.KindAPIKey, APIKey: "msy_first_login_000000"}); err != nil {
-		t.Fatal(err)
+// task: nothing says to run the create again, which could create another
+// task. The same account waits for the task; another account cannot (the
+// task is the first account's), so the hint says to wait signed in as it.
+func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
+	wait := "meshy tasks wait " + taskID + " --profile work"
+	cases := map[string]struct {
+		user string
+		want recoveryOf
+	}{
+		"by a login of the same account": {"user-1", recoveryOf{exit: 3, hint: "Run: " + wait + "  (running the create again could create another task)", action: "wait", command: wait}},
+		"by a login of another account": {"user-2", recoveryOf{exit: 3,
+			hint: "Task " + taskID + " belongs to the account this command started with: signed in as that account, run: " + wait}},
 	}
-	r, env := e.run(t, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait")
-	wait := "meshy tasks wait " + taskID
-	checkRecovery(t, r, env, recoveryOf{exit: 3, hint: "Run: " + wait + "  (running this command again would create another task)", action: "wait", command: wait})
-	if field(env, "result.task_id") != taskID || field(env, "result.submission.state") != "accepted" {
-		t.Errorf("result %v, want the created task", field(env, "result"))
-	}
-	if strings.Contains(r.stderr, "Run the command again") {
-		t.Errorf("stderr %q says to run the create again", r.stderr)
-	}
-	if len(a.got) != 1 {
-		t.Errorf("requests %v, want the create alone", a.got)
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			var e authEnv
+			a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					t.Errorf("%s %s after the create", r.Method, r.URL)
+					return
+				}
+				oauthLogin(r.Context(), t, e, "work", "login-2", c.user)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusAccepted)
+				io.WriteString(w, task("PENDING", 0, ""))
+			})
+			e = newAuthEnv(t)
+			e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
+			oauthLogin(t.Context(), t, e, "work", "login-1", "user-1")
+			r, env := e.run(t, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait", "--profile", "work")
+			checkRecovery(t, r, env, c.want)
+			if field(env, "result.task_id") != taskID || field(env, "result.submission.state") != "accepted" {
+				t.Errorf("result %v, want the created task", field(env, "result"))
+			}
+			if strings.Contains(r.stderr, "Run the command again") {
+				t.Errorf("stderr %q says to run the create again", r.stderr)
+			}
+			if len(a.got) != 1 {
+				t.Errorf("requests %v, want the create alone", a.got)
+			}
+		})
 	}
 }

@@ -421,7 +421,7 @@ func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *
 			p = f.Profiles[name]
 		}
 		if p == nil || p.Kind != pin.Kind || p.LoginID != pin.LoginID || (pin.Subject != "" && p.UserID != pin.Subject) {
-			return nil, loginGone(name)
+			return nil, loginGone(name, sameAccount(pin.Kind, pin.Subject, p))
 		}
 	}
 	if p == nil && r.Profile != "" {
@@ -441,7 +441,8 @@ func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *
 		return nil, err
 	}
 	if pin != nil && p.Kind == KindAPIKey && secrets.APIKey != pin.Token {
-		return nil, loginGone(name)
+		// An API key names no account: another one may be anyone's.
+		return nil, loginGone(name, false)
 	}
 	if refresh && p.Kind == KindOAuth && refreshDue(p, secrets.AccessToken, r.now()) {
 		return r.refresh(ctx, baseURL, store, name, p, secrets)
@@ -479,19 +480,39 @@ func credentialOf(name string, p *Profile, secrets Secrets) *Credential {
 	return c
 }
 
+// ErrLoginChanged is in the chain of the error for a stored login that was
+// removed, or replaced by another one, while a command ran.
+var ErrLoginChanged = errors.New("the stored login changed while the command ran")
+
 // loginGone is the error for a stored login that was removed, or replaced
-// by another one, after the run started using it. Neither login needs
-// anything: the way on is to run the command again, which then uses what
-// the profile holds now. A login would be wrong: without --profile it
-// writes the default profile and makes it the active one.
-func loginGone(name string) *output.Error {
-	return &output.Error{
-		Code:      output.CodeAuth,
-		Message:   fmt.Sprintf("the login stored as profile '%s' was removed or replaced by another login while this command ran", name),
-		Hint:      fmt.Sprintf("Run the command again: it then uses what profile '%s' holds now.", name),
-		Retryable: true,
-		Recovery:  &output.Recovery{Action: "retry"},
+// by another one, after the run started using it. A login would be wrong
+// (without --profile it writes the default profile and makes it the active
+// one): the way on is another run. That run uses what the profile holds
+// now, so it is the recovery only when that is a login of the same account
+// (same): anything else, an account that may be another one paying, or a
+// removed profile whose run takes another active profile, is for a person
+// to confirm first.
+func loginGone(name string, same bool) *output.Error {
+	e := &output.Error{
+		Code:    output.CodeAuth,
+		Message: fmt.Sprintf("the login stored as profile '%s' was removed or replaced by another login while this command ran", name),
+		Err:     ErrLoginChanged,
 	}
+	if same {
+		e.Hint = fmt.Sprintf("Run the command again: profile '%s' now holds a new login of the same account.", name)
+		e.Retryable, e.Recovery = true, &output.Recovery{Action: "retry"}
+		return e
+	}
+	_, quote := loginCommand(name)
+	e.Hint = fmt.Sprintf("Profile '%s' now holds another login, or none: check which account it holds (meshy auth status --profile %s%s), and run the command again only if that is the account to use.", name, name, quote)
+	return e
+}
+
+// sameAccount reports whether the stored profile p holds an OAuth login of
+// the account a run's first login (kind, subject: its user id) belonged
+// to. Nothing else can be told apart: an API key names no account.
+func sameAccount(kind Kind, subject string, p *Profile) bool {
+	return p != nil && kind == KindOAuth && p.Kind == KindOAuth && subject != "" && p.UserID == subject
 }
 
 // NeedsLogin is a stored login the server stopped accepting.

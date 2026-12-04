@@ -531,31 +531,43 @@ func TestLaterReadsKeepTheRunsLogin(t *testing.T) {
 		change   func(t *testing.T, fx *oauthFixture)
 		want     string
 		wantCode output.Code
+		// sameAccount: the profile holds a login of the same account, and
+		// the way on is another run; else nothing runs before a person
+		// checks the account.
+		sameAccount bool
 	}{
 		"refreshed by another process": {func(t *testing.T, fx *oauthFixture) {
 			fx.clock.Advance(6 * time.Minute)
 			if _, err := fx.resolve(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-		}, "at_2", ""},
+		}, "at_2", "", false},
 		"another profile made active": {func(t *testing.T, fx *oauthFixture) {
 			if _, err := fx.store.SaveProfile(t.Context(), "other", Profile{Kind: KindAPIKey, APIKey: "msy_other_login_000000"}); err != nil {
 				t.Fatal(err)
 			}
-		}, "at_1", ""},
+		}, "at_1", "", false},
 		"removed": {func(t *testing.T, fx *oauthFixture) {
 			if _, _, err := fx.store.RemoveProfile(t.Context(), DefaultProfile); err != nil {
 				t.Fatal(err)
 			}
-		}, "", output.CodeAuth},
-		"replaced by another login": {func(t *testing.T, fx *oauthFixture) {
+		}, "", output.CodeAuth, false},
+		"replaced by another login of the same account": {func(t *testing.T, fx *oauthFixture) {
 			l := fx.srv.Issue()
 			now := fx.clock.Now()
 			if _, err := fx.store.SaveProfile(t.Context(), DefaultProfile, Profile{Kind: KindOAuth, AccessToken: l.AccessToken, RefreshToken: l.RefreshToken,
 				LoginID: "login-2", UserID: "user-1", IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(15 * time.Minute).UnixMilli()}); err != nil {
 				t.Fatal(err)
 			}
-		}, "", output.CodeAuth},
+		}, "", output.CodeAuth, true},
+		"replaced by a login of another account": {func(t *testing.T, fx *oauthFixture) {
+			l := fx.srv.Issue()
+			now := fx.clock.Now()
+			if _, err := fx.store.SaveProfile(t.Context(), DefaultProfile, Profile{Kind: KindOAuth, AccessToken: l.AccessToken, RefreshToken: l.RefreshToken,
+				LoginID: "login-2", UserID: "user-2", IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(15 * time.Minute).UnixMilli()}); err != nil {
+				t.Fatal(err)
+			}
+		}, "", output.CodeAuth, false},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -571,13 +583,13 @@ func TestLaterReadsKeepTheRunsLogin(t *testing.T) {
 			c.change(t, fx)
 			cred, err := r.ResolveAt(t.Context(), site)
 			if c.wantCode != "" {
-				// Not a login: one without --profile writes the default
-				// profile. Another run uses what the profile holds now.
+				// Never a login: one without --profile writes the default
+				// profile.
 				e, ok := errors.AsType[*output.Error](err)
-				if !ok || e.Code != c.wantCode || !e.Retryable || e.Recovery == nil || e.Recovery.Action != "retry" ||
-					e.Hint != "Run the command again: it then uses what profile 'default' holds now." {
-					t.Errorf("%v, %v; want %s, retryable, to be run again", cred, err, c.wantCode)
+				if !ok || e.Code != c.wantCode || !errors.Is(err, ErrLoginChanged) {
+					t.Fatalf("%v, %v; want %s", cred, err, c.wantCode)
 				}
+				checkLoginGone(t, e, c.sameAccount)
 				return
 			}
 			if err != nil || oauthtest.Name(cred.Token) != c.want || cred.Profile != DefaultProfile {
@@ -587,32 +599,59 @@ func TestLaterReadsKeepTheRunsLogin(t *testing.T) {
 	}
 }
 
-// A login replaced between the read of the production file that chose the
-// site and the refresh lock is not refreshed: the way on is another run,
-// as for any later read. Nothing is sent: the check comes first.
-func TestALoginReplacedBeforeItsRefreshAsksForAnotherRun(t *testing.T) {
-	getenv, _ := testEnv(t, "HTTPS_PROXY", "http://127.0.0.1:9")
-	store := testStore(t, getenv, "")
-	c := newClock()
-	save := func(login string, issued time.Time) {
-		if _, err := store.SaveProfile(t.Context(), DefaultProfile, Profile{Kind: KindOAuth, AccessToken: "at_" + login, RefreshToken: "rt_" + login,
-			LoginID: login, UserID: "user-1", IssuedAt: issued.UnixMilli(), ExpiresAt: issued.Add(15 * time.Minute).UnixMilli()}); err != nil {
-			t.Fatal(err)
+// checkLoginGone fails unless e is the error of a login replaced while a
+// command ran: another run when the profile holds a login of the same
+// account, else no recovery and a hint to check the account first.
+func checkLoginGone(t *testing.T, e *output.Error, sameAccount bool) {
+	t.Helper()
+	if sameAccount {
+		if !e.Retryable || e.Recovery == nil || e.Recovery.Action != "retry" || e.Hint != "Run the command again: profile 'default' now holds a new login of the same account." {
+			t.Errorf("retryable %v, recovery %v, hint %q; want another run", e.Retryable, e.Recovery, e.Hint)
 		}
+		return
 	}
-	save("login-1", c.Now().Add(-16*time.Minute))
-	r := NewResolver(getenv, "", "")
-	r.Now = c.Now
-	site, err := r.Site()
-	if err != nil {
-		t.Fatal(err)
+	if e.Retryable || e.Recovery != nil || e.Hint != "Profile 'default' now holds another login, or none: check which account it holds (meshy auth status --profile default), and run the command again only if that is the account to use." {
+		t.Errorf("retryable %v, recovery %v, hint %q; want no recovery, the account checked first", e.Retryable, e.Recovery, e.Hint)
 	}
-	save("login-2", c.Now())
-	cred, err := r.ResolveAt(t.Context(), site)
-	e, ok := errors.AsType[*output.Error](err)
-	if !ok || e.Code != output.CodeAuth || !e.Retryable || e.Recovery == nil || e.Recovery.Action != "retry" ||
-		e.Hint != "Run the command again: it then uses what profile 'default' holds now." {
-		t.Errorf("%v, %v; want auth, retryable, to be run again", cred, err)
+}
+
+// A login replaced between the read of the production file that chose the
+// site and the refresh lock is not refreshed: as for any later read, the
+// way on is another run when it is the same account's. Nothing is sent: the
+// check comes first.
+func TestALoginReplacedBeforeItsRefresh(t *testing.T) {
+	for name, c := range map[string]struct {
+		user        string
+		sameAccount bool
+	}{
+		"by a login of the same account": {"user-1", true},
+		"by a login of another account":  {"user-2", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			getenv, _ := testEnv(t, "HTTPS_PROXY", "http://127.0.0.1:9")
+			store := testStore(t, getenv, "")
+			clock := newClock()
+			save := func(login, user string, issued time.Time) {
+				if _, err := store.SaveProfile(t.Context(), DefaultProfile, Profile{Kind: KindOAuth, AccessToken: "at_" + login, RefreshToken: "rt_" + login,
+					LoginID: login, UserID: user, IssuedAt: issued.UnixMilli(), ExpiresAt: issued.Add(15 * time.Minute).UnixMilli()}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			save("login-1", "user-1", clock.Now().Add(-16*time.Minute))
+			r := NewResolver(getenv, "", "")
+			r.Now = clock.Now
+			site, err := r.Site()
+			if err != nil {
+				t.Fatal(err)
+			}
+			save("login-2", c.user, clock.Now())
+			cred, err := r.ResolveAt(t.Context(), site)
+			e, ok := errors.AsType[*output.Error](err)
+			if !ok || e.Code != output.CodeAuth || !errors.Is(err, ErrLoginChanged) {
+				t.Fatalf("%v, %v; want auth", cred, err)
+			}
+			checkLoginGone(t, e, c.sameAccount)
+		})
 	}
 }
 

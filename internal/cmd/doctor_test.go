@@ -522,8 +522,8 @@ func TestDoctorFixes(t *testing.T) {
 
 // A login replaced under the same name while doctor runs fails the balance
 // read, and the report names no login to run: one would overwrite the new
-// login. The way on is another run of doctor, in the detail and the
-// error alike.
+// login. Nor does it say to run doctor again before the account is
+// checked, in the detail and the error alike.
 func TestDoctorReplacedLoginHasNoFix(t *testing.T) {
 	var a *api
 	var e authEnv
@@ -552,12 +552,14 @@ func TestDoctorReplacedLoginHasNoFix(t *testing.T) {
 		t.Fatalf("exit %d after %d balance reads, want 3 after none\n%s", r.code, balance, r.stdout)
 	}
 	cs := checks(t, env)
-	again := "Run the command again: it then uses what profile 'first' holds now."
-	expect(t, cs, "api", "fail", "was removed or replaced by another login while this command ran "+again)
+	// An API key names no account: the account is for a person to check
+	// before another run.
+	check := "Profile 'first' now holds another login, or none: check which account it holds (meshy auth status --profile first), and run the command again only if that is the account to use."
+	expect(t, cs, "api", "fail", "was removed or replaced by another login while this command ran "+check)
 	if fix, ok := cs["api"]["fix"]; ok {
 		t.Errorf("api fix %v, want none", fix)
 	}
-	checkRecovery(t, r, env, recoveryOf{exit: 3, hint: again, action: "retry", retryable: true})
+	checkRecovery(t, r, env, recoveryOf{exit: 3, hint: check})
 }
 
 // .env files in the working directory are named, never read.
