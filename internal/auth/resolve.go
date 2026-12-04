@@ -431,7 +431,7 @@ func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *
 		}
 	}
 	if p == nil {
-		return nil, r.authRequired(baseURL, name)
+		return nil, r.authRequired(baseURL, name, nil)
 	}
 	if p.NeedsLoginAt != 0 {
 		return nil, r.needsLoginError(baseURL, name, p)
@@ -448,7 +448,7 @@ func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *
 	}
 	c := credentialOf(name, p, secrets)
 	if placeholderKeys[c.Token] {
-		return nil, r.authRequired(baseURL, name)
+		return nil, r.authRequired(baseURL, name, p)
 	}
 	return c, nil
 }
@@ -544,11 +544,17 @@ func AuthRequired() *output.Error {
 }
 
 // authRequired is AuthRequired for a run on siteBase whose selected profile
-// name holds no usable credential: its hint signs in where this run looks
-// for the login. It names no command, as before: no stored login says which
-// site and region that is.
-func (r *Resolver) authRequired(siteBase, name string) *output.Error {
+// name holds no usable credential: p, a stored profile with a placeholder
+// key, is signed in again as itself (relogin, which keeps its region);
+// with no stored profile, the hint signs in where this run looks for the
+// login, and no command is named: nothing says which region that is.
+func (r *Resolver) authRequired(siteBase, name string, p *Profile) *output.Error {
 	e := AuthRequired()
+	if p != nil {
+		command, hint := r.relogin(siteBase, name, p)
+		e.Hint, e.Recovery = hint, &output.Recovery{Action: "login", Command: command}
+		return e
+	}
 	e.Hint = r.signInHint(siteBase, name)
 	return e
 }

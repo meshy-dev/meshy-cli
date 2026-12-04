@@ -276,10 +276,11 @@ func credentialCheck(ctx context.Context, inv *Invocation, site *auth.Site) doct
 	if err != nil {
 		// AuthRequired is the error of no usable credential (no active
 		// login, or a stored placeholder key), as opposed to one that is
-		// there and cannot be used. It names no profile, so there is no
-		// fix: a login guessed here could replace a working one.
+		// there and cannot be used. The detail carries its hint, which
+		// says where to sign in; there is no fix: a login guessed here
+		// could replace a working one.
 		if e := output.Classify(err); e.Code == output.CodeAuth && e.Message == auth.AuthRequired().Message {
-			c.Status, c.Detail = checkWarn, "no credential: API commands need a login or an API key (MESHY_API_KEY, --api-key-file)"
+			c.Status, c.Detail = checkWarn, "no credential: API commands need a login or an API key (MESHY_API_KEY, --api-key-file). "+e.Hint
 			return c
 		}
 		c.Status, c.Detail, c.Fix = checkFail, errorText(err), loginFix(err)

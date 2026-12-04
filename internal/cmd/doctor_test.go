@@ -67,6 +67,9 @@ func TestDoctorSendsNothingWithoutCheckAPI(t *testing.T) {
 	expect(t, cs, "config_dir", "ok", "does not exist yet")
 	expect(t, cs, "base_url", "ok", a.srv.URL+"/openapi/v2 (from MESHY_BASE_URL_V2)")
 	expect(t, cs, "credential", "warn", "no credential")
+	// The shared error's hint: a login lands here only while
+	// MESHY_BASE_URL_V2 stays set.
+	expect(t, cs, "credential", "warn", "With MESHY_BASE_URL_V2 still set to this API base, run: meshy auth login  (or export MESHY_API_KEY)")
 	expect(t, cs, "key_store", "skipped", "no stored login")
 	expect(t, cs, "workspace", "skipped", "--workspace not given")
 	expect(t, cs, "oauth", "skipped", "--check-api")

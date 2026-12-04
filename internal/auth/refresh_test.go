@@ -511,7 +511,7 @@ func TestAMarkThatCannotBeStoredIsReported(t *testing.T) {
 	}
 	// A new login writes the same file: nothing says to sign in before
 	// that write can succeed.
-	if e != nil && (e.Recovery != nil || !strings.HasPrefix(e.Hint, "Once "+dir+" can be written (outside a sandbox), sign in again. With MESHY_BASE_URL_V2")) {
+	if e != nil && (e.Recovery != nil || !strings.HasPrefix(e.Hint, "First fix what kept "+fx.store.Path+" from being written (see the error message), then sign in again. With MESHY_BASE_URL_V2")) {
 		t.Errorf("recovery %v, hint %q; want none, and the file made writable first", e.Recovery, e.Hint)
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {

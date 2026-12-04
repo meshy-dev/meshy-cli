@@ -123,6 +123,19 @@ func TestAuthErrorsSayHowToRecover(t *testing.T) {
 				return recoveryOf{exit: 3, hint: "Run: meshy auth login --profile work  (or export MESHY_API_KEY)", action: "login"}
 			},
 		},
+		"a placeholder key in a China profile, not the active one": {
+			setup: func(t *testing.T) authEnv {
+				e := productionEnv(t)
+				writeCredentials(t, e, `{"active_profile":"default","profiles":{"default":{"kind":"api_key","secret":"v1.file.AAAA"},`+
+					`"cn-work":{"kind":"api_key","region":"cn","api_key":"YOUR_MESHY_API_KEY_HERE"}}}`)
+				return e
+			},
+			args: []string{"--profile", "cn-work"},
+			want: func(authEnv) recoveryOf {
+				return recoveryOf{exit: 3, hint: "Run: meshy auth login --profile cn-work --region cn  (or export MESHY_API_KEY)",
+					action: "login", command: "meshy auth login --profile cn-work --region cn"}
+			},
+		},
 		"--profile names no stored login, another site": {
 			setup: func(t *testing.T) authEnv { e, _ := oauthEnv(t); return e },
 			args:  []string{"--profile", "work"},
@@ -199,7 +212,8 @@ func TestAuthErrorsSayHowToRecover(t *testing.T) {
 			},
 			// A new login writes the same file: no recovery signs in now.
 			want: func(e authEnv) recoveryOf {
-				return recoveryOf{exit: output.ExitLocalIO, hint: "Once " + e["MESHY_CONFIG_DIR"] + " can be written (outside a sandbox), sign in again. " + custom}
+				return recoveryOf{exit: output.ExitLocalIO, hint: "First fix what kept " + filepath.Join(e["MESHY_CONFIG_DIR"], "credentials.v2.dev.json") +
+					" from being written (see the error message), then sign in again. " + custom}
 			},
 		}
 	}

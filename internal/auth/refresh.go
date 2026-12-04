@@ -351,10 +351,11 @@ func (r *Resolver) redeem(ctx context.Context, base, refreshToken string) (*toke
 
 // reloginOnceWritable is the hint of a stored login p (profile name) that
 // has to be signed in again in a credentials file that could not be
-// written: first that, then relogin.
+// written: first whatever stopped the write (a directory, the key store),
+// then relogin.
 func (r *Resolver) reloginOnceWritable(siteBase string, store *Store, name string, p *Profile) string {
 	_, hint := r.relogin(siteBase, name, p)
-	return fmt.Sprintf("Once %s can be written (outside a sandbox), sign in again. %s", store.dir(), hint)
+	return fmt.Sprintf("First fix what kept %s from being written (see the error message), then sign in again. %s", store.Path, hint)
 }
 
 // expiredLogin is the error for the stored login p (profile name), whose
