@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -163,7 +164,7 @@ func TestDownloadOfATaskWhoseLinksWereLeftOut(t *testing.T) {
 					// Another site than production's: no command to run as
 					// it is, and the hint names the profile.
 					if recovery["action"] != "login" || recovery["command"] != nil || !strings.Contains(msg, downloadScope) ||
-						!strings.HasPrefix(hint, "Sign in again with meshy auth login --profile default, keeping the permission to download files; then"+save) {
+						!strings.HasPrefix(hint, "Sign in again with meshy auth login --profile default (MESHY_BASE_URL_V2 unchanged), keeping the permission to download files; then"+save) {
 						t.Errorf("%q: the error does not say to sign in again and save the task's files: %v", args, errObj)
 					}
 				} else if recovery != nil || !strings.HasPrefix(hint, files.WithheldCauses+". Once the credential this command used can download them,"+save) {
@@ -299,10 +300,29 @@ func TestSignInAgainGoesByTheSiteThatAnswered(t *testing.T) {
 			t.Errorf("%s: %q, %q; want %q", region, command, login, want)
 		}
 	}
-	// A name the shell needs quoted: no command to run as it is; the hint
-	// quotes it.
-	x := &exec.Executor{Base: func() (string, error) { return auth.RegionBaseURL(auth.RegionGlobal), nil }}
-	if command, login := signInAgain(&Invocation{Getenv: getenv}, x, "my work"); command != "" || login != "meshy auth login --profile "+files.ShellWord("my work") {
-		t.Errorf("my work: %q, %q", command, login)
+	// Where there is no command to run as it is, the one to copy still
+	// carries the region of the site that answered, and names a site that
+	// MESHY_BASE_URL_V2 chose by the variable: a name the shell needs quoted,
+	// a credentials file of one's own, the variable set to a production or
+	// another site.
+	for _, c := range []struct {
+		profile, base string
+		env           map[string]string
+		want          string
+	}{
+		{"my work", auth.RegionBaseURL(auth.RegionGlobal), nil, "meshy auth login --profile 'my work' --region global"},
+		{"my work", auth.RegionBaseURL(auth.RegionCN), nil, "meshy auth login --profile 'my work' --region cn"},
+		{"work", auth.RegionBaseURL(auth.RegionCN), map[string]string{"MESHY_CREDENTIALS_PATH": filepath.Join(t.TempDir(), "c.json")},
+			"meshy auth login --profile work --region cn"},
+		{"work", auth.RegionBaseURL(auth.RegionCN), map[string]string{"MESHY_BASE_URL_V2": auth.RegionBaseURL(auth.RegionCN)},
+			"meshy auth login --profile work --region cn (MESHY_BASE_URL_V2 unchanged)"},
+		{"work", "https://api.test/openapi/v2", map[string]string{"MESHY_BASE_URL_V2": "https://api.test/openapi/v2"},
+			"meshy auth login --profile work (MESHY_BASE_URL_V2 unchanged)"},
+	} {
+		x := &exec.Executor{Base: func() (string, error) { return c.base, nil }}
+		get := func(k string) string { return cmp.Or(c.env[k], env[k]) }
+		if command, login := signInAgain(&Invocation{Getenv: get}, x, c.profile); command != "" || login != c.want {
+			t.Errorf("%s on %s, %v: %q, %q; want %q", c.profile, c.base, c.env, command, login, c.want)
+		}
 	}
 }

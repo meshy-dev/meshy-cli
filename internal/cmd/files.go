@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -103,10 +104,15 @@ func withheldFrom(inv *Invocation, x *exec.Executor, id, rerun string, e *output
 }
 
 // signInAgain is how to sign the stored login profile in again on the site
-// x sent to, the one that answered. login always names the profile;
-// command is the same when it can be run as it is (auth.Resolver.Relogin:
-// the production file, with that site's region), else "". Nothing is read
-// from the credentials file, which another login may have replaced since.
+// x sent to, the one that answered: command when it can be run as it is
+// (auth.Resolver.Relogin: the production file, a name needing no quotes),
+// else "", and login, the same command for a person to copy. login always
+// names the profile, quoted for a POSIX shell when it must be, and on a
+// production site that site's region, since a login without --region goes
+// to the active profile's site. When MESHY_BASE_URL_V2 chose the site, it
+// says to leave the variable as it is: a login goes where it points.
+// Nothing is read from the credentials file, which another login may have
+// replaced since.
 func signInAgain(inv *Invocation, x *exec.Executor, profile string) (command, login string) {
 	login = "meshy auth login --profile " + files.ShellWord(profile)
 	base, err := x.BaseURL()
@@ -114,9 +120,15 @@ func signInAgain(inv *Invocation, x *exec.Executor, profile string) (command, lo
 		return "", login
 	}
 	if command, _ = inv.Auth().Relogin(base, profile, &auth.Profile{Region: string(auth.RegionOf(base))}); command != "" {
-		login = command
+		return command, command
 	}
-	return command, login
+	if !auth.IsNonProdBaseURL(base) {
+		login += " --region " + string(cmp.Or(auth.RegionOf(base), auth.RegionGlobal))
+	}
+	if strings.TrimSpace(inv.Getenv(auth.BaseURLEnv)) != "" {
+		login += " (" + auth.BaseURLEnv + " unchanged)"
+	}
+	return "", login
 }
 
 // rerun is the command that runs the same download again from anywhere:
