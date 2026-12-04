@@ -298,18 +298,21 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 	wait := "meshy tasks wait " + taskID + " --profile work"
 	waitActive := "meshy tasks wait " + taskID
 	const baseMark = "<base>" // the run's API base, known once the server is up
+	sameWait := recoveryOf{exit: 3, hint: "Run: " + wait + "  (running the create again could create another task)", action: "wait", command: wait}
+	belongs := "Task " + taskID + " belongs to the account this command started with, on " + baseMark + ": signed in as that account there, run: "
 	cases := map[string]struct {
-		user string
-		// otherActive also makes another profile active, and the run
-		// takes the active profile (no --profile): a wait would use it.
-		otherActive bool
-		want        recoveryOf
+		was, user string // the user id of the run's login and of the new one
+		// otherActive also makes another profile active; active runs
+		// without --profile, so a wait would take the active profile.
+		otherActive, active bool
+		want                recoveryOf
 	}{
-		"by a login of the same account": {"user-1", false, recoveryOf{exit: 3, hint: "Run: " + wait + "  (running the create again could create another task)", action: "wait", command: wait}},
-		"by a login of another account": {"user-2", false, recoveryOf{exit: 3,
-			hint: "Task " + taskID + " belongs to the account this command started with, on " + baseMark + ": signed in as that account there, run: " + wait}},
-		"by a login of the same account, with another profile made active": {"user-1", true, recoveryOf{exit: 3,
-			hint: "Task " + taskID + " belongs to the account this command started with, on " + baseMark + ": signed in as that account there, run: " + waitActive}},
+		"by a login of the same account":   {"user-1", "user-1", false, false, sameWait},
+		"by a login of another account":    {"user-1", "user-2", false, false, recoveryOf{exit: 3, hint: belongs + wait}},
+		"by a login of an unknown account": {"", "", false, false, recoveryOf{exit: 3, hint: belongs + wait}},
+		"by a login of the same account, with another profile made active, under --profile": {"user-1", "user-1", true, false, sameWait},
+		"by a login of the same account, with another profile made active": {"user-1", "user-1", true, true, recoveryOf{exit: 3,
+			hint: belongs + waitActive}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -329,9 +332,9 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 			})
 			e = newAuthEnv(t)
 			e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
-			oauthLogin(t.Context(), t, e, "work", "login-1", "user-1")
+			oauthLogin(t.Context(), t, e, "work", "login-1", c.was)
 			args := []string{"rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait"}
-			if !c.otherActive {
+			if !c.active {
 				args = append(args, "--profile", "work")
 			}
 			r, env := e.run(t, args...)
