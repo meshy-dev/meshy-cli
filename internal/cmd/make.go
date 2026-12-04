@@ -148,7 +148,9 @@ func newMakeCommand() *cobra.Command {
 			"When the wait ends early, the task keeps running, and the result's next commands wait for it\n" +
 			"(with -o, and save its files). Running make again creates a new task and pays again.\n\n" +
 			"Exit codes as for create --wait: 0 when the task SUCCEEDED, 1 when it FAILED or was CANCELED,\n" +
-			"8 when --timeout passed first, 130 on Ctrl-C.",
+			"8 when --timeout passed first, 130 on Ctrl-C. With -o, 1 also when the API sent no link to the\n" +
+			"model (nothing is saved; the task keeps it, and download gets it later), and 3 when that is because\n" +
+			"the login lacks the permission to download files (sign in again).",
 		Example: "  meshy make \"a low-poly fox\" --dry-run\n" +
 			"  meshy make \"a low-poly fox\" -o fox.glb\n" +
 			"  meshy make ./photo.png -o out/ --max-credits 30",

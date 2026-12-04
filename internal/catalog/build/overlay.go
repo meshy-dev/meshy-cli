@@ -26,10 +26,20 @@ type overlay struct {
 	Commands []string `yaml:"commands"`
 	// Operations add to generated commands, keyed by operationId.
 	Operations map[string]operationOverlay `yaml:"operations"`
+	// ResponseScopes are scopes a login asks for although no operation
+	// declares them, because each changes only what a response holds.
+	ResponseScopes []responseScope `yaml:"response_scopes"`
 }
 
 type cliFlag struct {
 	Name string `yaml:"name"`
+}
+
+type responseScope struct {
+	Name string `yaml:"name"`
+	// Why says what a credential without it does not get back, so a person
+	// can check the reason it is asked for.
+	Why string `yaml:"why"`
 }
 
 type operationOverlay struct {

@@ -72,7 +72,7 @@ func TestAuthLoginWithADeviceCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scope := range append([]string{"openid", "profile", "email"}, cat.Scopes...) {
+	for _, scope := range slices.Concat([]string{"openid", "profile", "email"}, cat.Scopes, cat.ResponseScopes, []string{"asset:file:download"}) {
 		if !slices.Contains(asked, scope) {
 			t.Errorf("the login asked for %q, without %s", srv.LastScope(), scope)
 		}

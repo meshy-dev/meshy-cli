@@ -230,7 +230,24 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 
 // plan picks the files and their paths, and checks every path: inside the
 // workspace, and not taken by a file no earlier download of the task saved.
+// First it refuses a task missing links (missingLinks): one whose files all
+// came without a link, whatever is asked for, and, without --all or
+// --asset, one without a format it was asked to produce that the download
+// would save: any such format into a directory, the path's own for a file
+// path. --all and --asset still save what a task has besides such a format.
 func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, error) {
+	withheld, formats := missingLinks(r.Task, assets)
+	if withheld {
+		return nil, nil, missingLinksError(taskID, true, nil)
+	}
+	if len(formats) > 0 && len(r.Keys) == 0 && !r.All {
+		if !LooksLikeFile(r.Output) {
+			return nil, nil, missingLinksError(taskID, false, formats)
+		}
+		if ext := extOf(r.Output); slices.Contains(formats, ext) {
+			return nil, nil, missingLinksError(taskID, false, []string{ext})
+		}
+	}
 	p, warnings, err := r.layout(taskID, assets)
 	if err != nil {
 		return nil, warnings, err
