@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -85,7 +84,9 @@ func TestDownloadRefusesWithheldLinks(t *testing.T) {
 	// Without a command to save the files again, the hint stops at the causes.
 	_, _, err := Download(t.Context(), Request{Task: json.RawMessage(`{"id":"t1","output":{"model_urls":{}}}`),
 		Output: filepath.Join(t.TempDir(), "out"), Client: refusingClient(t)})
-	if e, ok := errors.AsType[*output.Error](err); !ok || e.Hint != WithheldCauses+"." || strings.Contains(e.Hint, "then save") {
+	const causes = "The API leaves out the links to a task's files for a credential without the permission to download them (asset:file:download), " +
+		"such as an API key created without it, and for some tasks whose files only the Meshy website hands out."
+	if e, ok := errors.AsType[*output.Error](err); !ok || e.Hint != causes {
 		t.Errorf("without a rerun: %#v", err)
 	}
 }

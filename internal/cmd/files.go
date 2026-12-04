@@ -94,25 +94,31 @@ func withheldFrom(inv *Invocation, x *exec.Executor, id, rerun string, e *output
 	e.Code = output.CodeAuth
 	e.Message = fmt.Sprintf("the API sent no link to the files of task %s: the login it was read with does not have the permission to download files (%s) (nothing was downloaded)", id, downloadScope)
 	e.Recovery = &output.Recovery{Action: "login"}
-	signIn := "Sign in again"
+	signIn, keep := "Sign in again", "the permission to download files"
 	if c.Source == string(auth.SourceFile) {
 		command, login := signInAgain(inv, x, c.Profile)
 		signIn += " with " + login
 		e.Recovery.Command = command
+		// The variable chose the site that answered; the login and the save
+		// go there only while it stays.
+		if strings.TrimSpace(inv.Getenv(auth.BaseURLEnv)) != "" {
+			keep = auth.BaseURLEnv + " as it is and " + keep
+		}
 	}
-	e.Hint = fmt.Sprintf("%s, keeping the permission to download files; then save the files of task %s with: %s", signIn, id, rerun)
+	e.Hint = fmt.Sprintf("%s, keeping %s; then save the files of task %s with: %s", signIn, keep, id, rerun)
 }
 
 // signInAgain is how to sign the stored login profile in again on the site
 // x sent to, the one that answered: command when it can be run as it is
 // (auth.Resolver.Relogin: the production file, a name needing no quotes),
-// else "", and login, the same command for a person to copy. login always
-// names the profile, quoted for a POSIX shell when it must be, and on a
-// production site that site's region, since a login without --region goes
-// to the active profile's site. When MESHY_BASE_URL_V2 chose the site, it
-// says to leave the variable as it is: a login goes where it points.
-// Nothing is read from the credentials file, which another login may have
-// replaced since.
+// else "", and login, the command for a person to copy, which is command
+// when there is one. login always names the profile, quoted for a POSIX
+// shell when it must be, and on a production site that site's region,
+// since a login without --region goes to the active profile's site. With
+// MESHY_BASE_URL_V2 set, a login goes where the variable points, the site
+// that answered, as long as it stays set (withheldFrom says so). Nothing is
+// read from the credentials file, which another login may have replaced
+// since.
 func signInAgain(inv *Invocation, x *exec.Executor, profile string) (command, login string) {
 	login = "meshy auth login --profile " + files.ShellWord(profile)
 	base, err := x.BaseURL()
@@ -124,9 +130,6 @@ func signInAgain(inv *Invocation, x *exec.Executor, profile string) (command, lo
 	}
 	if !auth.IsNonProdBaseURL(base) {
 		login += " --region " + string(cmp.Or(auth.RegionOf(base), auth.RegionGlobal))
-	}
-	if strings.TrimSpace(inv.Getenv(auth.BaseURLEnv)) != "" {
-		login += " (" + auth.BaseURLEnv + " unchanged)"
 	}
 	return "", login
 }
