@@ -284,7 +284,7 @@ func apiCommand(c *catalog.Command, src *taskSource) *cobra.Command {
 		}
 		result, err = shapeResult(inv, c, src, args, result, err)
 		if err == nil && saving != nil && c.Name() == src.command("get") {
-			return saveGot(ctx, inv, result.(taskResult), args[0], *saving, warnings)
+			return saveGot(ctx, inv, x, result.(taskResult), args[0], *saving, warnings)
 		}
 		if err != nil || !waiting {
 			return result, warnings, err

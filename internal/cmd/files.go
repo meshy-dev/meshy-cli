@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/meshy-dev/meshy-cli/internal/auth"
+	"github.com/meshy-dev/meshy-cli/internal/credential"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
 	"github.com/meshy-dev/meshy-cli/internal/files"
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -22,7 +23,7 @@ import (
 // parameter takes the name.
 const flagOutput = "output"
 
-const outputUsage = "save the task's files once it SUCCEEDED: in this directory, with a meta.json sidecar, or, for a path ending in an extension (car.glb), the one file of that format; run one download at a time into a directory, and leave it and --workspace in place while it runs; saving fails, with nothing saved, when the API sent no link to the task's files, or to a format it was asked to produce that -o would save"
+const outputUsage = "save the task's files once it SUCCEEDED: in this directory, with a meta.json sidecar, or, for a path ending in an extension (car.glb), the one file of that format; run one download at a time into a directory, and leave it and --workspace in place while it runs; saving fails, with nothing saved, when the API sent no link to the task's files"
 
 // assetClient fetches task files; nil is a client without any credential.
 // Tests replace it.
@@ -52,20 +53,22 @@ func (s saveFiles) source() *taskSource {
 	return s.src
 }
 
-func (s saveFiles) run(ctx context.Context, inv *Invocation, task json.RawMessage, id string) (*files.Downloads, []output.Warning, error) {
+// run saves the files of task id, which x read.
+func (s saveFiles) run(ctx context.Context, inv *Invocation, x *exec.Executor, task json.RawMessage, id string) (*files.Downloads, []output.Warning, error) {
+	rerun := s.rerun(inv, id)
 	d, warnings, err := files.Download(ctx, files.Request{
 		Task:      task,
 		Output:    s.output,
 		Workspace: inv.Globals.Workspace,
 		Keys:      s.keys,
 		All:       s.all,
-		Rerun:     s.rerun(inv, id),
+		Rerun:     rerun,
 		Client:    assetClient,
 		Getenv:    inv.Getenv,
 		Assets:    s.source().assets,
 	})
 	if errors.Is(err, files.ErrLinksWithheld) {
-		withheldFrom(ctx, inv, id, output.Classify(err))
+		withheldFrom(inv, x, id, rerun, output.Classify(err))
 	}
 	return d, warnings, err
 }
@@ -75,39 +78,48 @@ func (s saveFiles) run(ctx context.Context, inv *Invocation, task json.RawMessag
 const downloadScope = "asset:file:download"
 
 // withheldFrom narrows e, a download refused because task id's files all
-// came without a link, when this run's credential explains it: an OAuth
-// login held to permissions that leave out downloadScope, such as one made
-// before the CLI asked for it, or one whose approval unticked it. e is then
-// an auth error whose recovery signs in again. The credential is read as
-// it is, without a refresh, which keeps the login's permissions.
-func withheldFrom(ctx context.Context, inv *Invocation, id string, e *output.Error) {
-	r := inv.Auth()
-	site, err := r.Site()
-	if err != nil {
-		return
-	}
-	c, err := r.PeekAt(ctx, site)
-	if err != nil || c.Kind != auth.KindOAuth || !auth.LacksScope(c.Token, downloadScope) {
+// came without a link, when the credential that read the task explains it
+// (x.AnsweredBy): an OAuth login held to permissions that leave out
+// downloadScope, such as one made before the CLI asked for it, or one whose
+// approval unticked it. e is then an auth error whose recovery signs in
+// again, and whose hint then saves the same task's files with rerun: a
+// create already paid for is not sent again.
+func withheldFrom(inv *Invocation, x *exec.Executor, id, rerun string, e *output.Error) {
+	c, ok := x.AnsweredBy()
+	if !ok || c.Kind != credential.OAuth || !auth.LacksScope(c.Secret, downloadScope) {
 		return
 	}
 	e.Code = output.CodeAuth
-	e.Message = fmt.Sprintf("the API sent no link to the files of task %s, only previews: this login does not have the permission to download files (%s) (nothing was downloaded)", id, downloadScope)
-	e.Hint = "Sign in again and keep the permission to download files, then run this command again."
+	e.Message = fmt.Sprintf("the API sent no link to the files of task %s: the login it was read with does not have the permission to download files (%s) (nothing was downloaded)", id, downloadScope)
 	e.Recovery = &output.Recovery{Action: "login"}
-	if c.Source != auth.SourceFile {
-		return
+	signIn := "Sign in again and keep the permission to download files"
+	if c.Source == string(auth.SourceFile) {
+		if command, hint := relogin(inv, x, c.Profile); hint != "" {
+			signIn += " (" + hint + ")"
+			e.Recovery.Command = command
+		}
 	}
-	store, err := r.Store(site.BaseURL)
+	e.Hint = fmt.Sprintf("%s, then save the files of task %s with: %s", signIn, id, rerun)
+}
+
+// relogin is auth.Resolver.Relogin for the stored login profile of the site
+// x sends to: the command that signs it in again, when it can be run as it
+// is, and the hint. Both are empty when the profile cannot be read.
+func relogin(inv *Invocation, x *exec.Executor, profile string) (command, hint string) {
+	base, err := x.BaseURL()
 	if err != nil {
-		return
+		return "", ""
+	}
+	r := inv.Auth()
+	store, err := r.Store(base)
+	if err != nil {
+		return "", ""
 	}
 	f, err := store.Read()
-	if err != nil || f == nil || f.Profiles[c.Profile] == nil {
-		return
+	if err != nil || f == nil || f.Profiles[profile] == nil {
+		return "", ""
 	}
-	command, hint := r.Relogin(site.BaseURL, c.Profile, f.Profiles[c.Profile])
-	e.Hint = "Sign in again and keep the permission to download files, then run this command again. " + hint
-	e.Recovery.Command = command
+	return r.Relogin(base, profile, f.Profiles[profile])
 }
 
 // rerun is the command that runs the same download again from anywhere:
@@ -224,10 +236,8 @@ func newDownloadCommand() *cobra.Command {
 		"every file must be inside it. Files are fetched from the links in the task, without any Meshy\n"+
 		"credential.\n\n"+
 		"Exit codes: 0 when every file was saved; 1 when the task FAILED or was CANCELED, or SUCCEEDED but\n"+
-		"the API sent no link to its files (only previews), or to a format it was asked to produce that\n"+
-		"-o would save (any such format into a directory, the path's own for a file path), which saves\n"+
-		"nothing (--all and --asset still save the files it has besides such a format); 3 when the links\n"+
-		"are missing because the login lacks the permission to download files (sign in again); 8\n"+
+		"the API sent no link to its files (at most to its previews), which saves nothing; 3 when that is\n"+
+		"because the login the task was read with lacks the permission to download files (sign in again); 8\n"+
 		"when it has not finished yet; 11 when a path is refused; and the file host's class when a transfer fails\n"+
 		"(7 network, 5 not found, 4 a link that expired). The files saved before a failure stay. The\n"+
 		"error's recovery is the same download again when that would work; when a file is in the way, or\n"+
@@ -318,7 +328,7 @@ func downloadCommand(src *taskSource, long, example string) *cobra.Command {
 			}
 			return listResult{TaskID: id, Type: typ.Type, Status: t.Status, Files: l}, warnings, nil
 		}
-		d, more, err := s.run(ctx, inv, t.Raw, id)
+		d, more, err := s.run(ctx, inv, x, t.Raw, id)
 		warnings = append(warnings, more...)
 		view.Downloads = d
 		if err != nil {

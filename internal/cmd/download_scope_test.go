@@ -43,17 +43,38 @@ func accessToken(t *testing.T, restricted bool, scope string) string {
 	return enc([]byte(`{"alg":"RS256","typ":"at+jwt"}`)) + "." + enc(b) + ".sig"
 }
 
-// anyBearerTaskAPI answers GET /v2/tasks/{id} with *task to any bearer
-// token, and records which one each request carried.
-func anyBearerTaskAPI(t *testing.T, task *string, seen *[]string) *api {
+// anyBearerTaskAPI answers GET /v2/tasks/{id} with *task, and a create
+// of text-to-3d with that task's id, to any bearer token, recording which
+// one each request carried. onGet, when set, runs before a GET of the task
+// is answered.
+func anyBearerTaskAPI(t *testing.T, task *string, seen *[]string, onGet func()) *api {
 	return newAPI(t, func(w http.ResponseWriter, r *http.Request) {
-		*seen = append(*seen, r.Header.Get("Authorization"))
-		if r.Method == http.MethodGet && r.URL.Path == "/openapi/v2/tasks/"+fileTaskID {
+		*seen = append(*seen, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/openapi/v2/tasks/"+fileTaskID:
+			if onGet != nil {
+				onGet()
+			}
 			io.WriteString(w, *task)
-			return
+		case r.Method == http.MethodPost && r.URL.Path == "/openapi/v2/text-to-3d":
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, `{"id":"`+fileTaskID+`","status":"PENDING"}`)
+		default:
+			w.WriteHeader(http.StatusTeapot)
 		}
-		w.WriteHeader(http.StatusTeapot)
 	})
+}
+
+// storeLogin stores an OAuth login under profile default whose access
+// token is token, fresh enough to be sent without a refresh.
+func storeLogin(t *testing.T, e authEnv, token string) {
+	t.Helper()
+	now := time.Now()
+	if _, err := e.store(t).SaveProfile(t.Context(), "default", auth.Profile{Kind: auth.KindOAuth,
+		AccessToken: token, RefreshToken: "rt-" + token[len(token)-12:], LoginID: "login-" + token[len(token)-12:],
+		IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(15 * time.Minute).UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A login asks for the scope that brings a task's file links, which no
@@ -77,8 +98,8 @@ func TestLoginAsksForTheDownloadScope(t *testing.T) {
 }
 
 // A task whose file links the API left out is refused, with nothing saved,
-// however its files are asked for; the error says why when this run's
-// credential tells.
+// however its files are asked for; the error says why when the credential
+// the task was read with tells.
 func TestDownloadOfATaskWhoseLinksWereLeftOut(t *testing.T) {
 	cases := map[string]struct {
 		// token is the stored login's access token; "" uses an API key.
@@ -98,19 +119,14 @@ func TestDownloadOfATaskWhoseLinksWereLeftOut(t *testing.T) {
 			h := newFileHost(t)
 			task := h.task("SUCCEEDED", "text-to-3d", withheldOutput)
 			var seen []string
-			a := anyBearerTaskAPI(t, &task, &seen)
+			a := anyBearerTaskAPI(t, &task, &seen, nil)
 			e := newAuthEnv(t)
 			e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
 			bearer := "Bearer msy_test_key"
 			if c.token == "" {
 				e["MESHY_API_KEY"] = "msy_test_key"
 			} else {
-				now := time.Now()
-				if _, err := e.store(t).SaveProfile(t.Context(), "default", auth.Profile{Kind: auth.KindOAuth,
-					AccessToken: c.token, RefreshToken: "rt-1", LoginID: "login-1",
-					IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(15 * time.Minute).UnixMilli()}); err != nil {
-					t.Fatal(err)
-				}
+				storeLogin(t, e, c.token)
 				bearer = "Bearer " + c.token
 			}
 
@@ -137,25 +153,56 @@ func TestDownloadOfATaskWhoseLinksWereLeftOut(t *testing.T) {
 				if entries, _ := os.ReadDir(root); len(entries) > 0 {
 					t.Errorf("%q: wrote %v", args, entries)
 				}
+				// The hint saves the same task's files with the command
+				// that reads it again.
+				save := ", then save the files of task " + fileTaskID + " with: meshy " + args[0] + " "
 				recovery, _ := errObj["recovery"].(map[string]any)
 				hint, _ := errObj["hint"].(string)
 				if c.wantCode == output.CodeAuth {
 					if recovery["action"] != "login" || !strings.Contains(msg, downloadScope) ||
-						!strings.Contains(hint, "keep the permission to download files") || !strings.Contains(hint, "meshy auth login") {
-						t.Errorf("%q: the error does not say to sign in again: %v", args, errObj)
+						!strings.HasPrefix(hint, "Sign in again and keep the permission to download files (") ||
+						!strings.Contains(hint, "meshy auth login") || !strings.Contains(hint, save) {
+						t.Errorf("%q: the error does not say to sign in again and save the task's files: %v", args, errObj)
 					}
-				} else if recovery != nil || hint != files.WithheldHint {
+				} else if recovery != nil || !strings.HasPrefix(hint, files.WithheldCauses+"; then save the files of task "+fileTaskID+" with: meshy "+args[0]+" ") {
 					t.Errorf("%q: recovery %v, hint %q; want none, and the hint naming every cause", args, recovery, hint)
 				}
 			}
 			// The task was read with the run's credential; no file was fetched.
-			if len(seen) == 0 || seen[0] != bearer {
+			if len(seen) == 0 || !strings.HasSuffix(seen[0], " "+bearer) {
 				t.Errorf("the API saw %q, want %q", seen, bearer)
 			}
 			if got := h.credentialsSeen(); len(got) > 0 {
 				t.Errorf("the file host saw %q", got)
 			}
 		})
+	}
+}
+
+// The error goes by the login the task was read with, even when another
+// one replaced it on disk before the error was made.
+func TestWithheldLinksGoByTheLoginThatReadTheTask(t *testing.T) {
+	h := newFileHost(t)
+	task := h.task("SUCCEEDED", "text-to-3d", withheldOutput)
+	var seen []string
+	e := newAuthEnv(t)
+	without := accessToken(t, true, "openid task:task:read")
+	replaced := false
+	a := anyBearerTaskAPI(t, &task, &seen, func() {
+		if !replaced {
+			replaced = true
+			storeLogin(t, e, accessToken(t, false, "openid profile email full"))
+		}
+	})
+	e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
+	storeLogin(t, e, without)
+
+	r, env := e.run(t, "download", fileTaskID, "-o", filepath.Join(t.TempDir(), "out"))
+	if r.code != output.ExitAuth || field(env, "error.code") != "auth" || !replaced {
+		t.Fatalf("exit %d, replaced %v\n%s", r.code, replaced, r.stdout)
+	}
+	if len(seen) != 1 || !strings.HasSuffix(seen[0], " Bearer "+without) {
+		t.Errorf("requests %q", seen)
 	}
 }
 
@@ -183,40 +230,47 @@ func TestMakeWithoutTheModelLinkFails(t *testing.T) {
 	}
 }
 
-// A task without a format it was asked to produce fails the default
-// download; --all and --asset still save what it has.
-func TestDownloadOfATaskWithoutAFormatItWasAskedFor(t *testing.T) {
+// After make has paid for a task, a login without the download permission
+// is told to sign in again and save that task's files, never to run make
+// again.
+func TestMakeWithALoginWithoutTheDownloadScope(t *testing.T) {
 	h := newFileHost(t)
-	task := `{"id":"` + fileTaskID + `","type":"image-to-3d","status":"SUCCEEDED","progress":100,"input":{"target_formats":["glb","OBJ"]},` +
-		`"output":` + strings.ReplaceAll(modelOutput, "https://f.test", h.srv.URL) + `}`
-	a := taskAPI(t, &task)
-	env := a.env(t)
+	task := h.task("SUCCEEDED", "text-to-3d", withheldOutput)
+	var seen []string
+	a := anyBearerTaskAPI(t, &task, &seen, nil)
+	e := newAuthEnv(t)
+	e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
+	storeLogin(t, e, accessToken(t, true, "openid task:task:read task:task:create"))
 
 	dir := outDir(t)
-	r := runEnv(t, env, "download", fileTaskID, "-o", dir, "--format", "json")
-	e := r.envelope(t)
-	if r.code != output.ExitGeneric || field(e, "error.code") != "server" ||
-		field(e, "error.message") != "the API sent no link to the obj that task "+fileTaskID+" was asked to produce (nothing was downloaded)" {
+	r, env := e.run(t, "make", "a low-poly fox", "-o", dir)
+	hint, _ := field(env, "error.hint").(string)
+	if r.code != output.ExitAuth || field(env, "error.recovery.action") != "login" || field(env, "result.task_id") != fileTaskID {
 		t.Fatalf("exit %d\n%s", r.code, r.stdout)
 	}
-	if _, err := os.Stat(dir); err == nil {
-		t.Errorf("created %s", dir)
+	if !strings.Contains(hint, ", then save the files of task "+fileTaskID+" with: meshy tasks get "+fileTaskID+" -o ") || strings.Contains(hint, "meshy make") {
+		t.Errorf("hint %q", hint)
 	}
-	// A file path is refused when it asks for that format, and saves the
-	// format it names otherwise.
-	root := t.TempDir()
-	r = runEnv(t, env, "download", fileTaskID, "-o", filepath.Join(root, "m.OBJ"), "--format", "json")
-	if e := r.envelope(t); r.code != output.ExitGeneric ||
-		field(e, "error.message") != "the API sent no link to the obj that task "+fileTaskID+" was asked to produce (nothing was downloaded)" {
-		t.Errorf("-o m.OBJ: exit %d\n%s", r.code, r.stdout)
-	}
-	if entries, _ := os.ReadDir(root); len(entries) > 0 {
-		t.Errorf("-o m.OBJ wrote %v", entries)
-	}
-	for _, more := range [][]string{{"-o", outDir(t), "--all"}, {"-o", outDir(t), "--asset", "model_urls.glb"}, {"-o", filepath.Join(t.TempDir(), "m.glb")}} {
-		r = runEnv(t, env, slices.Concat([]string{"download", fileTaskID, "--format", "json"}, more)...)
-		if r.code != 0 {
-			t.Errorf("%q: exit %d\n%s", more, r.code, r.stdout)
+	posts := 0
+	for _, l := range seen {
+		if strings.HasPrefix(l, "POST ") {
+			posts++
 		}
+	}
+	if posts != 1 {
+		t.Errorf("%d creates, want 1: %q", posts, seen)
+	}
+}
+
+// A relief asked for its depth map alone keeps the target formats of its
+// request, which it does not produce; its depth map is saved.
+func TestDownloadOfADepthMapRelief(t *testing.T) {
+	h := newFileHost(t)
+	task := `{"id":"` + fileTaskID + `","type":"relief","status":"SUCCEEDED","progress":100,"input":{"target_formats":["glb"]},` +
+		`"output":{"model_urls":{},"depth_map_url":"` + h.srv.URL + `/f/preview.png","thumbnail_url":"` + h.srv.URL + `/f/preview.png"}}`
+	a := taskAPI(t, &task)
+	r := runEnv(t, a.env(t), "download", fileTaskID, "-o", outDir(t), "--format", "json")
+	if got := savedNames(t, r.envelope(t)); r.code != 0 || !slices.Equal(got, []string{"depth_map.png", "thumbnail.png"}) {
+		t.Errorf("exit %d, saved %q\n%s", r.code, got, r.stdout)
 	}
 }

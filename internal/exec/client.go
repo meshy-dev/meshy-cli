@@ -96,6 +96,9 @@ func (x *Executor) Do(ctx context.Context, cred credential.Credential, c Call) (
 	cred = x.current(cred)
 	resp, err := x.send(ctx, cred, c)
 	if err != nil || resp.Status != http.StatusUnauthorized {
+		if err == nil {
+			x.answer(cred, resp.Status)
+		}
 		return resp, err
 	}
 	next, ok := x.renew(ctx, cred)
@@ -103,7 +106,11 @@ func (x *Executor) Do(ctx context.Context, cred credential.Credential, c Call) (
 		return resp, nil
 	}
 	x.Log.Debug("http 401: the stored login was refreshed by another process; sending again with its token", "method", c.Method, "path", c.Path)
-	return x.send(ctx, next, c)
+	resp, err = x.send(ctx, next, c)
+	if err == nil {
+		x.answer(next, resp.Status)
+	}
+	return resp, err
 }
 
 // renew is the credential that replaces cred after a 401, when the
