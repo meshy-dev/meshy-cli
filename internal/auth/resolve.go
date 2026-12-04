@@ -3,6 +3,7 @@ package auth
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -426,16 +427,16 @@ func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *
 	if p == nil && r.Profile != "" {
 		return nil, &output.Error{Code: output.CodeAuth,
 			Message: fmt.Sprintf("No stored profile named '%s' in %s. Known: %s", r.Profile, store.Path, knownProfiles(f)),
-			Hint:    fmt.Sprintf("Run: meshy auth login --profile %s", r.Profile),
+			Hint:    r.signInHint(baseURL, r.Profile),
 		}
 	}
 	if p == nil {
-		return nil, AuthRequired()
+		return nil, r.authRequired(baseURL, name)
 	}
 	if p.NeedsLoginAt != 0 {
 		return nil, r.needsLoginError(baseURL, name, p)
 	}
-	secrets, err := store.Secrets(ctx, p)
+	secrets, err := r.OpenSecrets(ctx, baseURL, store, name, p)
 	if err != nil {
 		return nil, err
 	}
@@ -447,9 +448,25 @@ func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *
 	}
 	c := credentialOf(name, p, secrets)
 	if placeholderKeys[c.Token] {
-		return nil, AuthRequired()
+		return nil, r.authRequired(baseURL, name)
 	}
 	return c, nil
+}
+
+// OpenSecrets opens the secrets of the stored login p (profile name), read
+// from the credentials file of siteBase, as Store.Secrets does. When they
+// cannot be opened, the error says how to sign in again as that login, on
+// its own site (relogin), instead of a bare meshy auth login.
+func (r *Resolver) OpenSecrets(ctx context.Context, siteBase string, store *Store, name string, p *Profile) (Secrets, error) {
+	s, err := store.Secrets(ctx, p)
+	if e, ok := errors.AsType[*output.Error](err); ok && e.Code == output.CodeAuth {
+		command, hint := r.relogin(siteBase, name, p)
+		out := *e
+		out.Hint = unlockHint + hint
+		out.Recovery = &output.Recovery{Action: "login", Command: command}
+		return s, &out
+	}
+	return s, err
 }
 
 // credentialOf is the credential a stored profile holds.
@@ -463,13 +480,17 @@ func credentialOf(name string, p *Profile, secrets Secrets) *Credential {
 }
 
 // loginGone is the error for a stored login that was removed, or replaced
-// by another one, after the run started using it.
+// by another one, after the run started using it. Neither login needs
+// anything: the way on is to run the command again, which then uses what
+// the profile holds now. A login would be wrong: without --profile it
+// writes the default profile and makes it the active one.
 func loginGone(name string) *output.Error {
 	return &output.Error{
-		Code:     output.CodeAuth,
-		Message:  fmt.Sprintf("the login stored as profile '%s' was removed or replaced by another login while this command ran", name),
-		Hint:     LoginHint,
-		Recovery: &output.Recovery{Action: "login"},
+		Code:      output.CodeAuth,
+		Message:   fmt.Sprintf("the login stored as profile '%s' was removed or replaced by another login while this command ran", name),
+		Hint:      fmt.Sprintf("Run the command again: it then uses what profile '%s' holds now.", name),
+		Retryable: true,
+		Recovery:  &output.Recovery{Action: "retry"},
 	}
 }
 
@@ -520,4 +541,25 @@ func AuthRequired() *output.Error {
 		Hint:     LoginHint,
 		Recovery: &output.Recovery{Action: "login"},
 	}
+}
+
+// authRequired is AuthRequired for a run on siteBase whose selected profile
+// name holds no usable credential: its hint signs in where this run looks
+// for the login. It names no command, as before: no stored login says which
+// site and region that is.
+func (r *Resolver) authRequired(siteBase, name string) *output.Error {
+	e := AuthRequired()
+	e.Hint = r.signInHint(siteBase, name)
+	return e
+}
+
+// signInHint is how to sign in as profile name ("" is the default one) for
+// a run on siteBase. On a site other than production, the login lands where
+// this run looks for it only while MESHY_BASE_URL_V2 stays as it is.
+func (r *Resolver) signInHint(siteBase, name string) string {
+	login, quote := loginCommand(cmp.Or(name, DefaultProfile))
+	if IsNonProdBaseURL(siteBase) {
+		return fmt.Sprintf("With %s still set to this API base, run: %s%s  (or export MESHY_API_KEY)", BaseURLEnv, login, quote)
+	}
+	return fmt.Sprintf("Run: %s%s  (or export MESHY_API_KEY)", login, quote)
 }

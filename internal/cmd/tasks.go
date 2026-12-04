@@ -575,9 +575,16 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 	cred, err := x.Credential(ctx)
 	if err != nil {
 		// The task exists: keep its id, the submission and the commands
-		// that pick it up, so that nobody creates it again.
+		// that pick it up, so that nobody creates it again. A recovery
+		// that runs the same command again (a login replaced meanwhile, the
+		// credentials lock) would create it again: it waits for it instead.
+		wait := waitCommand(inv, src, id, save)
 		e := output.Classify(err)
-		e.Message += fmt.Sprintf(" (task %s was created and keeps running; `%s` waits for it)", id, waitCommand(inv, src, id, save))
+		e.Message += fmt.Sprintf(" (task %s was created and keeps running; `%s` waits for it)", id, wait)
+		if e.Recovery != nil && e.Recovery.Action == "retry" {
+			e.Retryable, e.Recovery = false, &output.Recovery{Action: "wait", Command: wait}
+			e.Hint = fmt.Sprintf("Run: %s  (running this command again would create another task)", wait)
+		}
 		e.Result = &waitResult{TaskID: id, Submission: &sub, Next: nextWith(inv, src, id, save)}
 		e.Warnings = append(warnings, e.Warnings...)
 		return nil, nil, e

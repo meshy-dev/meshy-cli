@@ -1,0 +1,295 @@
+package cmd
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/meshy-dev/meshy-cli/internal/auth"
+	"github.com/meshy-dev/meshy-cli/internal/auth/oauthtest"
+	"github.com/meshy-dev/meshy-cli/internal/credential"
+	"github.com/meshy-dev/meshy-cli/internal/exec"
+	"github.com/meshy-dev/meshy-cli/internal/output"
+)
+
+// recoveryOf is what an auth failure tells a person (the hint on stderr)
+// and a script (the envelope's hint and recovery): action "" is a null
+// recovery.
+type recoveryOf struct {
+	exit            int
+	hint            string
+	action, command string
+	retryable       bool
+}
+
+// checkRecovery fails unless r failed as want says, on stderr and in its
+// envelope alike.
+func checkRecovery(t *testing.T, r run, env map[string]any, want recoveryOf) {
+	t.Helper()
+	if r.code != want.exit {
+		t.Errorf("exit %d, want %d\n%s", r.code, want.exit, r.stdout)
+	}
+	if !strings.Contains(r.stderr, "hint: "+want.hint) {
+		t.Errorf("stderr %q, want the hint %q", r.stderr, want.hint)
+	}
+	if hint, _ := field(env, "error.hint").(string); !strings.HasPrefix(hint, want.hint) {
+		t.Errorf("error.hint %q, want %q", hint, want.hint)
+	}
+	if retryable := field(env, "error.retryable"); retryable != want.retryable {
+		t.Errorf("error.retryable %v, want %v", retryable, want.retryable)
+	}
+	if want.action == "" {
+		if rec := field(env, "error.recovery"); rec != nil {
+			t.Errorf("error.recovery %v, want null", rec)
+		}
+		return
+	}
+	command, _ := field(env, "error.recovery.command").(string)
+	if field(env, "error.recovery.action") != want.action || command != want.command {
+		t.Errorf("error.recovery %v, want action %q, command %q", field(env, "error.recovery"), want.action, want.command)
+	}
+}
+
+// productionEnv is an auth environment on the production site, with a
+// proxy that answers nothing, so a request that should not be sent fails
+// rather than reach the API.
+func productionEnv(t *testing.T) authEnv {
+	t.Helper()
+	e := newAuthEnv(t)
+	e["HTTPS_PROXY"] = "http://127.0.0.1:9"
+	return e
+}
+
+// writeCredentials writes a credentials file as it is, in the directory
+// e's commands read.
+func writeCredentials(t *testing.T, e authEnv, body string) {
+	t.Helper()
+	path := e.store(t).Path
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// expiredOAuth stores profile name as an OAuth login whose access token
+// expired a minute ago, with refresh as its refresh token.
+func expiredOAuth(t *testing.T, e authEnv, name, region, access, refresh string) {
+	t.Helper()
+	issued := time.Now().Add(-16 * time.Minute)
+	if _, err := e.store(t).SaveProfile(t.Context(), name, auth.Profile{Kind: auth.KindOAuth, Region: region,
+		AccessToken: access, RefreshToken: refresh, LoginID: "login-1",
+		IssuedAt: issued.UnixMilli(), ExpiresAt: issued.Add(15 * time.Minute).UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Each auth failure an API command can meet says how to recover from it:
+// on the stored login's own site and under its own profile, or after what
+// has to come first, and never a bare login where that could sign in to
+// another site or overwrite another profile.
+func TestAuthErrorsSayHowToRecover(t *testing.T) {
+	const custom = "With MESHY_BASE_URL_V2 pointing at the site this login came from, run: meshy auth login"
+	const unlock = "Unlock the OS keychain and retry, or sign in again. "
+	cases := map[string]struct {
+		setup func(t *testing.T) authEnv
+		args  []string
+		want  func(e authEnv) recoveryOf
+	}{
+		"no login, production": {
+			setup: productionEnv,
+			want:  func(authEnv) recoveryOf { return recoveryOf{exit: 3, hint: auth.LoginHint, action: "login"} },
+		},
+		"no login, another site": {
+			setup: func(t *testing.T) authEnv { e, _ := oauthEnv(t); return e },
+			want: func(authEnv) recoveryOf {
+				return recoveryOf{exit: 3, hint: "With MESHY_BASE_URL_V2 still set to this API base, run: meshy auth login  (or export MESHY_API_KEY)", action: "login"}
+			},
+		},
+		"the active profile is not stored": {
+			setup: func(t *testing.T) authEnv {
+				e := productionEnv(t)
+				writeCredentials(t, e, `{"active_profile":"work","profiles":{"default":{"kind":"api_key","secret":"v1.file.AAAA"}}}`)
+				return e
+			},
+			want: func(authEnv) recoveryOf {
+				return recoveryOf{exit: 3, hint: "Run: meshy auth login --profile work  (or export MESHY_API_KEY)", action: "login"}
+			},
+		},
+		"--profile names no stored login, another site": {
+			setup: func(t *testing.T) authEnv { e, _ := oauthEnv(t); return e },
+			args:  []string{"--profile", "work"},
+			want: func(authEnv) recoveryOf {
+				return recoveryOf{exit: 3, hint: "With MESHY_BASE_URL_V2 still set to this API base, run: meshy auth login --profile work  (or export MESHY_API_KEY)"}
+			},
+		},
+		"an expired login without a refresh token, production": {
+			setup: func(t *testing.T) authEnv {
+				e := productionEnv(t)
+				expiredOAuth(t, e, "work", "cn", "at_expired", "")
+				return e
+			},
+			args: []string{"--profile", "work"},
+			want: func(authEnv) recoveryOf {
+				return recoveryOf{exit: 3, hint: "Run: meshy auth login --profile work --region cn  (or export MESHY_API_KEY)",
+					action: "login", command: "meshy auth login --profile work --region cn"}
+			},
+		},
+		"an expired login without a refresh token, another site": {
+			setup: func(t *testing.T) authEnv {
+				e, srv := oauthEnv(t)
+				expiredOAuth(t, e, "default", "", srv.Issue().AccessToken, "")
+				return e
+			},
+			want: func(authEnv) recoveryOf { return recoveryOf{exit: 3, hint: custom, action: "login"} },
+		},
+		"a stored login whose key does not open, production": {
+			setup: func(t *testing.T) authEnv {
+				e := productionEnv(t)
+				writeCredentials(t, e, `{"active_profile":"work","profiles":{"work":{"kind":"api_key","region":"cn","secret":"v1.file.AAAA"}}}`)
+				return e
+			},
+			want: func(authEnv) recoveryOf {
+				return recoveryOf{exit: 3, hint: unlock + "Run: meshy auth login --profile work --region cn  (or export MESHY_API_KEY)",
+					action: "login", command: "meshy auth login --profile work --region cn"}
+			},
+		},
+		"a stored login whose key does not open, another site": {
+			setup: func(t *testing.T) authEnv {
+				e, _ := oauthEnv(t)
+				writeCredentials(t, e, `{"active_profile":"default","profiles":{"default":{"kind":"api_key","secret":"v1.file.AAAA"}}}`)
+				return e
+			},
+			want: func(authEnv) recoveryOf { return recoveryOf{exit: 3, hint: unlock + custom, action: "login"} },
+		},
+		"the token endpoint refuses the refresh, another site": {
+			setup: func(t *testing.T) authEnv {
+				e, srv := oauthEnv(t)
+				l := srv.Issue()
+				expiredOAuth(t, e, "default", "", l.AccessToken, l.RefreshToken)
+				srv.Set(func(s *oauthtest.Server) { s.RefreshStatus = http.StatusBadRequest })
+				return e
+			},
+			want: func(authEnv) recoveryOf { return recoveryOf{exit: 3, hint: custom, action: "login"} },
+		},
+	}
+	if runtime.GOOS != "windows" { // a read-only directory is not enforced there
+		cases["refreshed, but the new tokens cannot be stored"] = struct {
+			setup func(t *testing.T) authEnv
+			args  []string
+			want  func(e authEnv) recoveryOf
+		}{
+			setup: func(t *testing.T) authEnv {
+				e, srv := oauthEnv(t)
+				l := srv.Issue()
+				expiredOAuth(t, e, "default", "", l.AccessToken, l.RefreshToken)
+				dir := e["MESHY_CONFIG_DIR"]
+				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+				srv.Set(func(s *oauthtest.Server) {
+					s.OnRefresh = func() bool { return os.Chmod(dir, 0o500) == nil }
+				})
+				return e
+			},
+			// A new login writes the same file: no recovery signs in now.
+			want: func(e authEnv) recoveryOf {
+				return recoveryOf{exit: output.ExitLocalIO, hint: "Once " + e["MESHY_CONFIG_DIR"] + " can be written (outside a sandbox), sign in again. " + custom}
+			},
+		}
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := c.setup(t)
+			r, env := e.run(t, append([]string{"balance", "get"}, c.args...)...)
+			checkRecovery(t, r, env, c.want(e))
+		})
+	}
+}
+
+// replaceOnPeek saves another login under the profile right after the
+// executor peeks at the credential: between the read a create starts with
+// and the one it sends with.
+type replaceOnPeek struct {
+	credential.Resolver
+	replace func(ctx context.Context)
+}
+
+func (r replaceOnPeek) Peek(ctx context.Context, q credential.Query) (credential.Credential, error) {
+	c, err := r.Resolver.(credential.Peeker).Peek(ctx, q)
+	r.replace(ctx)
+	return c, err
+}
+
+// A login replaced under the same profile before a create is sent stops the
+// create with nothing sent and nothing recorded, and the way on is another
+// run, not a login: one without --profile writes the default profile.
+func TestALoginReplacedBeforeACreateIsSentAsksForAnotherRun(t *testing.T) {
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	e := newAuthEnv(t)
+	e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
+	save := func(ctx context.Context, login string) {
+		now := time.Now()
+		if _, err := e.store(t).SaveProfile(ctx, "work", auth.Profile{Kind: auth.KindOAuth, AccessToken: "at_" + login, RefreshToken: "rt_" + login,
+			LoginID: login, IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(time.Hour).UnixMilli()}); err != nil {
+			t.Error(err)
+		}
+	}
+	save(t.Context(), "login-1")
+	orig := newExecutor
+	t.Cleanup(func() { newExecutor = orig })
+	newExecutor = func(inv *Invocation) *exec.Executor {
+		x := orig(inv)
+		x.Credentials = replaceOnPeek{x.Credentials, func(ctx context.Context) { save(ctx, "login-2") }}
+		return x
+	}
+	r, env := e.run(t, "rigging", "create", "--model-url", "https://assets.test/m.glb")
+	checkRecovery(t, r, env, recoveryOf{exit: 3, hint: "Run the command again: it then uses what profile 'work' holds now.", action: "retry", retryable: true})
+	if len(a.got) != 0 {
+		t.Errorf("requests %v, want none", a.got)
+	}
+	if records, _ := filepath.Glob(filepath.Join(e["MESHY_CONFIG_DIR"], "operations", "*.json")); len(records) != 0 {
+		t.Errorf("operation records %v, want none", records)
+	}
+}
+
+// A login replaced under the same profile after create --wait created its
+// task: the recovery waits for that task, and nothing says to run the
+// create again, which would create another one.
+func TestCreateWaitAfterALoginWasReplacedWaitsForTheTask(t *testing.T) {
+	var e authEnv
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("%s %s after the create", r.Method, r.URL)
+			return
+		}
+		if _, err := e.store(t).SaveProfile(r.Context(), "default", auth.Profile{Kind: auth.KindAPIKey, APIKey: "msy_second_login_00000"}); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, task("PENDING", 0, ""))
+	})
+	e = newAuthEnv(t)
+	e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
+	if _, err := e.store(t).SaveProfile(t.Context(), "default", auth.Profile{Kind: auth.KindAPIKey, APIKey: "msy_first_login_000000"}); err != nil {
+		t.Fatal(err)
+	}
+	r, env := e.run(t, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait")
+	wait := "meshy tasks wait " + taskID
+	checkRecovery(t, r, env, recoveryOf{exit: 3, hint: "Run: " + wait + "  (running this command again would create another task)", action: "wait", command: wait})
+	if field(env, "result.task_id") != taskID || field(env, "result.submission.state") != "accepted" {
+		t.Errorf("result %v, want the created task", field(env, "result"))
+	}
+	if strings.Contains(r.stderr, "Run the command again") {
+		t.Errorf("stderr %q says to run the create again", r.stderr)
+	}
+	if len(a.got) != 1 {
+		t.Errorf("requests %v, want the create alone", a.got)
+	}
+}

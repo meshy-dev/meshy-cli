@@ -509,6 +509,11 @@ func TestAMarkThatCannotBeStoredIsReported(t *testing.T) {
 	if !ok || e.Code != output.CodeLocalIO || e.Details.(map[string]any)["oauth_error"] != "invalid_grant" {
 		t.Errorf("%v; want local_io with oauth_error invalid_grant", err)
 	}
+	// A new login writes the same file: nothing says to sign in before
+	// that write can succeed.
+	if e != nil && (e.Recovery != nil || !strings.HasPrefix(e.Hint, "Once "+dir+" can be written (outside a sandbox), sign in again. With MESHY_BASE_URL_V2")) {
+		t.Errorf("recovery %v, hint %q; want none, and the file made writable first", e.Recovery, e.Hint)
+	}
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -566,8 +571,12 @@ func TestLaterReadsKeepTheRunsLogin(t *testing.T) {
 			c.change(t, fx)
 			cred, err := r.ResolveAt(t.Context(), site)
 			if c.wantCode != "" {
-				if e, ok := errors.AsType[*output.Error](err); !ok || e.Code != c.wantCode {
-					t.Errorf("%v, %v; want %s", cred, err, c.wantCode)
+				// Not a login: one without --profile writes the default
+				// profile. Another run uses what the profile holds now.
+				e, ok := errors.AsType[*output.Error](err)
+				if !ok || e.Code != c.wantCode || !e.Retryable || e.Recovery == nil || e.Recovery.Action != "retry" ||
+					e.Hint != "Run the command again: it then uses what profile 'default' holds now." {
+					t.Errorf("%v, %v; want %s, retryable, to be run again", cred, err, c.wantCode)
 				}
 				return
 			}
@@ -575,6 +584,35 @@ func TestLaterReadsKeepTheRunsLogin(t *testing.T) {
 				t.Errorf("%v, %v; want %s of the default profile", cred, err, c.want)
 			}
 		})
+	}
+}
+
+// A login replaced between the read of the production file that chose the
+// site and the refresh lock is not refreshed: the way on is another run,
+// as for any later read. Nothing is sent: the check comes first.
+func TestALoginReplacedBeforeItsRefreshAsksForAnotherRun(t *testing.T) {
+	getenv, _ := testEnv(t, "HTTPS_PROXY", "http://127.0.0.1:9")
+	store := testStore(t, getenv, "")
+	c := newClock()
+	save := func(login string, issued time.Time) {
+		if _, err := store.SaveProfile(t.Context(), DefaultProfile, Profile{Kind: KindOAuth, AccessToken: "at_" + login, RefreshToken: "rt_" + login,
+			LoginID: login, UserID: "user-1", IssuedAt: issued.UnixMilli(), ExpiresAt: issued.Add(15 * time.Minute).UnixMilli()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("login-1", c.Now().Add(-16*time.Minute))
+	r := NewResolver(getenv, "", "")
+	r.Now = c.Now
+	site, err := r.Site()
+	if err != nil {
+		t.Fatal(err)
+	}
+	save("login-2", c.Now())
+	cred, err := r.ResolveAt(t.Context(), site)
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok || e.Code != output.CodeAuth || !e.Retryable || e.Recovery == nil || e.Recovery.Action != "retry" ||
+		e.Hint != "Run the command again: it then uses what profile 'default' holds now." {
+		t.Errorf("%v, %v; want auth, retryable, to be run again", cred, err)
 	}
 }
 

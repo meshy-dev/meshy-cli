@@ -334,9 +334,13 @@ func unreadableError(err error) *output.Error {
 		msg = "The stored login cannot be read: " + u.Detail + "."
 	}
 	return &output.Error{Code: output.CodeAuth, Message: msg, Err: err,
-		Hint:     "Unlock the OS keychain and retry, or sign in again. " + LoginHint,
+		Hint:     unlockHint + LoginHint,
 		Recovery: &output.Recovery{Action: "login"}}
 }
+
+// unlockHint opens the hint of a stored login whose secrets cannot be
+// opened; how to sign in again follows (Resolver.OpenSecrets).
+const unlockHint = "Unlock the OS keychain and retry, or sign in again. "
 
 // seal is the on-disk form of a profile: any secret it carries in the clear
 // is sealed into Secret, with a masked Hint.
