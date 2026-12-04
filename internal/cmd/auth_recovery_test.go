@@ -252,7 +252,7 @@ func oauthLogin(ctx context.Context, t *testing.T, e authEnv, name, login, user 
 
 const (
 	sameAccountAgain = "Run the command again: profile 'work' now holds a new login of the same account."
-	checkAccount     = "Profile 'work' now holds another login, or none: check which account it holds (meshy auth status --profile work), and run the command again only if that is the account to use."
+	checkAccount     = "Another run may use another account: check which one it would use (meshy auth status), and run the command again only if that is the account to use."
 )
 
 // A login replaced under the same profile before a create is sent stops the
@@ -299,13 +299,19 @@ func TestALoginReplacedBeforeACreateIsSent(t *testing.T) {
 // task is the first account's), so the hint says to wait signed in as it.
 func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 	wait := "meshy tasks wait " + taskID + " --profile work"
+	waitActive := "meshy tasks wait " + taskID
 	cases := map[string]struct {
 		user string
-		want recoveryOf
+		// otherActive also makes another profile active, and the run
+		// takes the active profile (no --profile): a wait would use it.
+		otherActive bool
+		want        recoveryOf
 	}{
-		"by a login of the same account": {"user-1", recoveryOf{exit: 3, hint: "Run: " + wait + "  (running the create again could create another task)", action: "wait", command: wait}},
-		"by a login of another account": {"user-2", recoveryOf{exit: 3,
+		"by a login of the same account": {"user-1", false, recoveryOf{exit: 3, hint: "Run: " + wait + "  (running the create again could create another task)", action: "wait", command: wait}},
+		"by a login of another account": {"user-2", false, recoveryOf{exit: 3,
 			hint: "Task " + taskID + " belongs to the account this command started with: signed in as that account, run: " + wait}},
+		"by a login of the same account, with another profile made active": {"user-1", true, recoveryOf{exit: 3,
+			hint: "Task " + taskID + " belongs to the account this command started with: signed in as that account, run: " + waitActive}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -316,6 +322,9 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 					return
 				}
 				oauthLogin(r.Context(), t, e, "work", "login-2", c.user)
+				if c.otherActive {
+					oauthLogin(r.Context(), t, e, "other", "login-3", "user-2")
+				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusAccepted)
 				io.WriteString(w, task("PENDING", 0, ""))
@@ -323,7 +332,11 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 			e = newAuthEnv(t)
 			e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
 			oauthLogin(t.Context(), t, e, "work", "login-1", "user-1")
-			r, env := e.run(t, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait", "--profile", "work")
+			args := []string{"rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait"}
+			if !c.otherActive {
+				args = append(args, "--profile", "work")
+			}
+			r, env := e.run(t, args...)
 			checkRecovery(t, r, env, c.want)
 			if field(env, "result.task_id") != taskID || field(env, "result.submission.state") != "accepted" {
 				t.Errorf("result %v, want the created task", field(env, "result"))

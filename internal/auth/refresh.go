@@ -233,7 +233,7 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 		cur := f.Profiles[name]
 		if cur == nil || !sameLogin(cur, snap) {
 			// Another login replaced it since this run chose its site.
-			out, outErr = keep(loginGone(name, sameAccount(snap.Kind, snap.UserID, cur)))
+			out, outErr = keep(r.loginGone(f, name, sameAccount(snap.Kind, snap.UserID, cur)))
 			return errNoChange
 		}
 		if cur.NeedsLoginAt != 0 {

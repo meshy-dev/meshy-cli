@@ -421,7 +421,7 @@ func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *
 			p = f.Profiles[name]
 		}
 		if p == nil || p.Kind != pin.Kind || p.LoginID != pin.LoginID || (pin.Subject != "" && p.UserID != pin.Subject) {
-			return nil, loginGone(name, sameAccount(pin.Kind, pin.Subject, p))
+			return nil, r.loginGone(f, name, sameAccount(pin.Kind, pin.Subject, p))
 		}
 	}
 	if p == nil && r.Profile != "" {
@@ -442,7 +442,7 @@ func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *
 	}
 	if pin != nil && p.Kind == KindAPIKey && secrets.APIKey != pin.Token {
 		// An API key names no account: another one may be anyone's.
-		return nil, loginGone(name, false)
+		return nil, r.loginGone(f, name, false)
 	}
 	if refresh && p.Kind == KindOAuth && refreshDue(p, secrets.AccessToken, r.now()) {
 		return r.refresh(ctx, baseURL, store, name, p, secrets)
@@ -484,27 +484,32 @@ func credentialOf(name string, p *Profile, secrets Secrets) *Credential {
 // removed, or replaced by another one, while a command ran.
 var ErrLoginChanged = errors.New("the stored login changed while the command ran")
 
-// loginGone is the error for a stored login that was removed, or replaced
-// by another one, after the run started using it. A login would be wrong
-// (without --profile it writes the default profile and makes it the active
-// one): the way on is another run. That run uses what the profile holds
-// now, so it is the recovery only when that is a login of the same account
-// (same): anything else, an account that may be another one paying, or a
-// removed profile whose run takes another active profile, is for a person
-// to confirm first.
-func loginGone(name string, same bool) *output.Error {
+// loginGone is the error for the stored login name that was removed, or
+// replaced by another one, after the run started using it; f is the
+// credentials file as read now. A login would be wrong (without --profile
+// it writes the default profile and makes it the active one): the way on
+// is another run. That run uses the profile --profile names, else the one
+// f makes active, so it is the recovery only when that is still name and
+// holds a login of the same account (sameAccount). Anything else (another
+// account, a removed profile, another profile made active) could pay with
+// another account, and is for a person to check first.
+func (r *Resolver) loginGone(f *File, name string, sameAccount bool) *output.Error {
 	e := &output.Error{
 		Code:    output.CodeAuth,
 		Message: fmt.Sprintf("the login stored as profile '%s' was removed or replaced by another login while this command ran", name),
 		Err:     ErrLoginChanged,
 	}
-	if same {
+	if next, _ := r.selected(f); sameAccount && next == name {
 		e.Hint = fmt.Sprintf("Run the command again: profile '%s' now holds a new login of the same account.", name)
 		e.Retryable, e.Recovery = true, &output.Recovery{Action: "retry"}
 		return e
 	}
-	_, quote := loginCommand(name)
-	e.Hint = fmt.Sprintf("Profile '%s' now holds another login, or none: check which account it holds (meshy auth status --profile %s%s), and run the command again only if that is the account to use.", name, name, quote)
+	status, quote := "meshy auth status", ""
+	if r.Profile != "" {
+		status += " --profile " + r.Profile
+		_, quote = loginCommand(r.Profile)
+	}
+	e.Hint = fmt.Sprintf("Another run may use another account: check which one it would use (%s%s), and run the command again only if that is the account to use.", status, quote)
 	return e
 }
 

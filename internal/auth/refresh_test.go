@@ -560,6 +560,18 @@ func TestLaterReadsKeepTheRunsLogin(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "", output.CodeAuth, true},
+		"replaced by a login of the same account, another profile made active": {func(t *testing.T, fx *oauthFixture) {
+			// Another run takes the active profile: another account.
+			l := fx.srv.Issue()
+			now := fx.clock.Now()
+			if _, err := fx.store.SaveProfile(t.Context(), DefaultProfile, Profile{Kind: KindOAuth, AccessToken: l.AccessToken, RefreshToken: l.RefreshToken,
+				LoginID: "login-2", UserID: "user-1", IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(15 * time.Minute).UnixMilli()}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fx.store.SaveProfile(t.Context(), "other", Profile{Kind: KindAPIKey, APIKey: "msy_other_login_000000"}); err != nil {
+				t.Fatal(err)
+			}
+		}, "", output.CodeAuth, false},
 		"replaced by a login of another account": {func(t *testing.T, fx *oauthFixture) {
 			l := fx.srv.Issue()
 			now := fx.clock.Now()
@@ -610,7 +622,7 @@ func checkLoginGone(t *testing.T, e *output.Error, sameAccount bool) {
 		}
 		return
 	}
-	if e.Retryable || e.Recovery != nil || e.Hint != "Profile 'default' now holds another login, or none: check which account it holds (meshy auth status --profile default), and run the command again only if that is the account to use." {
+	if e.Retryable || e.Recovery != nil || e.Hint != "Another run may use another account: check which one it would use (meshy auth status), and run the command again only if that is the account to use." {
 		t.Errorf("retryable %v, recovery %v, hint %q; want no recovery, the account checked first", e.Retryable, e.Recovery, e.Hint)
 	}
 }
@@ -622,10 +634,12 @@ func checkLoginGone(t *testing.T, e *output.Error, sameAccount bool) {
 func TestALoginReplacedBeforeItsRefresh(t *testing.T) {
 	for name, c := range map[string]struct {
 		user        string
+		otherActive bool
 		sameAccount bool
 	}{
-		"by a login of the same account": {"user-1", true},
-		"by a login of another account":  {"user-2", false},
+		"by a login of the same account":                                   {"user-1", false, true},
+		"by a login of another account":                                    {"user-2", false, false},
+		"by a login of the same account, with another profile made active": {"user-1", true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			getenv, _ := testEnv(t, "HTTPS_PROXY", "http://127.0.0.1:9")
@@ -645,6 +659,11 @@ func TestALoginReplacedBeforeItsRefresh(t *testing.T) {
 				t.Fatal(err)
 			}
 			save("login-2", c.user, clock.Now())
+			if c.otherActive {
+				if _, err := store.SaveProfile(t.Context(), "other", Profile{Kind: KindAPIKey, APIKey: "msy_other_login_000000"}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			cred, err := r.ResolveAt(t.Context(), site)
 			e, ok := errors.AsType[*output.Error](err)
 			if !ok || e.Code != output.CodeAuth || !errors.Is(err, ErrLoginChanged) {
