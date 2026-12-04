@@ -347,6 +347,11 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   `submitCreate` primitive as the resource commands, so accepted / rejected /
   unknown / journal-failure-after-acceptance (`local_io`, exit 11, id kept) are
   decided in exactly one place.
+- Exception: a stored login replaced while the command ran, when another run may
+  not use the same account, profile and API base. `result.task_id` and
+  `result.submission` stay; `result.next` is left out, because its commands would
+  read the task as another account, whose 404 reads as "no such task". The hint
+  says which account and API base the task belongs to.
 
 ## D-035 Nested option objects merge field by field
 

@@ -81,7 +81,9 @@ meshy <resource> list [--page-size <n>]
 - **An error after `create` was accepted still names the task**: read
   `result.task_id` / `result.submission.task_id` and `result.next` from any
   non-zero exit (11 local I/O, 8 timeout, 130 interrupt) before deciding
-  anything; never create again because a later step failed.
+  anything; never create again because a later step failed. `result.next` is
+  absent only when the stored login changed mid-run to one that may be another
+  account: wait for the task as its hint says.
 - `-o <dir>` saves the primary files of a SUCCEEDED task (model formats it produced,
   thumbnail, images, the rig/animation result in GLB) plus `meta.json`; `-o <file.ext>`
   saves the one file of that format (`-o car.glb`, `-o hero.fbx` on a rig). Texture
