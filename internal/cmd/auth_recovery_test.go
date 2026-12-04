@@ -98,11 +98,12 @@ func expiredOAuth(t *testing.T, e authEnv, name, region, access, refresh string)
 func TestAuthErrorsSayHowToRecover(t *testing.T) {
 	const custom = "With MESHY_BASE_URL_V2 pointing at the site this login came from, run: meshy auth login"
 	const unlock = "Unlock the OS keychain and retry, or sign in again. "
-	cases := map[string]struct {
+	type recoveryCase struct {
 		setup func(t *testing.T) authEnv
 		args  []string
 		want  func(e authEnv) recoveryOf
-	}{
+	}
+	cases := map[string]recoveryCase{
 		"no login, production": {
 			setup: productionEnv,
 			want:  func(authEnv) recoveryOf { return recoveryOf{exit: 3, hint: auth.LoginHint, action: "login"} },
@@ -194,11 +195,7 @@ func TestAuthErrorsSayHowToRecover(t *testing.T) {
 		},
 	}
 	if runtime.GOOS != "windows" { // a read-only directory is not enforced there
-		cases["refreshed, but the new tokens cannot be stored"] = struct {
-			setup func(t *testing.T) authEnv
-			args  []string
-			want  func(e authEnv) recoveryOf
-		}{
+		cases["refreshed, but the new tokens cannot be stored"] = recoveryCase{
 			setup: func(t *testing.T) authEnv {
 				e, srv := oauthEnv(t)
 				l := srv.Issue()
