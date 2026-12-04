@@ -82,10 +82,13 @@ one JSON document (`ndjson` streams emit one line per event plus a final
   polling (a 503), downloading, Ctrl-C — still reports
   `result.task_id`, `result.submission` and `result.next` (the `get`/`wait`/
   `stream` commands that pick the task up). A bookkeeping problem never reads
-  as "no task was created". One exception: when the stored login was replaced
-  while the command ran, and another run may not use the same account, profile
-  and API base, `result.next` is left out (its commands could read the task as
-  another account); the hint names the account and API base the task belongs to.
+  as "no task was created". One exception, in the Go CLI: when the stored login
+  was removed or replaced while the command ran, and another run may not use the
+  same account (OAuth, same user id), profile and API base, `result.next` is left
+  out (its commands could read the task as another account). `result.task_id`
+  and `result.submission` stay, and the hint says the task belongs to the account
+  the command started with, on the API base it names: wait for it signed in as
+  that account there.
 - `--async` returns after the POST (no polling). `get` is a query: any status
   exits 0. `wait --timeout N` polls with a monotonic deadline (`0` = one query)
   that also bounds every in-flight GET: a response arriving after the deadline
