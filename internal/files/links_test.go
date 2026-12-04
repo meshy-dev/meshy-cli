@@ -3,9 +3,12 @@ package files
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -49,25 +52,29 @@ func TestLinksWithheld(t *testing.T) {
 }
 
 // A download of a task whose links were left out fetches and writes
-// nothing, whatever it asks for, and its error wraps ErrLinksWithheld,
-// names the previews only when they came, and saves the same task again in
-// its hint.
+// nothing, unless an explicit selection (--asset, or a file path) found a
+// file among the links that came, such as the preview. The error wraps
+// ErrLinksWithheld, names the previews only when they came, and saves the
+// same task again in its hint.
 func TestDownloadRefusesWithheldLinks(t *testing.T) {
 	const rerun = "meshy tasks get t1 -o /x/out"
+	refused := []Request{
+		{Output: "out"},
+		{Output: "out", All: true},
+		{Output: "out", Keys: []string{"model_urls.glb"}},
+		{Output: "m.glb"},
+	}
 	for name, c := range map[string]struct {
 		task, message string
+		requests      []Request
 	}{
 		"with previews": {`{"id":"t1","output":{"model_urls":{},"thumbnail_url":"https://f.test/p.png"}}`,
-			"the API sent no link to the files of task t1, only to its previews (nothing was downloaded)"},
+			"the API sent no link to the files of task t1, only to its previews (nothing was downloaded)", refused},
 		"without previews": {`{"id":"t1","output":{"animation_glb_url":null}}`,
-			"the API sent no link to the files of task t1 (nothing was downloaded)"},
+			"the API sent no link to the files of task t1 (nothing was downloaded)",
+			append(slices.Clone(refused), Request{Output: "out", Keys: []string{"thumbnail_url"}}, Request{Output: "p.png"})},
 	} {
-		for _, r := range []Request{
-			{Output: "out"},
-			{Output: "out", All: true},
-			{Output: "out", Keys: []string{"thumbnail_url"}},
-			{Output: "p.png"},
-		} {
+		for _, r := range c.requests {
 			root := t.TempDir()
 			r.Task, r.Output, r.Client, r.Rerun = json.RawMessage(c.task), filepath.Join(root, r.Output), refusingClient(t), rerun
 			d, _, err := Download(t.Context(), r)
@@ -88,6 +95,33 @@ func TestDownloadRefusesWithheldLinks(t *testing.T) {
 		"such as an API key created without it, and for some tasks whose files only the Meshy website hands out."
 	if e, ok := errors.AsType[*output.Error](err); !ok || e.Hint != causes {
 		t.Errorf("without a rerun: %#v", err)
+	}
+}
+
+// The preview of a task whose other links were left out is still saved
+// when it is asked for by name or by a file path.
+func TestDownloadSavesAPreviewAskedFor(t *testing.T) {
+	const task = `{"id":"t1","output":{"model_urls":{},"thumbnail_url":"https://f.test/p.png"}}`
+	served := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != "https://f.test/p.png" {
+			t.Errorf("fetched %s", r.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"image/png"}},
+			Body: io.NopCloser(strings.NewReader("\x89PNG preview")), Request: r}, nil
+	})}
+	for _, r := range []Request{
+		{Output: "out", Keys: []string{"thumbnail_url"}},
+		{Output: "p.png"},
+	} {
+		root := t.TempDir()
+		r.Task, r.Output, r.Client = json.RawMessage(task), filepath.Join(root, r.Output), served
+		d, _, err := Download(t.Context(), r)
+		if err != nil || d == nil || len(d.Files) != 1 {
+			t.Fatalf("%+v: Download = %+v, %v", r, d, err)
+		}
+		if b, err := os.ReadFile(d.Files[0].Path); err != nil || string(b) != "\x89PNG preview" {
+			t.Errorf("%+v: saved %q, %v", r, b, err)
+		}
 	}
 }
 

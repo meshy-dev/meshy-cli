@@ -248,7 +248,8 @@ func newDownloadCommand() *cobra.Command {
 		"every file must be inside it. Files are fetched from the links in the task, without any Meshy\n"+
 		"credential.\n\n"+
 		"Exit codes: 0 when every file was saved; 1 when the task FAILED or was CANCELED, or SUCCEEDED but\n"+
-		"the API sent no link to its files (at most to its previews), which saves nothing; 3 when that is\n"+
+		"the API sent no link to its files (at most to its previews), which saves nothing (a preview that\n"+
+		"--asset or a file path names is still saved); 3 when that is\n"+
 		"because the login the task was read with lacks the permission to download files (sign in again); 8\n"+
 		"when it has not finished yet; 11 when a path is refused; and the file host's class when a transfer fails\n"+
 		"(7 network, 5 not found, 4 a link that expired). The files saved before a failure stay. The\n"+
