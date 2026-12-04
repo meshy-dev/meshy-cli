@@ -509,6 +509,11 @@ func TestAMarkThatCannotBeStoredIsReported(t *testing.T) {
 	if !ok || e.Code != output.CodeLocalIO || e.Details.(map[string]any)["oauth_error"] != "invalid_grant" {
 		t.Errorf("%v; want local_io with oauth_error invalid_grant", err)
 	}
+	// A new login writes the same file: nothing says to sign in before
+	// that write can succeed.
+	if e != nil && (e.Recovery != nil || !strings.HasPrefix(e.Hint, "First fix what kept "+fx.store.Path+" from being written (see the error message), then sign in again. With MESHY_BASE_URL_V2")) {
+		t.Errorf("recovery %v, hint %q; want none, and the file made writable first", e.Recovery, e.Hint)
+	}
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -522,35 +527,51 @@ func TestAMarkThatCannotBeStoredIsReported(t *testing.T) {
 // removed, or replaced by another login, is an error; another profile made
 // active meanwhile does not move it.
 func TestLaterReadsKeepTheRunsLogin(t *testing.T) {
+	otherActive := func(t *testing.T, fx *oauthFixture) {
+		if _, err := fx.store.SaveProfile(t.Context(), "other", Profile{Kind: KindAPIKey, APIKey: "msy_other_login_000000"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// replaced saves a new login of user under the default profile, and
+	// with other, makes another profile active.
+	replaced := func(user string, other bool) func(*testing.T, *oauthFixture) {
+		return func(t *testing.T, fx *oauthFixture) {
+			l := fx.srv.Issue()
+			now := fx.clock.Now()
+			if _, err := fx.store.SaveProfile(t.Context(), DefaultProfile, Profile{Kind: KindOAuth, AccessToken: l.AccessToken, RefreshToken: l.RefreshToken,
+				LoginID: "login-2", UserID: user, IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(15 * time.Minute).UnixMilli()}); err != nil {
+				t.Fatal(err)
+			}
+			if other {
+				otherActive(t, fx)
+			}
+		}
+	}
 	cases := map[string]struct {
 		change   func(t *testing.T, fx *oauthFixture)
 		want     string
 		wantCode output.Code
+		// sameAccount: the profile holds a login of the same account, and
+		// the way on is another run; else nothing runs before a person
+		// checks the account.
+		sameAccount bool
 	}{
 		"refreshed by another process": {func(t *testing.T, fx *oauthFixture) {
 			fx.clock.Advance(6 * time.Minute)
 			if _, err := fx.resolve(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-		}, "at_2", ""},
-		"another profile made active": {func(t *testing.T, fx *oauthFixture) {
-			if _, err := fx.store.SaveProfile(t.Context(), "other", Profile{Kind: KindAPIKey, APIKey: "msy_other_login_000000"}); err != nil {
-				t.Fatal(err)
-			}
-		}, "at_1", ""},
+		}, "at_2", "", false},
+		"another profile made active": {otherActive, "at_1", "", false},
 		"removed": {func(t *testing.T, fx *oauthFixture) {
 			if _, _, err := fx.store.RemoveProfile(t.Context(), DefaultProfile); err != nil {
 				t.Fatal(err)
 			}
-		}, "", output.CodeAuth},
-		"replaced by another login": {func(t *testing.T, fx *oauthFixture) {
-			l := fx.srv.Issue()
-			now := fx.clock.Now()
-			if _, err := fx.store.SaveProfile(t.Context(), DefaultProfile, Profile{Kind: KindOAuth, AccessToken: l.AccessToken, RefreshToken: l.RefreshToken,
-				LoginID: "login-2", UserID: "user-1", IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(15 * time.Minute).UnixMilli()}); err != nil {
-				t.Fatal(err)
-			}
-		}, "", output.CodeAuth},
+		}, "", output.CodeAuth, false},
+		"replaced by another login of the same account": {replaced("user-1", false), "", output.CodeAuth, true},
+		// Another run takes the active profile: another account.
+		"replaced by a login of the same account, another profile made active": {replaced("user-1", true), "", output.CodeAuth, false},
+		"replaced by a login of another account":                               {replaced("user-2", false), "", output.CodeAuth, false},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -566,14 +587,100 @@ func TestLaterReadsKeepTheRunsLogin(t *testing.T) {
 			c.change(t, fx)
 			cred, err := r.ResolveAt(t.Context(), site)
 			if c.wantCode != "" {
-				if e, ok := errors.AsType[*output.Error](err); !ok || e.Code != c.wantCode {
-					t.Errorf("%v, %v; want %s", cred, err, c.wantCode)
+				// Never a login: one without --profile writes the default
+				// profile.
+				e, ok := errors.AsType[*output.Error](err)
+				if !ok || e.Code != c.wantCode || !errors.Is(err, ErrLoginChanged) {
+					t.Fatalf("%v, %v; want %s", cred, err, c.wantCode)
 				}
+				checkLoginGone(t, e, c.sameAccount)
 				return
 			}
 			if err != nil || oauthtest.Name(cred.Token) != c.want || cred.Profile != DefaultProfile {
 				t.Errorf("%v, %v; want %s of the default profile", cred, err, c.want)
 			}
+		})
+	}
+}
+
+// checkLoginGone fails unless e is the error of a login replaced while a
+// command ran: another run when the profile holds a login of the same
+// account, else no recovery and a hint to check the account first.
+func checkLoginGone(t *testing.T, e *output.Error, sameAccount bool) {
+	t.Helper()
+	if sameAccount {
+		if !e.Retryable || e.Recovery == nil || e.Recovery.Action != "retry" || e.Hint != "Run the command again: profile 'default' now holds a new login of the same account." {
+			t.Errorf("retryable %v, recovery %v, hint %q; want another run", e.Retryable, e.Recovery, e.Hint)
+		}
+		return
+	}
+	if e.Retryable || e.Recovery != nil || e.Hint != "Another run may use another account or site: check which it would use (meshy auth status), and run the command again only if that is the account to use." {
+		t.Errorf("retryable %v, recovery %v, hint %q; want no recovery, the account checked first", e.Retryable, e.Recovery, e.Hint)
+	}
+}
+
+// A login replaced on the production file, found by a later read or, under
+// the refresh lock, by the read that chose the site, is not refreshed.
+// From that read alone, another run is the same one only with the same
+// account, the same profile and the same site: the region the profile is
+// stored for, unless MESHY_REGION chooses it for every run. Nothing is
+// sent: the check comes first.
+func TestALoginReplacedOnTheProductionFile(t *testing.T) {
+	for name, c := range map[string]struct {
+		later       bool // found by a later read; else under the refresh lock
+		user        string
+		region, env Region
+		otherActive bool
+		sameAccount bool
+	}{
+		"before its refresh, by a login of the same account":                                   {false, "user-1", "", "", false, true},
+		"before its refresh, by a login of another account":                                    {false, "user-2", "", "", false, false},
+		"before its refresh, by a login of the same account, with another profile made active": {false, "user-1", "", "", true, false},
+		"before its refresh, by a login of the same account on the other site":                 {false, "user-1", RegionCN, "", false, false},
+		"later, on the same site":                                                              {true, "user-1", "", "", false, true},
+		"later, on the other site":                                                             {true, "user-1", RegionCN, "", false, false},
+		"later, on the other site, MESHY_REGION chooses":                                       {true, "user-1", RegionCN, RegionGlobal, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kv := []string{"HTTPS_PROXY", "http://127.0.0.1:9"}
+			if c.env != "" {
+				kv = append(kv, RegionEnv, string(c.env))
+			}
+			getenv, _ := testEnv(t, kv...)
+			store := testStore(t, getenv, "")
+			clock := newClock()
+			save := func(name, login, user string, region Region, issued time.Time) {
+				if _, err := store.SaveProfile(t.Context(), name, Profile{Kind: KindOAuth, AccessToken: "at_" + login, RefreshToken: "rt_" + login,
+					LoginID: login, UserID: user, Region: string(region), IssuedAt: issued.UnixMilli(), ExpiresAt: issued.Add(15 * time.Minute).UnixMilli()}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			issued := clock.Now()
+			if !c.later {
+				issued = issued.Add(-16 * time.Minute) // due: the first read refreshes it
+			}
+			save(DefaultProfile, "login-1", "user-1", "", issued)
+			r := NewResolver(getenv, "", "")
+			r.Now = clock.Now
+			site, err := r.Site()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.later {
+				if _, err := r.ResolveAt(t.Context(), site); err != nil {
+					t.Fatal(err)
+				}
+			}
+			save(DefaultProfile, "login-2", c.user, c.region, clock.Now())
+			if c.otherActive {
+				save("other", "login-3", "user-2", "", clock.Now())
+			}
+			cred, err := r.ResolveAt(t.Context(), site)
+			e, ok := errors.AsType[*output.Error](err)
+			if !ok || e.Code != output.CodeAuth || !errors.Is(err, ErrLoginChanged) {
+				t.Fatalf("%v, %v; want auth", cred, err)
+			}
+			checkLoginGone(t, e, c.sameAccount)
 		})
 	}
 }

@@ -3,6 +3,7 @@ package auth
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -420,36 +421,53 @@ func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *
 			p = f.Profiles[name]
 		}
 		if p == nil || p.Kind != pin.Kind || p.LoginID != pin.LoginID || (pin.Subject != "" && p.UserID != pin.Subject) {
-			return nil, loginGone(name)
+			return nil, r.loginGone(f, baseURL, name, p, sameAccount(pin.Kind, pin.Subject, p))
 		}
 	}
 	if p == nil && r.Profile != "" {
 		return nil, &output.Error{Code: output.CodeAuth,
 			Message: fmt.Sprintf("No stored profile named '%s' in %s. Known: %s", r.Profile, store.Path, knownProfiles(f)),
-			Hint:    fmt.Sprintf("Run: meshy auth login --profile %s", r.Profile),
+			Hint:    r.signInHint(baseURL, r.Profile),
 		}
 	}
 	if p == nil {
-		return nil, AuthRequired()
+		return nil, r.authRequired(baseURL, name, nil)
 	}
 	if p.NeedsLoginAt != 0 {
 		return nil, r.needsLoginError(baseURL, name, p)
 	}
-	secrets, err := store.Secrets(ctx, p)
+	secrets, err := r.OpenSecrets(ctx, baseURL, store, name, p)
 	if err != nil {
 		return nil, err
 	}
 	if pin != nil && p.Kind == KindAPIKey && secrets.APIKey != pin.Token {
-		return nil, loginGone(name)
+		// An API key names no account: another one may be anyone's.
+		return nil, r.loginGone(f, baseURL, name, p, false)
 	}
 	if refresh && p.Kind == KindOAuth && refreshDue(p, secrets.AccessToken, r.now()) {
 		return r.refresh(ctx, baseURL, store, name, p, secrets)
 	}
 	c := credentialOf(name, p, secrets)
 	if placeholderKeys[c.Token] {
-		return nil, AuthRequired()
+		return nil, r.authRequired(baseURL, name, p)
 	}
 	return c, nil
+}
+
+// OpenSecrets opens the secrets of the stored login p (profile name), read
+// from the credentials file of siteBase, as Store.Secrets does. When they
+// cannot be opened, the error says how to sign in again as that login, on
+// its own site (relogin), instead of a bare meshy auth login.
+func (r *Resolver) OpenSecrets(ctx context.Context, siteBase string, store *Store, name string, p *Profile) (Secrets, error) {
+	s, err := store.Secrets(ctx, p)
+	if e, ok := errors.AsType[*output.Error](err); ok && e.Code == output.CodeAuth {
+		command, hint := r.relogin(siteBase, name, p)
+		out := *e
+		out.Hint = unlockHint + hint
+		out.Recovery = &output.Recovery{Action: "login", Command: command}
+		return s, &out
+	}
+	return s, err
 }
 
 // credentialOf is the credential a stored profile holds.
@@ -462,15 +480,63 @@ func credentialOf(name string, p *Profile, secrets Secrets) *Credential {
 	return c
 }
 
-// loginGone is the error for a stored login that was removed, or replaced
-// by another one, after the run started using it.
-func loginGone(name string) *output.Error {
-	return &output.Error{
-		Code:     output.CodeAuth,
-		Message:  fmt.Sprintf("the login stored as profile '%s' was removed or replaced by another login while this command ran", name),
-		Hint:     LoginHint,
-		Recovery: &output.Recovery{Action: "login"},
+// ErrLoginChanged is in the chain of the error for a stored login that was
+// removed, or replaced by another one, while a command ran.
+var ErrLoginChanged = errors.New("the stored login changed while the command ran")
+
+// loginGone is the error for the stored login name that was removed, or
+// replaced by p, after the run that sends to siteBase started using it; f
+// is the credentials file as read now. A login would be wrong (without
+// --profile it writes the default profile and makes it the active one):
+// the way on is another run. As far as this read can tell, that run is the
+// same one only when it takes name again (the profile --profile names,
+// else the one f makes active), p holds a login of the same account
+// (sameAccount), and it sends to the same site. Anything else (another
+// account, a removed profile, another profile made active, the same account
+// signed in on the other site) could pay with another account or miss the
+// task, and is for a person to check first. Whatever changes after this
+// read, this error cannot see.
+func (r *Resolver) loginGone(f *File, siteBase, name string, p *Profile, sameAccount bool) *output.Error {
+	e := &output.Error{
+		Code:    output.CodeAuth,
+		Message: fmt.Sprintf("the login stored as profile '%s' was removed or replaced by another login while this command ran", name),
+		Err:     ErrLoginChanged,
 	}
+	if next, _ := r.selected(f); sameAccount && next == name && r.nextSite(p) == siteBase {
+		e.Hint = fmt.Sprintf("Run the command again: profile '%s' now holds a new login of the same account.", name)
+		e.Retryable, e.Recovery = true, &output.Recovery{Action: "retry"}
+		return e
+	}
+	status, quote := "meshy auth status", ""
+	if r.Profile != "" {
+		status += " --profile " + r.Profile
+		_, quote = loginCommand(r.Profile)
+	}
+	e.Hint = fmt.Sprintf("Another run may use another account or site: check which it would use (%s%s), and run the command again only if that is the account to use.", status, quote)
+	return e
+}
+
+// nextSite is the API base another run takes with the stored profile p, as
+// Site chooses it: MESHY_BASE_URL_V2 or MESHY_REGION when set (they hold
+// for this run too), else the region p is stored for.
+func (r *Resolver) nextSite(p *Profile) string {
+	if explicit, err := r.explicitBaseURL(); explicit != "" || err != nil {
+		return explicit
+	}
+	if raw := strings.TrimSpace(r.Getenv(RegionEnv)); raw != "" {
+		return RegionBaseURL(Region(raw))
+	}
+	if p != nil && p.Region == string(RegionCN) {
+		return RegionBaseURL(RegionCN)
+	}
+	return RegionBaseURL(RegionGlobal)
+}
+
+// sameAccount reports whether the stored profile p holds an OAuth login of
+// the account a run's first login (kind, subject: its user id) belonged
+// to. Nothing else can be told apart: an API key names no account.
+func sameAccount(kind Kind, subject string, p *Profile) bool {
+	return p != nil && kind == KindOAuth && p.Kind == KindOAuth && subject != "" && p.UserID == subject
 }
 
 // NeedsLogin is a stored login the server stopped accepting.
@@ -520,4 +586,31 @@ func AuthRequired() *output.Error {
 		Hint:     LoginHint,
 		Recovery: &output.Recovery{Action: "login"},
 	}
+}
+
+// authRequired is AuthRequired for a run on siteBase whose selected profile
+// name holds no usable credential: p, a stored profile with a placeholder
+// key, is signed in again as itself (relogin, which keeps its region);
+// with no stored profile, the hint signs in where this run looks for the
+// login, and no command is named: nothing says which region that is.
+func (r *Resolver) authRequired(siteBase, name string, p *Profile) *output.Error {
+	e := AuthRequired()
+	if p != nil {
+		command, hint := r.relogin(siteBase, name, p)
+		e.Hint, e.Recovery = hint, &output.Recovery{Action: "login", Command: command}
+		return e
+	}
+	e.Hint = r.signInHint(siteBase, name)
+	return e
+}
+
+// signInHint is how to sign in as profile name ("" is the default one) for
+// a run on siteBase. On a site other than production, the login lands where
+// this run looks for it only while MESHY_BASE_URL_V2 stays as it is.
+func (r *Resolver) signInHint(siteBase, name string) string {
+	login, quote := loginCommand(cmp.Or(name, DefaultProfile))
+	if IsNonProdBaseURL(siteBase) {
+		return fmt.Sprintf("With %s still set to this API base, run: %s%s  (or export MESHY_API_KEY)", BaseURLEnv, login, quote)
+	}
+	return fmt.Sprintf("Run: %s%s  (or export MESHY_API_KEY)", login, quote)
 }

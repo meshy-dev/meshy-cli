@@ -79,9 +79,13 @@ meshy <resource> list [--page-size <n>]
   An OAuth profile without an account id or login id (saved before `login_id` existed)
   is refused a replay (`credential_unverified`) — run `meshy auth login` once first.
 - **An error after `create` was accepted still names the task**: read
-  `result.task_id` / `result.submission.task_id` and `result.next` from any
-  non-zero exit (11 local I/O, 8 timeout, 130 interrupt) before deciding
-  anything; never create again because a later step failed.
+  `result.task_id` / `result.submission.task_id` from any non-zero exit (11 local
+  I/O, 8 timeout, 130 interrupt) before deciding anything, then `result.next`
+  when it is there; never create again because a later step failed.
+  `result.next` is left out when the stored login was removed or replaced
+  mid-run and another run may not use the same account, profile and API base:
+  wait for the task as the hint says, signed in as the account that created it,
+  on the API base the hint names.
 - `-o <dir>` saves the primary files of a SUCCEEDED task (model formats it produced,
   thumbnail, images, the rig/animation result in GLB) plus `meta.json`; `-o <file.ext>`
   saves the one file of that format (`-o car.glb`, `-o hero.fbx` on a rig). Texture

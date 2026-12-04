@@ -136,8 +136,10 @@ meshy make "a red sports car" --max-credits 25     # refuse to start when over b
 ```
 
 All guards run before the task is created. If the wait ends early, the task
-keeps running and the result's `next` commands wait for it; running `make`
-again creates a new task and pays again.
+keeps running: run the result's `next` commands when they are there, and
+otherwise wait for the task as the error's hint says (when `next` is left out
+is in [scripting.md](scripting.md)). Running `make` again creates a new task
+and pays again.
 
 ## At a glance
 

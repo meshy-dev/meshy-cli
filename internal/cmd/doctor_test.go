@@ -67,6 +67,9 @@ func TestDoctorSendsNothingWithoutCheckAPI(t *testing.T) {
 	expect(t, cs, "config_dir", "ok", "does not exist yet")
 	expect(t, cs, "base_url", "ok", a.srv.URL+"/openapi/v2 (from MESHY_BASE_URL_V2)")
 	expect(t, cs, "credential", "warn", "no credential")
+	// The shared error's hint: a login lands here only while
+	// MESHY_BASE_URL_V2 stays set.
+	expect(t, cs, "credential", "warn", "With MESHY_BASE_URL_V2 still set to this API base, run: meshy auth login  (or export MESHY_API_KEY)")
 	expect(t, cs, "key_store", "skipped", "no stored login")
 	expect(t, cs, "workspace", "skipped", "--workspace not given")
 	expect(t, cs, "oauth", "skipped", "--check-api")
@@ -519,7 +522,8 @@ func TestDoctorFixes(t *testing.T) {
 
 // A login replaced under the same name while doctor runs fails the balance
 // read, and the report names no login to run: one would overwrite the new
-// login.
+// login. Nor does it say to run doctor again before the account is
+// checked, in the detail and the error alike.
 func TestDoctorReplacedLoginHasNoFix(t *testing.T) {
 	var a *api
 	var e authEnv
@@ -548,10 +552,14 @@ func TestDoctorReplacedLoginHasNoFix(t *testing.T) {
 		t.Fatalf("exit %d after %d balance reads, want 3 after none\n%s", r.code, balance, r.stdout)
 	}
 	cs := checks(t, env)
-	expect(t, cs, "api", "fail", "was removed or replaced")
+	// An API key names no account: the account is for a person to check
+	// before another run.
+	check := "Another run may use another account or site: check which it would use (meshy auth status), and run the command again only if that is the account to use."
+	expect(t, cs, "api", "fail", "was removed or replaced by another login while this command ran "+check)
 	if fix, ok := cs["api"]["fix"]; ok {
 		t.Errorf("api fix %v, want none", fix)
 	}
+	checkRecovery(t, r, env, recoveryOf{exit: 3, hint: check})
 }
 
 // .env files in the working directory are named, never read.
