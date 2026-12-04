@@ -195,8 +195,9 @@ func errorText(err error) string {
 // loginFix is the fix of a check that failed with err: the login recovery
 // command the error itself carries, which names the profile and the
 // region. An error without one (a login replaced while doctor ran, whose
-// recovery is another run; a login on a site the command cannot name) gets
-// no fix: a login guessed from another read could overwrite the wrong one.
+// way on is another run or a check of the account first; a login on a site
+// the command cannot name) gets no fix: a login guessed from another read
+// could overwrite the wrong one.
 func loginFix(err error) string {
 	if e := output.Classify(err); e.Recovery != nil && e.Recovery.Action == "login" {
 		return e.Recovery.Command
