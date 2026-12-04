@@ -14,6 +14,7 @@ import (
 
 	"github.com/meshy-dev/meshy-cli/internal/auth"
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
+	"github.com/meshy-dev/meshy-cli/internal/exec"
 	"github.com/meshy-dev/meshy-cli/internal/files"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
@@ -154,17 +155,18 @@ func TestDownloadOfATaskWhoseLinksWereLeftOut(t *testing.T) {
 					t.Errorf("%q: wrote %v", args, entries)
 				}
 				// The hint saves the same task's files with the command
-				// that reads it again.
-				save := ", then save the files of task " + fileTaskID + " with: meshy " + args[0] + " "
+				// that reads it again, with this run's credential.
+				save := " save the files of task " + fileTaskID + " with: meshy " + args[0] + " "
 				recovery, _ := errObj["recovery"].(map[string]any)
 				hint, _ := errObj["hint"].(string)
 				if c.wantCode == output.CodeAuth {
-					if recovery["action"] != "login" || !strings.Contains(msg, downloadScope) ||
-						!strings.HasPrefix(hint, "Sign in again and keep the permission to download files (") ||
-						!strings.Contains(hint, "meshy auth login") || !strings.Contains(hint, save) {
+					// Another site than production's: no command to run as
+					// it is, and the hint names the profile.
+					if recovery["action"] != "login" || recovery["command"] != nil || !strings.Contains(msg, downloadScope) ||
+						!strings.HasPrefix(hint, "Sign in again with meshy auth login --profile default, keeping the permission to download files; then"+save) {
 						t.Errorf("%q: the error does not say to sign in again and save the task's files: %v", args, errObj)
 					}
-				} else if recovery != nil || !strings.HasPrefix(hint, files.WithheldCauses+"; then save the files of task "+fileTaskID+" with: meshy "+args[0]+" ") {
+				} else if recovery != nil || !strings.HasPrefix(hint, files.WithheldCauses+". Once the credential this command used can download them,"+save) {
 					t.Errorf("%q: recovery %v, hint %q; want none, and the hint naming every cause", args, recovery, hint)
 				}
 			}
@@ -248,7 +250,7 @@ func TestMakeWithALoginWithoutTheDownloadScope(t *testing.T) {
 	if r.code != output.ExitAuth || field(env, "error.recovery.action") != "login" || field(env, "result.task_id") != fileTaskID {
 		t.Fatalf("exit %d\n%s", r.code, r.stdout)
 	}
-	if !strings.Contains(hint, ", then save the files of task "+fileTaskID+" with: meshy tasks get "+fileTaskID+" -o ") || strings.Contains(hint, "meshy make") {
+	if !strings.Contains(hint, "; then save the files of task "+fileTaskID+" with: meshy tasks get "+fileTaskID+" -o ") || strings.Contains(hint, "meshy make") {
 		t.Errorf("hint %q", hint)
 	}
 	posts := 0
@@ -272,5 +274,35 @@ func TestDownloadOfADepthMapRelief(t *testing.T) {
 	r := runEnv(t, a.env(t), "download", fileTaskID, "-o", outDir(t), "--format", "json")
 	if got := savedNames(t, r.envelope(t)); r.code != 0 || !slices.Equal(got, []string{"depth_map.png", "thumbnail.png"}) {
 		t.Errorf("exit %d, saved %q\n%s", r.code, got, r.stdout)
+	}
+}
+
+// The login to sign in again is the profile that answered, on the site that
+// answered: its region comes from that site, never from the credentials
+// file, which another login may hold by then.
+func TestSignInAgainGoesByTheSiteThatAnswered(t *testing.T) {
+	env := map[string]string{"MESHY_CONFIG_DIR": t.TempDir(), "MESHY_KEYRING": "file", "MESHY_KEYRING_SERVICE": "meshy-cli-test-cmd"}
+	getenv := func(k string) string { return env[k] }
+	path, err := auth.CredentialsPath(getenv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &auth.Store{Path: path, Keyring: &auth.Keyring{Getenv: getenv}}
+	for _, name := range []string{"work", "my work"} {
+		if _, err := store.SaveProfile(t.Context(), name, auth.Profile{Kind: auth.KindOAuth, AccessToken: "at", RefreshToken: "rt", LoginID: "l", Region: "cn"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for region, want := range map[auth.Region]string{auth.RegionGlobal: "meshy auth login --profile work --region global", auth.RegionCN: "meshy auth login --profile work --region cn"} {
+		x := &exec.Executor{Base: func() (string, error) { return auth.RegionBaseURL(region), nil }}
+		if command, login := signInAgain(&Invocation{Getenv: getenv}, x, "work"); command != want || login != want {
+			t.Errorf("%s: %q, %q; want %q", region, command, login, want)
+		}
+	}
+	// A name the shell needs quoted: no command to run as it is; the hint
+	// quotes it.
+	x := &exec.Executor{Base: func() (string, error) { return auth.RegionBaseURL(auth.RegionGlobal), nil }}
+	if command, login := signInAgain(&Invocation{Getenv: getenv}, x, "my work"); command != "" || login != "meshy auth login --profile "+files.ShellWord("my work") {
+		t.Errorf("my work: %q, %q", command, login)
 	}
 }

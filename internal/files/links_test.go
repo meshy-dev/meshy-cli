@@ -74,7 +74,7 @@ func TestDownloadRefusesWithheldLinks(t *testing.T) {
 			d, _, err := Download(t.Context(), r)
 			e, ok := errors.AsType[*output.Error](err)
 			if d != nil || !ok || e.Code != output.CodeServer || !errors.Is(err, ErrLinksWithheld) || e.Message != c.message ||
-				e.Hint != WithheldCauses+"; then save the files of task t1 with: "+rerun {
+				e.Hint != WithheldCauses+". Once the credential this command used can download them, save the files of task t1 with: "+rerun {
 				t.Errorf("%s, %+v: Download = %v, %#v", name, r, d, err)
 			}
 			if entries, _ := os.ReadDir(root); len(entries) > 0 {

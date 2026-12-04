@@ -81,9 +81,10 @@ const downloadScope = "asset:file:download"
 // came without a link, when the credential that read the task explains it
 // (x.AnsweredBy): an OAuth login held to permissions that leave out
 // downloadScope, such as one made before the CLI asked for it, or one whose
-// approval unticked it. e is then an auth error whose recovery signs in
-// again, and whose hint then saves the same task's files with rerun: a
-// create already paid for is not sent again.
+// approval unticked it. e is then an auth error whose recovery signs that
+// login in again, and whose hint then saves the same task's files with
+// rerun, which keeps this run's credential flags: a create already paid for
+// is not sent again.
 func withheldFrom(inv *Invocation, x *exec.Executor, id, rerun string, e *output.Error) {
 	c, ok := x.AnsweredBy()
 	if !ok || c.Kind != credential.OAuth || !auth.LacksScope(c.Secret, downloadScope) {
@@ -92,34 +93,30 @@ func withheldFrom(inv *Invocation, x *exec.Executor, id, rerun string, e *output
 	e.Code = output.CodeAuth
 	e.Message = fmt.Sprintf("the API sent no link to the files of task %s: the login it was read with does not have the permission to download files (%s) (nothing was downloaded)", id, downloadScope)
 	e.Recovery = &output.Recovery{Action: "login"}
-	signIn := "Sign in again and keep the permission to download files"
+	signIn := "Sign in again"
 	if c.Source == string(auth.SourceFile) {
-		if command, hint := relogin(inv, x, c.Profile); hint != "" {
-			signIn += " (" + hint + ")"
-			e.Recovery.Command = command
-		}
+		command, login := signInAgain(inv, x, c.Profile)
+		signIn += " with " + login
+		e.Recovery.Command = command
 	}
-	e.Hint = fmt.Sprintf("%s, then save the files of task %s with: %s", signIn, id, rerun)
+	e.Hint = fmt.Sprintf("%s, keeping the permission to download files; then save the files of task %s with: %s", signIn, id, rerun)
 }
 
-// relogin is auth.Resolver.Relogin for the stored login profile of the site
-// x sends to: the command that signs it in again, when it can be run as it
-// is, and the hint. Both are empty when the profile cannot be read.
-func relogin(inv *Invocation, x *exec.Executor, profile string) (command, hint string) {
+// signInAgain is how to sign the stored login profile in again on the site
+// x sent to, the one that answered. login always names the profile;
+// command is the same when it can be run as it is (auth.Resolver.Relogin:
+// the production file, with that site's region), else "". Nothing is read
+// from the credentials file, which another login may have replaced since.
+func signInAgain(inv *Invocation, x *exec.Executor, profile string) (command, login string) {
+	login = "meshy auth login --profile " + files.ShellWord(profile)
 	base, err := x.BaseURL()
 	if err != nil {
-		return "", ""
+		return "", login
 	}
-	r := inv.Auth()
-	store, err := r.Store(base)
-	if err != nil {
-		return "", ""
+	if command, _ = inv.Auth().Relogin(base, profile, &auth.Profile{Region: string(auth.RegionOf(base))}); command != "" {
+		login = command
 	}
-	f, err := store.Read()
-	if err != nil || f == nil || f.Profiles[profile] == nil {
-		return "", ""
-	}
-	return r.Relogin(base, profile, f.Profiles[profile])
+	return command, login
 }
 
 // rerun is the command that runs the same download again from anywhere:

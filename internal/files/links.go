@@ -59,7 +59,7 @@ func hasFileField(output map[string]json.RawMessage) bool {
 // WithheldCauses says why the API leaves out a task's file links, when the
 // CLI cannot tell which applies.
 const WithheldCauses = "The API leaves out the links to a task's files for a credential without the permission to download them (asset:file:download), " +
-	"and for some tasks whose files only the Meshy website hands out. To get them, sign in again with meshy auth login and keep that permission, or use an API key that has it"
+	"such as an API key created without it, and for some tasks whose files only the Meshy website hands out"
 
 // withheldError is the error of a download of a task whose links were left
 // out (linksWithheld), raised before any file is fetched. previews says
@@ -72,7 +72,9 @@ func withheldError(taskID string, previews bool, rerun string) *output.Error {
 	}
 	hint := WithheldCauses + "."
 	if rerun != "" {
-		hint = WithheldCauses + "; then save the files of task " + taskID + " with: " + rerun
+		// rerun keeps this run's credential flags, so it is the credential
+		// this run used that needs the permission.
+		hint = WithheldCauses + ". Once the credential this command used can download them, save the files of task " + taskID + " with: " + rerun
 	}
 	return &output.Error{
 		Code:    output.CodeServer,
