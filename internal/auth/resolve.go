@@ -421,7 +421,7 @@ func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *
 			p = f.Profiles[name]
 		}
 		if p == nil || p.Kind != pin.Kind || p.LoginID != pin.LoginID || (pin.Subject != "" && p.UserID != pin.Subject) {
-			return nil, r.loginGone(f, name, sameAccount(pin.Kind, pin.Subject, p))
+			return nil, r.loginGone(f, baseURL, name, p, sameAccount(pin.Kind, pin.Subject, p))
 		}
 	}
 	if p == nil && r.Profile != "" {
@@ -442,7 +442,7 @@ func (r *Resolver) stored(ctx context.Context, baseURL string, store *Store, f *
 	}
 	if pin != nil && p.Kind == KindAPIKey && secrets.APIKey != pin.Token {
 		// An API key names no account: another one may be anyone's.
-		return nil, r.loginGone(f, name, false)
+		return nil, r.loginGone(f, baseURL, name, p, false)
 	}
 	if refresh && p.Kind == KindOAuth && refreshDue(p, secrets.AccessToken, r.now()) {
 		return r.refresh(ctx, baseURL, store, name, p, secrets)
@@ -485,21 +485,24 @@ func credentialOf(name string, p *Profile, secrets Secrets) *Credential {
 var ErrLoginChanged = errors.New("the stored login changed while the command ran")
 
 // loginGone is the error for the stored login name that was removed, or
-// replaced by another one, after the run started using it; f is the
-// credentials file as read now. A login would be wrong (without --profile
-// it writes the default profile and makes it the active one): the way on
-// is another run. That run uses the profile --profile names, else the one
-// f makes active, so it is the recovery only when that is still name and
-// holds a login of the same account (sameAccount). Anything else (another
-// account, a removed profile, another profile made active) could pay with
-// another account, and is for a person to check first.
-func (r *Resolver) loginGone(f *File, name string, sameAccount bool) *output.Error {
+// replaced by p, after the run that sends to siteBase started using it; f
+// is the credentials file as read now. A login would be wrong (without
+// --profile it writes the default profile and makes it the active one):
+// the way on is another run. As far as this read can tell, that run is the
+// same one only when it takes name again (the profile --profile names,
+// else the one f makes active), p holds a login of the same account
+// (sameAccount), and it sends to the same site. Anything else (another
+// account, a removed profile, another profile made active, the same account
+// signed in on the other site) could pay with another account or miss the
+// task, and is for a person to check first. Whatever changes after this
+// read, this error cannot see.
+func (r *Resolver) loginGone(f *File, siteBase, name string, p *Profile, sameAccount bool) *output.Error {
 	e := &output.Error{
 		Code:    output.CodeAuth,
 		Message: fmt.Sprintf("the login stored as profile '%s' was removed or replaced by another login while this command ran", name),
 		Err:     ErrLoginChanged,
 	}
-	if next, _ := r.selected(f); sameAccount && next == name {
+	if next, _ := r.selected(f); sameAccount && next == name && r.nextSite(p) == siteBase {
 		e.Hint = fmt.Sprintf("Run the command again: profile '%s' now holds a new login of the same account.", name)
 		e.Retryable, e.Recovery = true, &output.Recovery{Action: "retry"}
 		return e
@@ -509,8 +512,24 @@ func (r *Resolver) loginGone(f *File, name string, sameAccount bool) *output.Err
 		status += " --profile " + r.Profile
 		_, quote = loginCommand(r.Profile)
 	}
-	e.Hint = fmt.Sprintf("Another run may use another account: check which one it would use (%s%s), and run the command again only if that is the account to use.", status, quote)
+	e.Hint = fmt.Sprintf("Another run may use another account or site: check which it would use (%s%s), and run the command again only if that is the account to use.", status, quote)
 	return e
+}
+
+// nextSite is the API base another run takes with the stored profile p, as
+// Site chooses it: MESHY_BASE_URL_V2 or MESHY_REGION when set (they hold
+// for this run too), else the region p is stored for.
+func (r *Resolver) nextSite(p *Profile) string {
+	if explicit, err := r.explicitBaseURL(); explicit != "" || err != nil {
+		return explicit
+	}
+	if raw := strings.TrimSpace(r.Getenv(RegionEnv)); raw != "" {
+		return RegionBaseURL(Region(raw))
+	}
+	if p != nil && p.Region == string(RegionCN) {
+		return RegionBaseURL(RegionCN)
+	}
+	return RegionBaseURL(RegionGlobal)
 }
 
 // sameAccount reports whether the stored profile p holds an OAuth login of

@@ -580,23 +580,29 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 		// that runs the same command again (a login of the same account
 		// replaced it meanwhile, the credentials lock) could create it
 		// again: it waits for it instead. A login that may be another
-		// account's cannot wait for it: the task is the first account's.
+		// account's, or on another site, cannot wait for it: the task is
+		// the first account's, on the first site.
 		wait := waitCommand(inv, src, id, save)
 		next := nextWith(inv, src, id, save)
 		e := output.Classify(err)
-		e.Message += fmt.Sprintf(" (task %s was created and keeps running; `%s` waits for it)", id, wait)
 		switch {
 		case e.Recovery != nil && e.Recovery.Action == "retry":
 			e.Retryable, e.Recovery = false, &output.Recovery{Action: "wait", Command: wait}
 			e.Hint = fmt.Sprintf("Run: %s  (running the create again could create another task)", wait)
 		case errors.Is(err, auth.ErrLoginChanged):
-			// No result.next here, though the task may still be running
-			// (an exception to D-034): run as they are, its commands read
-			// the task as the account another run would use, whose answer
-			// (404) reads as "no such task" to a caller that might create
-			// it again.
-			e.Hint = fmt.Sprintf("Task %s belongs to the account this command started with: signed in as that account, run: %s", id, wait)
+			// The login changed, and another run may not be the account
+			// and site that created the task: no output carries a command
+			// to run as it is. Not even result.next, though the task may
+			// still be running (an exception to D-034): its commands would
+			// read the task as another account, whose answer (404) reads as
+			// "no such task" to a caller that might create it again.
+			base, _ := x.BaseURL()
+			e.Message += fmt.Sprintf(" (task %s was created on %s and keeps running under the account this command started with)", id, base)
+			e.Hint = fmt.Sprintf("Task %s belongs to the account this command started with, on %s: signed in as that account there, run: %s", id, base, wait)
 			next = nil
+		}
+		if next != nil {
+			e.Message += fmt.Sprintf(" (task %s was created and keeps running; `%s` waits for it)", id, wait)
 		}
 		e.Result = &waitResult{TaskID: id, Submission: &sub, Next: next}
 		e.Warnings = append(warnings, e.Warnings...)

@@ -252,7 +252,7 @@ func oauthLogin(ctx context.Context, t *testing.T, e authEnv, name, login, user 
 
 const (
 	sameAccountAgain = "Run the command again: profile 'work' now holds a new login of the same account."
-	checkAccount     = "Another run may use another account: check which one it would use (meshy auth status), and run the command again only if that is the account to use."
+	checkAccount     = "Another run may use another account or site: check which it would use (meshy auth status), and run the command again only if that is the account to use."
 )
 
 // A login replaced under the same profile before a create is sent stops the
@@ -300,6 +300,7 @@ func TestALoginReplacedBeforeACreateIsSent(t *testing.T) {
 func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 	wait := "meshy tasks wait " + taskID + " --profile work"
 	waitActive := "meshy tasks wait " + taskID
+	const baseMark = "<base>" // the run's API base, known once the server is up
 	cases := map[string]struct {
 		user string
 		// otherActive also makes another profile active, and the run
@@ -309,9 +310,9 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 	}{
 		"by a login of the same account": {"user-1", false, recoveryOf{exit: 3, hint: "Run: " + wait + "  (running the create again could create another task)", action: "wait", command: wait}},
 		"by a login of another account": {"user-2", false, recoveryOf{exit: 3,
-			hint: "Task " + taskID + " belongs to the account this command started with: signed in as that account, run: " + wait}},
+			hint: "Task " + taskID + " belongs to the account this command started with, on " + baseMark + ": signed in as that account there, run: " + wait}},
 		"by a login of the same account, with another profile made active": {"user-1", true, recoveryOf{exit: 3,
-			hint: "Task " + taskID + " belongs to the account this command started with: signed in as that account, run: " + waitActive}},
+			hint: "Task " + taskID + " belongs to the account this command started with, on " + baseMark + ": signed in as that account there, run: " + waitActive}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -337,7 +338,15 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 				args = append(args, "--profile", "work")
 			}
 			r, env := e.run(t, args...)
-			checkRecovery(t, r, env, c.want)
+			want := c.want
+			want.hint = strings.ReplaceAll(want.hint, baseMark, e["MESHY_BASE_URL_V2"])
+			checkRecovery(t, r, env, want)
+			// Only an outcome that waits as the same account carries a
+			// command to run as it is, in the message as anywhere else.
+			msg, _ := field(env, "error.message").(string)
+			if runnable := strings.Contains(msg, "`meshy tasks wait"); runnable != (c.want.action == "wait") {
+				t.Errorf("error.message %q: a command to run as it is: %v, want %v", msg, runnable, c.want.action == "wait")
+			}
 			if field(env, "result.task_id") != taskID || field(env, "result.submission.state") != "accepted" {
 				t.Errorf("result %v, want the created task", field(env, "result"))
 			}

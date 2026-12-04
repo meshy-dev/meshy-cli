@@ -554,7 +554,7 @@ func TestDoctorReplacedLoginHasNoFix(t *testing.T) {
 	cs := checks(t, env)
 	// An API key names no account: the account is for a person to check
 	// before another run.
-	check := "Another run may use another account: check which one it would use (meshy auth status), and run the command again only if that is the account to use."
+	check := "Another run may use another account or site: check which it would use (meshy auth status), and run the command again only if that is the account to use."
 	expect(t, cs, "api", "fail", "was removed or replaced by another login while this command ran "+check)
 	if fix, ok := cs["api"]["fix"]; ok {
 		t.Errorf("api fix %v, want none", fix)

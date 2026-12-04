@@ -622,7 +622,7 @@ func checkLoginGone(t *testing.T, e *output.Error, sameAccount bool) {
 		}
 		return
 	}
-	if e.Retryable || e.Recovery != nil || e.Hint != "Another run may use another account: check which one it would use (meshy auth status), and run the command again only if that is the account to use." {
+	if e.Retryable || e.Recovery != nil || e.Hint != "Another run may use another account or site: check which it would use (meshy auth status), and run the command again only if that is the account to use." {
 		t.Errorf("retryable %v, recovery %v, hint %q; want no recovery, the account checked first", e.Retryable, e.Recovery, e.Hint)
 	}
 }
@@ -634,36 +634,86 @@ func checkLoginGone(t *testing.T, e *output.Error, sameAccount bool) {
 func TestALoginReplacedBeforeItsRefresh(t *testing.T) {
 	for name, c := range map[string]struct {
 		user        string
+		region      Region
 		otherActive bool
 		sameAccount bool
 	}{
-		"by a login of the same account":                                   {"user-1", false, true},
-		"by a login of another account":                                    {"user-2", false, false},
-		"by a login of the same account, with another profile made active": {"user-1", true, false},
+		"by a login of the same account":                                   {"user-1", "", false, true},
+		"by a login of another account":                                    {"user-2", "", false, false},
+		"by a login of the same account, with another profile made active": {"user-1", "", true, false},
+		// Another run would send to the China site: not this run's.
+		"by a login of the same account on the other site": {"user-1", RegionCN, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			getenv, _ := testEnv(t, "HTTPS_PROXY", "http://127.0.0.1:9")
 			store := testStore(t, getenv, "")
 			clock := newClock()
-			save := func(login, user string, issued time.Time) {
+			save := func(login, user string, region Region, issued time.Time) {
 				if _, err := store.SaveProfile(t.Context(), DefaultProfile, Profile{Kind: KindOAuth, AccessToken: "at_" + login, RefreshToken: "rt_" + login,
-					LoginID: login, UserID: user, IssuedAt: issued.UnixMilli(), ExpiresAt: issued.Add(15 * time.Minute).UnixMilli()}); err != nil {
+					LoginID: login, UserID: user, Region: string(region), IssuedAt: issued.UnixMilli(), ExpiresAt: issued.Add(15 * time.Minute).UnixMilli()}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			save("login-1", "user-1", clock.Now().Add(-16*time.Minute))
+			save("login-1", "user-1", "", clock.Now().Add(-16*time.Minute))
 			r := NewResolver(getenv, "", "")
 			r.Now = clock.Now
 			site, err := r.Site()
 			if err != nil {
 				t.Fatal(err)
 			}
-			save("login-2", c.user, clock.Now())
+			save("login-2", c.user, c.region, clock.Now())
 			if c.otherActive {
 				if _, err := store.SaveProfile(t.Context(), "other", Profile{Kind: KindAPIKey, APIKey: "msy_other_login_000000"}); err != nil {
 					t.Fatal(err)
 				}
 			}
+			cred, err := r.ResolveAt(t.Context(), site)
+			e, ok := errors.AsType[*output.Error](err)
+			if !ok || e.Code != output.CodeAuth || !errors.Is(err, ErrLoginChanged) {
+				t.Fatalf("%v, %v; want auth", cred, err)
+			}
+			checkLoginGone(t, e, c.sameAccount)
+		})
+	}
+}
+
+// A later read of the production file that finds the run's profile
+// replaced decides from that read whether another run is the same one:
+// the same account and the same site. The site is the region the profile
+// is stored for, unless MESHY_REGION chooses it for every run.
+func TestALoginReplacedOnTheProductionFile(t *testing.T) {
+	for name, c := range map[string]struct {
+		region, env Region
+		sameAccount bool
+	}{
+		"on the same site":                        {"", "", true},
+		"on the other site":                       {RegionCN, "", false},
+		"on the other site, MESHY_REGION chooses": {RegionCN, RegionGlobal, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kv := []string{"HTTPS_PROXY", "http://127.0.0.1:9"}
+			if c.env != "" {
+				kv = append(kv, RegionEnv, string(c.env))
+			}
+			getenv, _ := testEnv(t, kv...)
+			store := testStore(t, getenv, "")
+			now := time.Now()
+			save := func(login string, region Region) {
+				if _, err := store.SaveProfile(t.Context(), DefaultProfile, Profile{Kind: KindOAuth, AccessToken: "at_" + login, RefreshToken: "rt_" + login,
+					LoginID: login, UserID: "user-1", Region: string(region), IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(time.Hour).UnixMilli()}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			save("login-1", "")
+			r := NewResolver(getenv, "", "")
+			site, err := r.Site()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.ResolveAt(t.Context(), site); err != nil {
+				t.Fatal(err)
+			}
+			save("login-2", c.region)
 			cred, err := r.ResolveAt(t.Context(), site)
 			e, ok := errors.AsType[*output.Error](err)
 			if !ok || e.Code != output.CodeAuth || !errors.Is(err, ErrLoginChanged) {
