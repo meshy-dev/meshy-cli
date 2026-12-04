@@ -157,14 +157,7 @@ func (r *Resolver) prodFile(siteBase string) bool {
 // MESHY_BASE_URL_V2's and has to be the login's own, the hint says what to
 // set first and there is no command.
 func (r *Resolver) relogin(siteBase, name string, p *Profile) (command, hint string) {
-	login := "meshy auth login"
-	if name != DefaultProfile {
-		login += " --profile " + name
-	}
-	quote := ""
-	if !plainName.MatchString(name) {
-		quote = ", with the profile name quoted for your shell"
-	}
+	login, quote := loginCommand(name)
 	if !r.prodFile(siteBase) {
 		return "", fmt.Sprintf("With %s pointing at the site this login came from, run: %s%s  (or export MESHY_API_KEY)", BaseURLEnv, login, quote)
 	}
@@ -180,6 +173,19 @@ func (r *Resolver) relogin(siteBase, name string, p *Profile) (command, hint str
 		return "", fmt.Sprintf("Run: %s%s  (or export MESHY_API_KEY)", login, quote)
 	}
 	return login, "Run: " + login + "  (or export MESHY_API_KEY)"
+}
+
+// loginCommand is meshy auth login as profile name, and what to add to a
+// hint when the name needs quoting.
+func loginCommand(name string) (login, quote string) {
+	login = "meshy auth login"
+	if name != DefaultProfile {
+		login += " --profile " + name
+	}
+	if !plainName.MatchString(name) {
+		quote = ", with the profile name quoted for your shell"
+	}
+	return login, quote
 }
 
 // Relogin is relogin, for meshy doctor's fix of a stored login.
@@ -217,7 +223,7 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 		return nil, cause
 	}
 	if snapSecrets.RefreshToken == "" {
-		return keep(expiredLogin(name, "it holds no refresh token"))
+		return keep(r.expiredLogin(siteBase, name, snap, "it holds no refresh token"))
 	}
 
 	var out *Credential
@@ -227,14 +233,14 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 		cur := f.Profiles[name]
 		if cur == nil || !sameLogin(cur, snap) {
 			// Another login replaced it since this run chose its site.
-			out, outErr = keep(output.Errorf(output.CodeAuth, "the login stored as profile '%s' changed while this command started; run it again", name))
+			out, outErr = keep(r.loginGone(f, siteBase, name, cur, sameAccount(snap.Kind, snap.UserID, cur)))
 			return errNoChange
 		}
 		if cur.NeedsLoginAt != 0 {
 			outErr = r.needsLoginError(siteBase, name, cur)
 			return errNoChange
 		}
-		secrets, err := store.Secrets(ctx, cur)
+		secrets, err := r.OpenSecrets(ctx, siteBase, store, name, cur)
 		if err != nil {
 			return err
 		}
@@ -244,7 +250,7 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 			return errNoChange
 		}
 		if secrets.RefreshToken == "" {
-			out, outErr = keep(expiredLogin(name, "it holds no refresh token"))
+			out, outErr = keep(r.expiredLogin(siteBase, name, cur, "it holds no refresh token"))
 			return errNoChange
 		}
 		base, err := r.issuerBase(siteBase, name, cur, secrets.AccessToken)
@@ -277,22 +283,23 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 		case ctx.Err() != nil && !errors.Is(err, context.DeadlineExceeded):
 			return err
 		default:
-			out, outErr = keep(err)
+			out, outErr = keep(r.asRelogin(err, siteBase, name, cur))
 			return errNoChange
 		}
 	})
 	switch {
+	// The two cases below need a new login, which writes the same file: it
+	// can be signed in again only once that write can succeed, so neither
+	// error has a recovery that would sign in now.
 	case err != nil && rotated:
 		return nil, &output.Error{Code: output.CodeLocalIO, Err: err,
 			Message: fmt.Sprintf("the login stored as profile '%s' was refreshed, but the new tokens could not be stored (%v); it will have to be signed in again", name, err),
-			Hint:    "Run: meshy auth login once the credentials file can be written", Recovery: &output.Recovery{Action: "login"}}
+			Hint:    r.reloginOnceWritable(siteBase, store, name, snap)}
 	case err != nil && marked:
-		command, hint := r.relogin(siteBase, name, snap)
 		return nil, &output.Error{Code: output.CodeLocalIO, Err: err,
-			Message:  fmt.Sprintf("the server refused the refresh token of the login stored as profile '%s' (invalid_grant), and marking it as needing a new login failed (%v); sign in again once the credentials file can be written", name, err),
-			Hint:     hint,
-			Recovery: &output.Recovery{Action: "login", Command: command},
-			Details:  map[string]any{"oauth_error": "invalid_grant"}}
+			Message: fmt.Sprintf("the server refused the refresh token of the login stored as profile '%s' (invalid_grant), and marking it as needing a new login failed (%v); sign in again once the credentials file can be written", name, err),
+			Hint:    r.reloginOnceWritable(siteBase, store, name, snap),
+			Details: map[string]any{"oauth_error": "invalid_grant"}}
 	case err != nil && outErr == nil && out == nil:
 		// The lock or the file: nothing was sent.
 		if ctx.Err() != nil {
@@ -342,13 +349,40 @@ func (r *Resolver) redeem(ctx context.Context, base, refreshToken string) (*toke
 	return o.refresh(tctx, ep, refreshToken)
 }
 
-func expiredLogin(name, why string) *output.Error {
+// reloginOnceWritable is the hint of a stored login p (profile name) that
+// has to be signed in again in a credentials file that could not be
+// written: first whatever stopped the write (a directory, the key store),
+// then relogin.
+func (r *Resolver) reloginOnceWritable(siteBase string, store *Store, name string, p *Profile) string {
+	_, hint := r.relogin(siteBase, name, p)
+	return fmt.Sprintf("First fix what kept %s from being written (see the error message), then sign in again. %s", store.Path, hint)
+}
+
+// expiredLogin is the error for the stored login p (profile name), whose
+// access token has expired and cannot be refreshed: it is signed in again
+// as itself, on its own site (relogin).
+func (r *Resolver) expiredLogin(siteBase, name string, p *Profile, why string) *output.Error {
+	command, hint := r.relogin(siteBase, name, p)
 	return &output.Error{
 		Code:     output.CodeAuth,
 		Message:  fmt.Sprintf("the login stored as profile '%s' has expired and cannot be refreshed: %s", name, why),
-		Hint:     LoginHint,
-		Recovery: &output.Recovery{Action: "login"},
+		Hint:     hint,
+		Recovery: &output.Recovery{Action: "login", Command: command},
 	}
+}
+
+// asRelogin is err, when it asks for a login without naming one (a token
+// endpoint refusing a refresh), as signing in again as the stored login p
+// (profile name) on its own site; any other err as it is.
+func (r *Resolver) asRelogin(err error, siteBase, name string, p *Profile) error {
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok || e.Recovery == nil || e.Recovery.Action != "login" || e.Recovery.Command != "" {
+		return err
+	}
+	command, hint := r.relogin(siteBase, name, p)
+	out := *e
+	out.Hint, out.Recovery = hint, &output.Recovery{Action: "login", Command: command}
+	return &out
 }
 
 // Renewed is the credential to send again after the API answered c with a

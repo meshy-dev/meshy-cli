@@ -69,12 +69,8 @@ func newDoctorCommand() *cobra.Command {
 		Long: "Check what API commands depend on and say what to fix. Each check is ok, warn, fail or\n" +
 			"skipped, with a fix command where one helps. No check prints a credential.\n\n" +
 			"When a check fails on a credential or API error, its detail, and the error of a --check-api\n" +
-			"run, are that error's message as other commands print it, and the credential and api checks\n" +
-			"give as fix only the exact command the error names. Without a fix: a login removed or replaced\n" +
-			"while doctor ran needs only another run of doctor; a credentials file that cannot be written\n" +
-			"must be made writable before anything else; and a new login goes to the same --profile on the\n" +
-			"login's own site: for a production login, unset MESHY_BASE_URL_V2 and pass --region; for any\n" +
-			"other site, keep MESHY_BASE_URL_V2 pointing at it.\n\n" +
+			"run, are that error's message and hint as other commands print them, and its fix is the exact\n" +
+			"login command the error names, when it names one.\n\n" +
 			"Without --check-api, doctor sends no request and exits 0 whatever it finds; it opens the\n" +
 			"stored login (as auth status does) to check its key, and creates and removes a temporary\n" +
 			"file to check that the configuration directory, or the directory a login would create it in,\n" +
@@ -198,25 +194,15 @@ func errorText(err error) string {
 
 // loginFix is the fix of a check that failed with err: the login recovery
 // command the error itself carries, which names the profile and the
-// region. An error without one (a login replaced while doctor ran, a key
-// a login does not replace) gets no fix: a login guessed from another read
+// region. An error without one (a login replaced while doctor ran, whose
+// way on is another run or a check of the account first; a login on a site
+// the command cannot name) gets no fix: a login guessed from another read
 // could overwrite the wrong one.
 func loginFix(err error) string {
 	if e := output.Classify(err); e.Recovery != nil && e.Recovery.Action == "login" {
 		return e.Recovery.Command
 	}
 	return ""
-}
-
-// reloginDetail is err's text with the generic login hint replaced by
-// hint, which says how to sign in again as the stored login checked: on
-// which site, under which profile name.
-func reloginDetail(err error, hint string) string {
-	e := output.Classify(err)
-	if before, ok := strings.CutSuffix(e.Hint, auth.LoginHint); ok {
-		return strings.TrimSpace(e.Message + " " + before + hint)
-	}
-	return errorText(err)
 }
 
 func configDirCheck(inv *Invocation) doctorCheck {
@@ -291,10 +277,11 @@ func credentialCheck(ctx context.Context, inv *Invocation, site *auth.Site) doct
 	if err != nil {
 		// AuthRequired is the error of no usable credential (no active
 		// login, or a stored placeholder key), as opposed to one that is
-		// there and cannot be used. It names no profile, so there is no
-		// fix: a login guessed here could replace a working one.
+		// there and cannot be used. The detail carries its hint, which
+		// says where to sign in; there is no fix: a login guessed here
+		// could replace a working one.
 		if e := output.Classify(err); e.Code == output.CodeAuth && e.Message == auth.AuthRequired().Message {
-			c.Status, c.Detail = checkWarn, "no credential: API commands need a login or an API key (MESHY_API_KEY, --api-key-file)"
+			c.Status, c.Detail = checkWarn, "no credential: API commands need a login or an API key (MESHY_API_KEY, --api-key-file). "+e.Hint
 			return c
 		}
 		c.Status, c.Detail, c.Fix = checkFail, errorText(err), loginFix(err)
@@ -361,11 +348,8 @@ func keyStoreCheck(ctx context.Context, inv *Invocation, site *auth.Site) doctor
 	case p.NeedsLoginAt != 0 || p.Secret == "":
 		c.Status, c.Detail = checkSkipped, fmt.Sprintf("the stored login %q holds no token: it needs a new login (see credential)", name)
 	default:
-		if _, err := store.Secrets(ctx, p); err != nil {
-			c.Status, c.Detail, c.Fix = checkFail, errorText(err), relogin
-			if relogin == "" {
-				c.Detail = reloginDetail(err, hint)
-			}
+		if _, err := r.OpenSecrets(ctx, site.BaseURL, store, name, p); err != nil {
+			c.Status, c.Detail, c.Fix = checkFail, errorText(err), loginFix(err)
 		} else {
 			c.Status, c.Detail = checkOK, fmt.Sprintf("the stored login %q opens with its %s key", name, auth.SealedIn(p.Secret))
 		}
