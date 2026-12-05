@@ -233,16 +233,18 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 // Of a task whose file links were left out (linksWithheld) it saves only a
 // file that an explicit selection (--asset, or a file path) found among the
 // links that came, such as its preview. It refuses the rest with the
-// withheld error: a directory would hold the previews alone, and a
-// selection that found nothing (a usage error) most likely asked for a file
-// left out. A path it refuses, outside the workspace or taken, stays a path
-// error, and comes first: the save the withheld error suggests would stop
-// at it.
+// withheld error: an explicit selection that found nothing (a usage error,
+// or no file) most likely asked for a file left out, and a directory would
+// hold the previews alone. A path it refuses stays a path error; for a
+// directory, a taken one comes before the withheld error, since the save
+// that error suggests would stop at it.
 func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, error) {
 	p, warnings, err := r.layout(taskID, assets)
 	withheld := linksWithheld(r.Task, assets)
 	var e *output.Error
-	if withheld && errors.As(err, &e) && e.Code == output.CodeUsage {
+	missed := errors.As(err, &e) && e.Code == output.CodeUsage ||
+		err == nil && (len(r.Keys) > 0 || p.single) && len(p.jobs) == 0
+	if withheld && missed {
 		return nil, nil, withheldError(taskID, len(assets) > 0, r.Rerun)
 	}
 	if err != nil {
@@ -260,6 +262,11 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 		taken = append(taken, t)
 	}
 	if len(taken) > 0 {
+		if withheld {
+			// The task has files, whose links were left out: no_files
+			// would say otherwise.
+			warnings = nil
+		}
 		return nil, warnings, &output.Error{
 			Code: output.CodeLocalIO,
 			Message: fmt.Sprintf("refusing to overwrite %s, which no earlier download of task %s saved under that name; delete it, choose another output path, or spell the path as the earlier download did (nothing was downloaded)",
@@ -267,7 +274,7 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 			Recovery: &output.Recovery{Action: "choose_path"},
 		}
 	}
-	if withheld && (len(r.Keys) == 0 && !p.single || len(p.jobs) == 0) {
+	if withheld && len(r.Keys) == 0 && !p.single {
 		return nil, nil, withheldError(taskID, len(assets) > 0, r.Rerun)
 	}
 	return p, warnings, nil
