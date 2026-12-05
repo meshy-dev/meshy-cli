@@ -47,6 +47,30 @@ type Executor struct {
 	// to the credential that replaced it (Do).
 	mu      sync.Mutex
 	renewed map[string]credential.Credential
+	// answered is the credential of the latest 2xx response (AnsweredBy).
+	answered *credential.Credential
+}
+
+// AnsweredBy is the credential the latest 2xx response of this run was sent
+// with: what the API judged that response's content by, such as which links
+// a task it returned carries. ok is false before any.
+func (x *Executor) AnsweredBy() (cred credential.Credential, ok bool) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.answered == nil {
+		return credential.Credential{}, false
+	}
+	return *x.answered, true
+}
+
+// answer records cred as the credential of a response of status.
+func (x *Executor) answer(cred credential.Credential, status int) {
+	if status < 200 || status > 299 {
+		return
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.answered = &cred
 }
 
 // New is the executor of a run: credentials from the environment.

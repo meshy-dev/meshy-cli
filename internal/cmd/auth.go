@@ -9,6 +9,7 @@ import (
 	"net/url"
 	osexec "os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -157,9 +158,11 @@ func newAuthLoginCommand() *cobra.Command {
 }
 
 // loginScope is what a login asks for: the identity scopes, so the account
-// can be shown, and every scope an operation of the catalog needs.
+// can be shown, every scope an operation of the catalog needs, and the
+// scopes that only change what a response holds (catalog.ResponseScopes),
+// such as the one that brings a task's file links.
 func loginScope(cat *catalog.Catalog) string {
-	return strings.Join(append(strings.Fields(auth.IdentityScopes), cat.Scopes...), " ")
+	return strings.Join(slices.Concat(strings.Fields(auth.IdentityScopes), cat.Scopes, cat.ResponseScopes), " ")
 }
 
 // showDevicePrompt tells the user how to approve a login, on stderr, and

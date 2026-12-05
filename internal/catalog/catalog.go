@@ -41,8 +41,12 @@ const (
 type Catalog struct {
 	Spec SpecInfo `json:"spec"`
 	// Scopes is the union of every command's scopes, sorted.
-	Scopes   []string  `json:"scopes"`
-	Commands []Command `json:"commands"`
+	Scopes []string `json:"scopes"`
+	// ResponseScopes are the scopes a login asks for beside Scopes: each
+	// changes only what a response holds, so no command declares it
+	// (overlay/cli.yaml response_scopes). Sorted.
+	ResponseScopes []string  `json:"response_scopes"`
+	Commands       []Command `json:"commands"`
 }
 
 // SpecInfo names the spec the catalog was generated from.

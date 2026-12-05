@@ -231,7 +231,7 @@ func waitForTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred cr
 		return fail(taskFailed(res.Task, id))
 	}
 	if save != nil {
-		d, more, err := save.run(ctx, inv, res.Task.Raw, id)
+		d, more, err := save.run(ctx, inv, x, res.Task.Raw, id)
 		view.Downloads = d
 		warnings = append(warnings, more...)
 		if err != nil {
@@ -402,7 +402,7 @@ func followTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred cre
 			return fail(taskFailed(res.Task, id))
 		}
 		if save != nil {
-			d, more, err := save.run(ctx, inv, res.Task.Raw, id)
+			d, more, err := save.run(ctx, inv, x, res.Task.Raw, id)
 			view.Downloads = d
 			warnings = append(warnings, more...)
 			if err != nil {
@@ -464,7 +464,7 @@ type taskResult struct {
 // saveGot is tasks get -o: the task's files when it SUCCEEDED, and only a
 // warning otherwise, since a get of a task in any status is a successful
 // query.
-func saveGot(ctx context.Context, inv *Invocation, r taskResult, id string, save saveFiles, warnings []output.Warning) (any, []output.Warning, error) {
+func saveGot(ctx context.Context, inv *Invocation, x *exec.Executor, r taskResult, id string, save saveFiles, warnings []output.Warning) (any, []output.Warning, error) {
 	t, err := tasks.ParseTask(r.Task)
 	if err != nil {
 		return nil, warnings, &output.Error{Code: output.CodeProtocol, Message: fmt.Sprintf("GET %s returned %v", save.source().path(id), err), Result: r}
@@ -473,7 +473,7 @@ func saveGot(ctx context.Context, inv *Invocation, r taskResult, id string, save
 		r.Downloads = files.NotReady()
 		return r, append(warnings, notReady(inv, id, t.Status, save)), nil
 	}
-	d, more, err := save.run(ctx, inv, t.Raw, id)
+	d, more, err := save.run(ctx, inv, x, t.Raw, id)
 	r.Downloads = d
 	warnings = append(warnings, more...)
 	if err != nil {

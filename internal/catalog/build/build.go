@@ -91,6 +91,12 @@ func Build(in Inputs) ([]byte, error) {
 		}
 	}
 	slices.Sort(cat.Scopes)
+	registry, problems := s.scopeRegistry()
+	var more []string
+	cat.ResponseScopes, more = responseScopes(o, registry, cat.Scopes)
+	if problems = append(problems, more...); len(problems) > 0 {
+		return nil, joinProblems(problems)
+	}
 
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

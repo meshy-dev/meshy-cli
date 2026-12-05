@@ -51,6 +51,18 @@ commands:
   - doctor
   - make
 
+# Scopes `meshy auth login` asks for beside the ones operations declare
+# (x-meshy-scopes). Each changes only what a response holds, so no operation
+# declares it. cmd/catalog-gen fails unless the spec's security scheme lists
+# it (its x-meshy-scopes). A scope comes here only when a command needs what
+# it adds: a login does not ask for a scope just because the spec lists it.
+response_scopes:
+  - name: asset:file:download
+    why: >-
+      A task's file links (model_urls and the rest) come back only to a
+      credential that holds it; without it a task shows its previews alone, so
+      -o, download and make would have no model to save.
+
 # Per operation:
 #   billing: may-charge or none. Every create needs one, so a new create
 #     cannot ship without a person deciding whether it spends credits.

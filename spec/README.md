@@ -4,7 +4,10 @@
 CLI's API commands are generated from. It covers the v2 operations the API
 reference documents: every create, the `/v2/tasks` routes, `/v2/balance`,
 `/v2/usage/tasks` and `/v2/animations/library`. Its descriptions are the API
-reference's.
+reference's. Its security scheme lists, under `x-meshy-scopes`, every
+permission a credential can be limited to; each operation's `x-meshy-scopes`
+names the ones it needs, and `overlay/cli.yaml` (`response_scopes`) names the
+ones a login also asks for because they change what a response holds.
 
 `lock.json` pins it: `version` is the spec's `info.version`, `sha256` the
 digest of `openapi.v2.json` as committed, and `sources` the versions it was

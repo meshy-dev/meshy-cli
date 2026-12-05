@@ -1,7 +1,7 @@
 {
   "spec": {
     "version": "v0.232.0+3522c9b8f",
-    "sha256": "934642d75607b7313d3046cd741120e3d91e5d3b021449dbad8ffc6044202fa8"
+    "sha256": "67df0fdf2a38ffec9e08f597fbe403d223fb6fd86b439e6bc05cff71a74ed1ac"
   },
   "scopes": [
     "account:balance:read",
@@ -9,6 +9,9 @@
     "task:task:create",
     "task:task:delete",
     "task:task:read"
+  ],
+  "response_scopes": [
+    "asset:file:download"
   ],
   "commands": [
     {

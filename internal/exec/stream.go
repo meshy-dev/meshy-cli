@@ -39,6 +39,7 @@ func (x *Executor) Open(ctx context.Context, cred credential.Credential, c Call)
 		}
 		return nil, ResponseError(c, &Response{Status: resp.StatusCode, Header: resp.Header, Body: b}, cred, SpecRoute)
 	}
+	x.answer(cred, resp.StatusCode)
 	return resp, nil
 }
 

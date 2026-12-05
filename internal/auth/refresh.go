@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,6 +78,10 @@ func sameLogin(a, b *Profile) bool {
 type jwtClaims struct {
 	Iss      string `json:"iss"`
 	Iat, Exp int64
+	// Scope is the token's space-separated scope; Restricted says the API
+	// holds it to the permissions Scope names (TokenPermissions).
+	Scope      string
+	Restricted bool
 }
 
 // claimsOf reads the claims of a JWT access token without checking its
@@ -93,14 +98,25 @@ func claimsOf(accessToken string) jwtClaims {
 		return c
 	}
 	var raw struct {
-		Iss string  `json:"iss"`
-		Iat float64 `json:"iat"`
-		Exp float64 `json:"exp"`
+		Iss        string  `json:"iss"`
+		Iat        float64 `json:"iat"`
+		Exp        float64 `json:"exp"`
+		Scope      string  `json:"scope"`
+		Restricted bool    `json:"msy_restricted"`
 	}
 	if json.Unmarshal(payload, &raw) != nil {
 		return c
 	}
-	return jwtClaims{Iss: raw.Iss, Iat: int64(raw.Iat), Exp: int64(raw.Exp)}
+	return jwtClaims{Iss: raw.Iss, Iat: int64(raw.Iat), Exp: int64(raw.Exp), Scope: raw.Scope, Restricted: raw.Restricted}
+}
+
+// LacksScope reports whether an OAuth access token is held to some
+// permissions, scope not among them: the API then leaves out of its
+// responses whatever scope brings. A token that says nothing of being held
+// (one with full access, or not a JWT) lacks nothing the CLI can tell.
+func LacksScope(accessToken, scope string) bool {
+	c := claimsOf(accessToken)
+	return c.Restricted && !slices.Contains(strings.Fields(c.Scope), scope)
 }
 
 // issuerOf is the origin that issued an access token, its iss claim, or ""
