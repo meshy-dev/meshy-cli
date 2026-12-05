@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -569,7 +570,10 @@ func TestDoctorReplacedLoginHasNoFix(t *testing.T) {
 // before what stopped that write is fixed, as the error, which has no
 // recovery, does not: the key_store check of a plain-text login from before
 // 0.8, which otherwise offers a login to move it, says to fix the write
-// first and has no fix. A request that fails otherwise leaves it as it is.
+// first and has no fix, and the oauth check of a site without a device
+// login puts saving an API key after it too. A refresh that was written,
+// though the pre-0.8 file could not be deleted after it, and a request that
+// fails otherwise leave the report as it is.
 func TestDoctorOffersNoLoginBeforeTheFileCanBeWritten(t *testing.T) {
 	const (
 		fileMark  = "<file>" // the encrypted credentials file, known once the directory is
@@ -584,12 +588,17 @@ func TestDoctorOffersNoLoginBeforeTheFileCanBeWritten(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		production bool
+		noDevice   bool // the site's metadata names no device endpoint
+		// locked: the pre-0.8 file cannot be deleted, and the master key
+		// is fine; otherwise the master key does not decode.
+		locked bool
 		// profiles are the pre-0.8 file's, work active.
 		profiles  func(srv *oauthtest.Server) string
 		exit      int
 		hint      string // error.hint, checked when set
 		keyStore  string
 		fix       string // key_store's
+		oauth     string // oauth's detail, checked when set
 		refreshes int
 	}{
 		"production: refreshed, but the new tokens cannot be stored": {
@@ -609,6 +618,22 @@ func TestDoctorOffersNoLoginBeforeTheFileCanBeWritten(t *testing.T) {
 			},
 			exit: 11, hint: fixFirst + prodLogin, keyStore: heldBack + prodLogin, refreshes: 1,
 		},
+		"another site without a device login: refreshed, but the new tokens cannot be stored": {
+			noDevice: true,
+			profiles: func(srv *oauthtest.Server) string { l := srv.Issue(); return work(l.AccessToken, l.RefreshToken, 1) },
+			exit:     11, hint: fixFirst + siteLogin, keyStore: heldBack + siteLogin, refreshes: 1,
+			oauth: "<issuer> offers no device login, so meshy auth login cannot sign in there. Use an API key instead: export MESHY_API_KEY; " +
+				"saving one with meshy auth login --with-key comes after what kept the credentials file from being written is fixed (see api)",
+		},
+		"production: refreshed and stored, but the pre-0.8 file cannot be deleted": {
+			production: true, locked: true,
+			profiles: func(srv *oauthtest.Server) string { l := srv.Issue(); return work(l.AccessToken, l.RefreshToken, 1) },
+			// The error, as before, still fails the run.
+			exit:      11,
+			keyStore:  plain + "sign in again to move it, encrypted, to " + fileMark,
+			fix:       "meshy auth login --profile work --region global",
+			refreshes: 1,
+		},
 		"production: the balance read fails otherwise": {
 			production: true,
 			profiles: func(srv *oauthtest.Server) string {
@@ -620,7 +645,11 @@ func TestDoctorOffersNoLoginBeforeTheFileCanBeWritten(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if c.locked && runtime.GOOS != "darwin" {
+				t.Skip("only macOS lets a user keep a file from being deleted in a directory they can write (chflags uchg)")
+			}
 			e, srv := oauthEnv(t)
+			srv.Set(func(s *oauthtest.Server) { s.NoDevice = c.noDevice })
 			legacy, file := "credentials.dev.json", "credentials.v2.dev.json"
 			if c.production {
 				delete(e, "MESHY_BASE_URL_V2")
@@ -635,7 +664,12 @@ func TestDoctorOffersNoLoginBeforeTheFileCanBeWritten(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, legacy), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(dir, "master.key"), []byte("not a key"), 0o600); err != nil {
+			if c.locked {
+				if out, err := osexec.Command("chflags", "uchg", filepath.Join(dir, legacy)).CombinedOutput(); err != nil {
+					t.Fatalf("chflags: %v %s", err, out)
+				}
+				t.Cleanup(func() { _ = osexec.Command("chflags", "nouchg", filepath.Join(dir, legacy)).Run() })
+			} else if err := os.WriteFile(filepath.Join(dir, "master.key"), []byte("not a key"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			r, env := doctor(t, e, "--check-api")
@@ -659,6 +693,9 @@ func TestDoctorOffersNoLoginBeforeTheFileCanBeWritten(t *testing.T) {
 			}
 			if _, ok := ks["fix"]; c.fix != "" && !ok {
 				t.Errorf("key_store has no fix, want %q", c.fix)
+			}
+			if want := strings.ReplaceAll(c.oauth, "<issuer>", srv.URL); c.oauth != "" && cs["oauth"]["detail"] != want {
+				t.Errorf("oauth %v, want %q", cs["oauth"], want)
 			}
 			if refreshes, _, _, _, calls := srv.Counts(); refreshes != c.refreshes || calls != 0 {
 				t.Errorf("%d refreshes, %d API calls; want %d, none", refreshes, calls, c.refreshes)

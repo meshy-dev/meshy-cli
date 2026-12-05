@@ -426,7 +426,9 @@ func envFilesCheck() doctorCheck {
 
 // oauthCheck reads the OAuth metadata as auth login does, and sends
 // nothing else: a device authorization request would start a login, so
-// the endpoints it names are not called.
+// the endpoints it names are not called. A site without a device login is
+// told to use an API key; once a refresh cannot be written back, saving one
+// comes after fixing that (unwritable).
 func oauthCheck(ctx context.Context, r *auth.Resolver, baseURL string) doctorCheck {
 	c := doctorCheck{ID: "oauth"}
 	ep, err := r.Discover(ctx, baseURL)
@@ -435,6 +437,8 @@ func oauthCheck(ctx context.Context, r *auth.Resolver, baseURL string) doctorChe
 		c.Status, c.Detail = checkFail, errorText(err)
 	case ep.DeviceAuthorization == "":
 		c.Status, c.Detail = checkFail, fmt.Sprintf("%s offers no device login, so meshy auth login cannot sign in there. %s", ep.Issuer, auth.UseAPIKeyHint)
+		// auth login --with-key writes the credentials file too.
+		c.unwritable = fmt.Sprintf("%s offers no device login, so meshy auth login cannot sign in there. Use an API key instead: export MESHY_API_KEY; saving one with meshy auth login --with-key comes after what kept the credentials file from being written is fixed (see api)", ep.Issuer)
 	default:
 		c.Status, c.Detail = checkOK, fmt.Sprintf("the OAuth metadata of %s names the device and token endpoints meshy auth login uses (not called by this check)", ep.Issuer)
 		if ep.Revocation == "" {
