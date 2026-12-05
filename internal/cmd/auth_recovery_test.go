@@ -365,3 +365,54 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 		})
 	}
 }
+
+// A refresh the token endpoint rate-limits after create --wait created its
+// task is retryable: running the create again could create another task, so
+// the way on is waiting for it.
+func TestCreateWaitRefreshRateLimitedAfterTheCreate(t *testing.T) {
+	wait := "meshy tasks wait " + taskID + " --profile work"
+	var e authEnv
+	var origin string
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case auth.MetadataPath:
+			io.WriteString(w, `{"issuer":"`+origin+`","token_endpoint":"`+origin+`/openapi/oauth/token","grant_types_supported":["refresh_token"]}`)
+		case "/openapi/oauth/token":
+			w.WriteHeader(http.StatusTooManyRequests)
+			io.WriteString(w, `{"error":"slow_down","error_description":"slow down"}`)
+		case "/openapi/v2/rigging":
+			// The same login, its access token expired once the task
+			// was accepted: the next read refreshes it.
+			past := time.Now().Add(-time.Hour)
+			access := oauthtest.MintAt(origin, "login-1", past, past.Add(15*time.Minute))
+			if _, err := e.store(t).SaveProfile(r.Context(), "work", auth.Profile{Kind: auth.KindOAuth, AccessToken: access, RefreshToken: "rt_login-1",
+				LoginID: "login-1", UserID: "user-1", IssuedAt: past.UnixMilli(), ExpiresAt: past.Add(15 * time.Minute).UnixMilli()}); err != nil {
+				t.Error(err)
+			}
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, task("PENDING", 0, ""))
+		default:
+			t.Errorf("%s %s", r.Method, r.URL)
+		}
+	})
+	origin = a.srv.URL
+	e = newAuthEnv(t)
+	e["MESHY_BASE_URL_V2"] = origin + "/openapi/v2"
+	oauthLogin(t.Context(), t, e, "work", "login-1", "user-1")
+	r, env := e.run(t, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait", "--profile", "work")
+	checkRecovery(t, r, env, recoveryOf{exit: output.ExitRateLimit,
+		hint: "Run: " + wait + "  (running the create again could create another task)", action: "wait", command: wait})
+	if field(env, "result.task_id") != taskID || field(env, "result.next.wait") != wait {
+		t.Errorf("result %v, want the task and the wait command", field(env, "result"))
+	}
+	posts := 0
+	for _, l := range a.requests() {
+		if strings.HasPrefix(l, "POST /openapi/v2/") {
+			posts++
+		}
+	}
+	if posts != 1 {
+		t.Errorf("requests %v, want one create", a.requests())
+	}
+}
