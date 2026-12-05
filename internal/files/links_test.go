@@ -116,6 +116,30 @@ func TestWithheldLinksKeepPathErrors(t *testing.T) {
 	}
 }
 
+// A directory that another task's download holds is refused as taken
+// before the task's links are found left out: the save the withheld error
+// suggests would stop there.
+func TestWithheldLinksKeepTakenPaths(t *testing.T) {
+	const task = `{"id":"t1","output":{"model_urls":{},"thumbnail_url":"https://f.test/p.png"}}`
+	for _, all := range []bool{false, true} {
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		sidecar := filepath.Join(dir, "meta.json")
+		if err := os.WriteFile(sidecar, []byte(`{"task":{"id":"other"},"saved_files":["model.glb"]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = Download(t.Context(), Request{Task: json.RawMessage(task), Output: dir, All: all, Client: refusingClient(t)})
+		e, ok := errors.AsType[*output.Error](err)
+		if !ok || e.Code != output.CodeLocalIO || errors.Is(err, ErrLinksWithheld) ||
+			!strings.HasPrefix(e.Message, "refusing to overwrite "+sidecar+", which no earlier download of task t1 saved") ||
+			e.Recovery == nil || e.Recovery.Action != "choose_path" {
+			t.Errorf("all=%v, a directory holding another task's sidecar: %#v", all, err)
+		}
+	}
+}
+
 // The preview of a task whose other links were left out is still saved
 // when it is asked for by name or by a file path.
 func TestDownloadSavesAPreviewAskedFor(t *testing.T) {

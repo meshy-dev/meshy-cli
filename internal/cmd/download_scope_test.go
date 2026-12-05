@@ -184,6 +184,37 @@ func TestDownloadOfATaskWhoseLinksWereLeftOut(t *testing.T) {
 	}
 }
 
+// A host app's login, handed over as DSH_MESHY_CREDENTIAL, is signed in
+// again in the host app: a login made here would not replace the token it
+// hands each call.
+func TestWithheldLinksOfAHostCredential(t *testing.T) {
+	h := newFileHost(t)
+	task := h.task("SUCCEEDED", "text-to-3d", withheldOutput)
+	var seen []string
+	a := anyBearerTaskAPI(t, &task, &seen, nil)
+	e := newAuthEnv(t)
+	e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
+	host := accessToken(t, true, "openid task:task:read task:task:create")
+	e["DSH_MESHY_CREDENTIAL"] = host
+	out := filepath.Join(t.TempDir(), "out")
+
+	r, env := e.run(t, "download", fileTaskID, "-o", out)
+	errObj, _ := env["error"].(map[string]any)
+	recovery, _ := errObj["recovery"].(map[string]any)
+	hint, _ := errObj["hint"].(string)
+	if r.code != output.ExitAuth || errObj["code"] != string(output.CodeAuth) || recovery["action"] != "login" || recovery["command"] != nil ||
+		!strings.HasPrefix(hint, "Sign in again in the host app that sets DSH_MESHY_CREDENTIAL, keeping the permission to download files; then, once it hands over the new credential, save the files of task "+fileTaskID+" with: meshy download "+fileTaskID+" -o ") ||
+		strings.Contains(hint, "meshy auth login") {
+		t.Errorf("exit %d, error %v; want exit 3, a login recovery without a command, and the host app to sign in again", r.code, errObj)
+	}
+	if len(seen) != 1 || !strings.HasSuffix(seen[0], " Bearer "+host) {
+		t.Errorf("the API saw %q, want the host's token", seen)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Errorf("%s: %v, want nothing written", out, err)
+	}
+}
+
 // The error goes by the login the task was read with, even when another
 // one replaced it on disk before the error was made.
 func TestWithheldLinksGoByTheLoginThatReadTheTask(t *testing.T) {

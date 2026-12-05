@@ -235,15 +235,15 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 // links that came, such as its preview. It refuses the rest with the
 // withheld error: a directory would hold the previews alone, and a
 // selection that found nothing (a usage error) most likely asked for a file
-// left out. A path it refuses stays a path error.
+// left out. A path it refuses, outside the workspace or taken, stays a path
+// error, and comes first: the save the withheld error suggests would stop
+// at it.
 func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, error) {
 	p, warnings, err := r.layout(taskID, assets)
-	if linksWithheld(r.Task, assets) {
-		var e *output.Error
-		missed := errors.As(err, &e) && e.Code == output.CodeUsage
-		if missed || err == nil && (len(r.Keys) == 0 && !p.single || len(p.jobs) == 0) {
-			return nil, nil, withheldError(taskID, len(assets) > 0, r.Rerun)
-		}
+	withheld := linksWithheld(r.Task, assets)
+	var e *output.Error
+	if withheld && errors.As(err, &e) && e.Code == output.CodeUsage {
+		return nil, nil, withheldError(taskID, len(assets) > 0, r.Rerun)
 	}
 	if err != nil {
 		return nil, warnings, err
@@ -266,6 +266,9 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 				strings.Join(taken, ", "), taskID),
 			Recovery: &output.Recovery{Action: "choose_path"},
 		}
+	}
+	if withheld && (len(r.Keys) == 0 && !p.single || len(p.jobs) == 0) {
+		return nil, nil, withheldError(taskID, len(assets) > 0, r.Rerun)
 	}
 	return p, warnings, nil
 }

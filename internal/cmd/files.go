@@ -85,7 +85,8 @@ const downloadScope = "asset:file:download"
 // approval unticked it. e is then an auth error whose recovery signs that
 // login in again, and whose hint then saves the same task's files with
 // rerun, which keeps this run's credential flags: a create already paid for
-// is not sent again.
+// is not sent again. A host app's credential (DSH_MESHY_CREDENTIAL) is
+// signed in again in the host app, which hands the new one over.
 func withheldFrom(inv *Invocation, x *exec.Executor, id, rerun string, e *output.Error) {
 	c, ok := x.AnsweredBy()
 	if !ok || c.Kind != credential.OAuth || !auth.LacksScope(c.Secret, downloadScope) {
@@ -94,8 +95,9 @@ func withheldFrom(inv *Invocation, x *exec.Executor, id, rerun string, e *output
 	e.Code = output.CodeAuth
 	e.Message = fmt.Sprintf("the API sent no link to the files of task %s: the login it was read with does not have the permission to download files (%s) (nothing was downloaded)", id, downloadScope)
 	e.Recovery = &output.Recovery{Action: "login"}
-	signIn, keep := "Sign in again", "the permission to download files"
-	if c.Source == string(auth.SourceFile) {
+	signIn, keep, then := "Sign in again", "the permission to download files", "then"
+	switch c.Source {
+	case string(auth.SourceFile):
 		command, login := signInAgain(inv, x, c.Profile)
 		signIn += " with " + login
 		e.Recovery.Command = command
@@ -104,8 +106,13 @@ func withheldFrom(inv *Invocation, x *exec.Executor, id, rerun string, e *output
 		if strings.TrimSpace(inv.Getenv(auth.BaseURLEnv)) != "" {
 			keep = auth.BaseURLEnv + " as it is and " + keep
 		}
+	case string(auth.SourceHost):
+		// The host app holds the login and hands each call its token: a
+		// login made here would not replace it.
+		signIn += " in the host app that sets " + auth.HostCredentialEnv
+		then = "then, once it hands over the new credential,"
 	}
-	e.Hint = fmt.Sprintf("%s, keeping %s; then save the files of task %s with: %s", signIn, keep, id, rerun)
+	e.Hint = fmt.Sprintf("%s, keeping %s; %s save the files of task %s with: %s", signIn, keep, then, id, rerun)
 }
 
 // signInAgain is how to sign the stored login profile in again on the site
