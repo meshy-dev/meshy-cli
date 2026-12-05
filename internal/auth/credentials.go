@@ -444,14 +444,17 @@ var errNoChange = errors.New("no change")
 
 // Update reads, changes and writes the file under its lock. The first write
 // to a default v2 file starts from the pre-0.8 file and then deletes it, so
-// its profiles move rather than copy.
+// its profiles move rather than copy; when only that delete fails, the
+// error comes with the file as written.
 func (s *Store) Update(ctx context.Context, mutate func(*File) error) (*File, error) {
 	return s.update(ctx, false, mutate)
 }
 
 // update is Update. With commit, a change mutate made is written even when
 // ctx ends meanwhile: mutate holds something that exists nowhere else, such
-// as tokens a refresh just rotated.
+// as tokens a refresh just rotated. When the file was written and only
+// deleting the pre-0.8 file failed, the file as written comes with that
+// error.
 func (s *Store) update(ctx context.Context, commit bool, mutate func(*File) error) (*File, error) {
 	return withLock(ctx, s.Path, func() (*File, error) {
 		f, err := readStateFile(s.Path)
@@ -490,7 +493,7 @@ func (s *Store) update(ctx context.Context, commit bool, mutate func(*File) erro
 			cleanup, cancel := committed(ctx)
 			defer cancel()
 			if _, err := removeUnderLock(cleanup, legacy); err != nil {
-				return nil, err
+				return f, err
 			}
 		}
 		return f, nil

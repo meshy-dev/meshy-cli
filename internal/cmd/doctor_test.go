@@ -3,10 +3,12 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -560,6 +562,150 @@ func TestDoctorReplacedLoginHasNoFix(t *testing.T) {
 		t.Errorf("api fix %v, want none", fix)
 	}
 	checkRecovery(t, r, env, recoveryOf{exit: 3, hint: check})
+}
+
+// A refresh whose result cannot be written back (here: a master key that
+// does not decode, so nothing can be sealed) leaves a login to sign in
+// again, which writes the same file. Nothing in the report says to sign in
+// before what stopped that write is fixed, as the error, which has no
+// recovery, does not: the key_store check of a plain-text login from before
+// 0.8, which otherwise offers a login to move it, says to fix the write
+// first and has no fix, and the oauth check of a site without a device
+// login puts saving an API key after it too. A refresh that was written,
+// though the pre-0.8 file could not be deleted after it, and a request that
+// fails otherwise leave the report as it is.
+func TestDoctorOffersNoLoginBeforeTheFileCanBeWritten(t *testing.T) {
+	const (
+		fileMark  = "<file>" // the encrypted credentials file, known once the directory is
+		plain     = `the stored login "work" is in plain text, in the credentials file a release before 0.8 wrote; `
+		prodLogin = "Run: meshy auth login --profile work --region global  (or export MESHY_API_KEY)"
+		siteLogin = "With MESHY_BASE_URL_V2 pointing at the site this login came from, run: meshy auth login --profile work  (or export MESHY_API_KEY)"
+		fixFirst  = "First fix what kept " + fileMark + " from being written (see the error message), then sign in again. "
+		heldBack  = plain + "first fix what kept " + fileMark + " from being written (see api), then sign in again to move it there, encrypted. "
+	)
+	work := func(access, refresh string, expiresAt int64) string {
+		return fmt.Sprintf(`"work":{"kind":"oauth","access_token":%q,"refresh_token":%q,"user_id":"user-1","login_id":"login-1","expires_at":%d}`, access, refresh, expiresAt)
+	}
+	for name, c := range map[string]struct {
+		production bool
+		noDevice   bool // the site's metadata names no device endpoint
+		// locked: the pre-0.8 file cannot be deleted, and the master key
+		// is fine; otherwise the master key does not decode.
+		locked bool
+		// profiles are the pre-0.8 file's, work active.
+		profiles  func(srv *oauthtest.Server) string
+		exit      int
+		hint      string // error.hint, checked when set
+		keyStore  string
+		fix       string // key_store's
+		oauth     string // oauth's detail, checked when set
+		refreshes int
+	}{
+		"production: refreshed, but the new tokens cannot be stored": {
+			production: true,
+			profiles:   func(srv *oauthtest.Server) string { l := srv.Issue(); return work(l.AccessToken, l.RefreshToken, 1) },
+			exit:       11, hint: fixFirst + prodLogin, keyStore: heldBack + prodLogin, refreshes: 1,
+		},
+		"another site: refreshed, but the new tokens cannot be stored": {
+			profiles: func(srv *oauthtest.Server) string { l := srv.Issue(); return work(l.AccessToken, l.RefreshToken, 1) },
+			exit:     11, hint: fixFirst + siteLogin, keyStore: heldBack + siteLogin, refreshes: 1,
+		},
+		"production: the refresh token is refused, and the mark cannot be stored": {
+			production: true,
+			// Another plain-text login is sealed when the file is written.
+			profiles: func(srv *oauthtest.Server) string {
+				return work(srv.Mint("at_unknown"), "rt_unknown", 1) + `,"other":{"kind":"api_key","api_key":"msy_other"}`
+			},
+			exit: 11, hint: fixFirst + prodLogin, keyStore: heldBack + prodLogin, refreshes: 1,
+		},
+		"another site without a device login: refreshed, but the new tokens cannot be stored": {
+			noDevice: true,
+			profiles: func(srv *oauthtest.Server) string { l := srv.Issue(); return work(l.AccessToken, l.RefreshToken, 1) },
+			exit:     11, hint: fixFirst + siteLogin, keyStore: heldBack + siteLogin, refreshes: 1,
+			oauth: "<issuer> offers no device login, so meshy auth login cannot sign in there. Use an API key instead: export MESHY_API_KEY; " +
+				"saving one with meshy auth login --with-key comes after what kept the credentials file from being written is fixed (see api)",
+		},
+		"production: refreshed and stored, but the pre-0.8 file cannot be deleted": {
+			production: true, locked: true,
+			profiles: func(srv *oauthtest.Server) string { l := srv.Issue(); return work(l.AccessToken, l.RefreshToken, 1) },
+			// The error, as before, still fails the run.
+			exit:      11,
+			keyStore:  plain + "sign in again to move it, encrypted, to " + fileMark,
+			fix:       "meshy auth login --profile work --region global",
+			refreshes: 1,
+		},
+		"production: the balance read fails otherwise": {
+			production: true,
+			profiles: func(srv *oauthtest.Server) string {
+				return work(srv.Issue().AccessToken, "rt_unused", time.Now().Add(time.Hour).UnixMilli())
+			},
+			exit:     7,
+			keyStore: plain + "sign in again to move it, encrypted, to " + fileMark,
+			fix:      "meshy auth login --profile work --region global",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if c.locked && runtime.GOOS != "darwin" {
+				t.Skip("only macOS lets a user keep a file from being deleted in a directory they can write (chflags uchg)")
+			}
+			e, srv := oauthEnv(t)
+			srv.Set(func(s *oauthtest.Server) { s.NoDevice = c.noDevice })
+			legacy, file := "credentials.dev.json", "credentials.v2.dev.json"
+			if c.production {
+				delete(e, "MESHY_BASE_URL_V2")
+				e["HTTPS_PROXY"] = "http://127.0.0.1:9" // the API answers nothing
+				e["NO_PROXY"] = "127.0.0.1"             // the fake authorization server issued the login
+				legacy, file = "credentials.json", "credentials.v2.json"
+			}
+			dir := e["MESHY_CONFIG_DIR"]
+			file = filepath.Join(dir, file)
+			os.MkdirAll(dir, 0o700)
+			body := `{"active_profile":"work","profiles":{` + c.profiles(srv) + `}}`
+			if err := os.WriteFile(filepath.Join(dir, legacy), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if c.locked {
+				if out, err := osexec.Command("chflags", "uchg", filepath.Join(dir, legacy)).CombinedOutput(); err != nil {
+					t.Fatalf("chflags: %v %s", err, out)
+				}
+				t.Cleanup(func() {
+					if out, err := osexec.Command("chflags", "nouchg", filepath.Join(dir, legacy)).CombinedOutput(); err != nil {
+						t.Errorf("chflags nouchg: %v %s", err, out)
+					}
+				})
+			} else if err := os.WriteFile(filepath.Join(dir, "master.key"), []byte("not a key"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r, env := doctor(t, e, "--check-api")
+			if r.code != c.exit {
+				t.Fatalf("exit %d, want %d\n%s%s", r.code, c.exit, r.stdout, r.stderr)
+			}
+			cs := checks(t, env)
+			if c.hint != "" {
+				hint := strings.ReplaceAll(c.hint, fileMark, file)
+				checkRecovery(t, r, env, recoveryOf{exit: c.exit, hint: hint})
+				expect(t, cs, "api", "fail", hint)
+			}
+			ks := cs["key_store"]
+			if want := strings.ReplaceAll(c.keyStore, fileMark, file); ks["status"] != "warn" || ks["detail"] != want {
+				t.Errorf("key_store %v, want warn with %q", ks, want)
+			}
+			for id, check := range cs {
+				if fix, ok := check["fix"]; ok && (id != "key_store" || fix != c.fix) {
+					t.Errorf("%s fix %v", id, fix)
+				}
+			}
+			if _, ok := ks["fix"]; c.fix != "" && !ok {
+				t.Errorf("key_store has no fix, want %q", c.fix)
+			}
+			if want := strings.ReplaceAll(c.oauth, "<issuer>", srv.URL); c.oauth != "" && cs["oauth"]["detail"] != want {
+				t.Errorf("oauth %v, want %q", cs["oauth"], want)
+			}
+			if refreshes, _, _, _, calls := srv.Counts(); refreshes != c.refreshes || calls != 0 {
+				t.Errorf("%d refreshes, %d API calls; want %d, none", refreshes, calls, c.refreshes)
+			}
+		})
+	}
 }
 
 // .env files in the working directory are named, never read.
