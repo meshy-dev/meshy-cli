@@ -668,7 +668,11 @@ func TestDoctorOffersNoLoginBeforeTheFileCanBeWritten(t *testing.T) {
 				if out, err := osexec.Command("chflags", "uchg", filepath.Join(dir, legacy)).CombinedOutput(); err != nil {
 					t.Fatalf("chflags: %v %s", err, out)
 				}
-				t.Cleanup(func() { _ = osexec.Command("chflags", "nouchg", filepath.Join(dir, legacy)).Run() })
+				t.Cleanup(func() {
+					if out, err := osexec.Command("chflags", "nouchg", filepath.Join(dir, legacy)).CombinedOutput(); err != nil {
+						t.Errorf("chflags nouchg: %v %s", err, out)
+					}
+				})
 			} else if err := os.WriteFile(filepath.Join(dir, "master.key"), []byte("not a key"), 0o600); err != nil {
 				t.Fatal(err)
 			}
