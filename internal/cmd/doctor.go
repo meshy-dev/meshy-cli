@@ -37,6 +37,11 @@ type doctorCheck struct {
 	Detail string `json:"detail"`
 	// Fix is a command that fixes a warn or fail, when one does.
 	Fix string `json:"fix,omitempty"`
+	// unwritable, when set, replaces Detail, and Fix is dropped, once a
+	// refresh of the stored login could not be written back
+	// (auth.ErrRefreshNotStored): Detail and Fix say to sign in, and a
+	// login writes the same file.
+	unwritable string
 }
 
 type doctorCLI struct {
@@ -142,6 +147,15 @@ func runDoctor(ctx context.Context, inv *Invocation, checkAPI bool) (any, []outp
 	api = err == nil
 	add(balance)
 	if err != nil {
+		if errors.Is(err, auth.ErrRefreshNotStored) {
+			// Like the error, a check that says to sign in (unwritable)
+			// says to fix what stopped that write first.
+			for i := range rep.Checks {
+				if c := &rep.Checks[i]; c.unwritable != "" {
+					c.Detail, c.Fix = c.unwritable, ""
+				}
+			}
+		}
 		// Run puts the read's warnings in its error.
 		return doctorFailed(err, rep)
 	}
@@ -309,7 +323,9 @@ func credentialCheck(ctx context.Context, inv *Invocation, site *auth.Site) doct
 // keyStoreCheck checks that the stored login in use opens. Its fix signs
 // that login in again, from the same read (auth.Resolver.Relogin: with its
 // profile and region), when the command can be run as it is; otherwise the
-// detail says what to set first.
+// detail says what to set first. Once a refresh of a plain-text login
+// cannot be written back, its detail says to fix that first, and it has no
+// fix (unwritable).
 func keyStoreCheck(ctx context.Context, inv *Invocation, site *auth.Site) doctorCheck {
 	c := doctorCheck{ID: "key_store"}
 	platform := auth.PlatformKeyStore(inv.Getenv, runtime.GOOS)
@@ -345,6 +361,7 @@ func keyStoreCheck(ctx context.Context, inv *Invocation, site *auth.Site) doctor
 		if relogin == "" {
 			c.Detail += ". " + hint
 		}
+		c.unwritable = fmt.Sprintf("the stored login %q is in plain text, in the credentials file a release before 0.8 wrote; first fix what kept %s from being written (see api), then sign in again to move it there, encrypted. %s", name, store.Path, hint)
 	case p.NeedsLoginAt != 0 || p.Secret == "":
 		c.Status, c.Detail = checkSkipped, fmt.Sprintf("the stored login %q holds no token: it needs a new login (see credential)", name)
 	default:

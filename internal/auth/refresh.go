@@ -308,11 +308,11 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 	// can be signed in again only once that write can succeed, so neither
 	// error has a recovery that would sign in now.
 	case err != nil && rotated:
-		return nil, &output.Error{Code: output.CodeLocalIO, Err: err,
+		return nil, &output.Error{Code: output.CodeLocalIO, Err: errors.Join(ErrRefreshNotStored, err),
 			Message: fmt.Sprintf("the login stored as profile '%s' was refreshed, but the new tokens could not be stored (%v); it will have to be signed in again", name, err),
 			Hint:    r.reloginOnceWritable(siteBase, store, name, snap)}
 	case err != nil && marked:
-		return nil, &output.Error{Code: output.CodeLocalIO, Err: err,
+		return nil, &output.Error{Code: output.CodeLocalIO, Err: errors.Join(ErrRefreshNotStored, err),
 			Message: fmt.Sprintf("the server refused the refresh token of the login stored as profile '%s' (invalid_grant), and marking it as needing a new login failed (%v); sign in again once the credentials file can be written", name, err),
 			Hint:    r.reloginOnceWritable(siteBase, store, name, snap),
 			Details: map[string]any{"oauth_error": "invalid_grant"}}
@@ -330,6 +330,12 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 	}
 	return out, nil
 }
+
+// ErrRefreshNotStored is in the chain of the error for a refresh whose
+// result, new tokens or the mark that the login needs a new one, could not
+// be written back. The login has to be signed in again, and a login writes
+// the same file: it can succeed only once what stopped that write is fixed.
+var ErrRefreshNotStored = errors.New("the result of a refresh could not be stored")
 
 // cannotStore explains a refresh that was not sent because its result
 // could not have been stored, typically in a sandbox that can read the
