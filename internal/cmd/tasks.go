@@ -586,9 +586,8 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 		next := nextWith(inv, src, id, save)
 		e := output.Classify(err)
 		switch {
-		case e.Recovery != nil && e.Recovery.Action == "retry":
-			e.Retryable, e.Recovery = false, &output.Recovery{Action: "wait", Command: wait}
-			e.Hint = fmt.Sprintf("Run: %s  (running the create again could create another task)", wait)
+		case rerunsCreate(e):
+			waitInstead(e, wait)
 		case errors.Is(err, auth.ErrLoginChanged):
 			// The login changed, and another run may not be the account
 			// and site that created the task: no output carries a command
@@ -611,8 +610,27 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 	r, more, err := waitForTask(ctx, inv, x, cred, src, id, budget, &sub, save)
 	warnings = append(warnings, more...)
 	if e, ok := errors.AsType[*output.Error](err); ok {
+		// The one read of --timeout 0 that failed on a dropped connection,
+		// a 429 or a 5xx would be retried by running this command again,
+		// which creates another task.
+		if rerunsCreate(e) {
+			waitInstead(e, waitCommand(inv, src, id, save))
+		}
 		e.Warnings = append(warnings, e.Warnings...)
 		return nil, nil, e
 	}
 	return r, warnings, err
+}
+
+// rerunsCreate reports whether e's recovery, after a create was accepted,
+// is to run the command again: a retry, or retryable.
+func rerunsCreate(e *output.Error) bool {
+	return e.Retryable || (e.Recovery != nil && e.Recovery.Action == "retry")
+}
+
+// waitInstead makes e's recovery wait for the task the create submitted,
+// with wait, the command that does it. e keeps its code and exit code.
+func waitInstead(e *output.Error, wait string) {
+	e.Retryable, e.Recovery = false, &output.Recovery{Action: "wait", Command: wait}
+	e.Hint = fmt.Sprintf("Run: %s  (running the create again could create another task)", wait)
 }

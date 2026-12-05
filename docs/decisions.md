@@ -347,6 +347,11 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   `submitCreate` primitive as the resource commands, so accepted / rejected /
   unknown / journal-failure-after-acceptance (`local_io`, exit 11, id kept) are
   decided in exactly one place.
+- Go CLI: a recovery that would run the command again (`retry`, or
+  `retryable: true`, such as the one read of `--wait --timeout 0` failing on a
+  dropped connection, a 429 or a 5xx) would create another task. It becomes
+  `wait` with the command that waits for this task, and `retryable: false`;
+  the code and exit code stay.
 - Exception (Go CLI): a stored login removed or replaced while the command ran,
   when another run may not use the same account (OAuth, same user id), profile
   and API base. `result.task_id` and
