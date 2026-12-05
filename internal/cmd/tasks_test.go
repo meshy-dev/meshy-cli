@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -776,8 +777,9 @@ func TestCreateWaitSingleReadFailsAfterTheCreate(t *testing.T) {
 				c.poll(w)
 			})
 			args := append(slices.Clone(remesh), "--wait", "--timeout", "0")
+			dir := filepath.Join(t.TempDir(), "out")
 			if c.save {
-				args = append(args, "-o", t.TempDir())
+				args = append(args, "-o", dir)
 			}
 			r := runEnv(t, a.env(t), args...)
 			env := r.envelope(t)
@@ -788,10 +790,10 @@ func TestCreateWaitSingleReadFailsAfterTheCreate(t *testing.T) {
 			command, _ := field(env, "error.recovery.command").(string)
 			want := wait
 			if c.save {
-				// The wait that also saves the files, as -o asked.
-				want, _ = field(env, "result.next.wait").(string)
-				if !strings.HasPrefix(want, wait+" -o ") {
-					t.Errorf("result.next.wait = %q, want %s with -o", want, wait)
+				// The wait that also saves the files where -o said.
+				want = command
+				if words := splitCommand(t, command); !slices.Equal(words, []string{"meshy", "tasks", "wait", id, "-o", dir}) {
+					t.Errorf("recovery.command %q, want %s -o %s", command, wait, dir)
 				}
 			}
 			if field(env, "error.retryable") != false || field(env, "error.recovery.action") != "wait" || command != want {
