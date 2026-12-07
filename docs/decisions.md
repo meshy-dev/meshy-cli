@@ -349,7 +349,7 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   decided in exactly one place.
 - Go CLI: a recovery that would run the command again (`retry`, or
   `retryable: true`, such as the one read of `--wait --timeout 0` failing on a
-  dropped connection, a 429 or a 5xx) would create another task. It becomes
+  dropped connection, a 429 or a 5xx) could create another task. It becomes
   `wait` with the command that waits for this task, and `retryable: false`;
   the code and exit code stay.
 - Exception (Go CLI): a stored login removed or replaced while the command ran,

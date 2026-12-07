@@ -86,7 +86,7 @@ one JSON document (`ndjson` streams emit one line per event plus a final
   `create --wait` or `make` would otherwise be a `retry` or
   `retryable: true` (the one read of `--timeout 0` failing on a dropped
   connection, a 429 or a 5xx), its recovery waits for the task instead, with
-  `retryable: false`: running the create again would create another task.
+  `retryable: false`: running the create again could create another task.
   One exception, in the Go CLI: when the stored login
   was removed or replaced while the command ran, and another run may not use the
   same account (OAuth, same user id), profile and API base, `result.next` is left

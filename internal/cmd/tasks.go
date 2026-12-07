@@ -612,7 +612,7 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 	if e, ok := errors.AsType[*output.Error](err); ok {
 		// The one read of --timeout 0 that failed on a dropped connection,
 		// a 429 or a 5xx would be retried by running this command again,
-		// which creates another task.
+		// which could create another task.
 		if rerunsCreate(e) {
 			waitInstead(e, waitCommand(inv, src, id, save))
 		}
