@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -37,7 +36,7 @@ const (
 // pair one profile's site with another profile's credential.
 var newExecutor = func(inv *Invocation) *exec.Executor {
 	x := exec.New(inv.Getenv, inv.Globals.Profile, inv.Log)
-	site := sync.OnceValues(inv.Auth().Site)
+	site := inv.site()
 	x.Base = func() (string, error) {
 		s, err := site()
 		if err != nil {
@@ -227,10 +226,7 @@ func apiCommand(c *catalog.Command, src *taskSource) *cobra.Command {
 				}
 			}
 		}
-		// The list a create whose outcome is unknown is looked for in, read
-		// with the same credential, or it shows another account's tasks.
-		reconcile := strings.Join(append([]string{src.group, "list"}, credentialFlags(inv)...), " ")
-		o := exec.Options{DryRun: *dryRun, Reconcile: reconcile}
+		o := exec.Options{DryRun: *dryRun, Reconcile: reconcileCommand(inv, src)}
 		if operationID != nil && cmd.Flags().Changed(flagOperationID) {
 			o.OperationID = *operationID
 			if err := operations.CheckID(o.OperationID); err != nil {

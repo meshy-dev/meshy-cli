@@ -182,6 +182,19 @@ type Site struct {
 	pin  *Credential
 }
 
+// Profile is the stored profile the run's credentials come from: the one
+// its first credential came from, which later ones keep to even when
+// another profile became active meanwhile. It is "" before the first
+// credential, and when that one did not come from a stored profile.
+func (s *Site) Profile() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pin == nil {
+		return ""
+	}
+	return s.pin.Profile
+}
+
 // Site chooses the v2 API base of a run: MESHY_BASE_URL_V2 when set, else
 // the site of MESHY_REGION, else of a host credential's region, else of the
 // profile in use in the production file (the one --profile names, or the

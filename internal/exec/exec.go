@@ -121,15 +121,16 @@ type Options struct {
 	// create: nothing is sent or recorded.
 	BeforeSubmit func() error
 	// Reconcile is the command that lists the tasks a create makes, which
-	// a create whose outcome is unknown points to; "" is meshy tasks list.
-	Reconcile string
+	// a create whose outcome is unknown points to; it is asked for once the
+	// credential is resolved. nil is meshy tasks list.
+	Reconcile func() string
 }
 
 func (o Options) reconcile() string {
-	if o.Reconcile == "" {
+	if o.Reconcile == nil {
 		return "meshy tasks list"
 	}
-	return o.Reconcile
+	return o.Reconcile()
 }
 
 // Plan is the result of --dry-run: the request as it would be sent, without

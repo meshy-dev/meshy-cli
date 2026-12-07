@@ -295,8 +295,9 @@ func TestALoginReplacedBeforeACreateIsSent(t *testing.T) {
 // task. The same account waits for the task; another account cannot (the
 // task is the first account's), so the hint says to wait signed in as it.
 func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
+	// Also the active profile when the run took it: another may be active
+	// by the time the command runs.
 	wait := "meshy tasks wait " + taskID + " --profile work"
-	waitActive := "meshy tasks wait " + taskID
 	const baseMark = "<base>" // the run's API base, known once the server is up
 	sameWait := recoveryOf{exit: 3, hint: "Run: " + wait + "  (running the create again could create another task)", action: "wait", command: wait}
 	belongs := "Task " + taskID + " belongs to the account this command started with, on " + baseMark + ": signed in as that account there, run: "
@@ -312,7 +313,7 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 		"by a login of an unknown account": {"", "", false, false, recoveryOf{exit: 3, hint: belongs + wait}},
 		"by a login of the same account, with another profile made active, under --profile": {"user-1", "user-1", true, false, sameWait},
 		"by a login of the same account, with another profile made active": {"user-1", "user-1", true, true, recoveryOf{exit: 3,
-			hint: belongs + waitActive}},
+			hint: belongs + wait}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

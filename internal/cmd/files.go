@@ -202,16 +202,29 @@ func nextWith(inv *Invocation, src *taskSource, id string, save *saveFiles) *nex
 }
 
 // credentialFlags are the flags that chose this run's credential, for a
-// command it prints to be run again.
+// command it prints to be run again: --profile with the stored profile the
+// run's credentials come from, also when that was the active one, which
+// another run takes only while it stays active (a login made meanwhile can
+// make another account's profile active); and --api-key-file. Call it once
+// the run has resolved its credential.
 func credentialFlags(inv *Invocation) []string {
 	var flags []string
-	if inv.Globals.Profile != "" {
-		flags = append(flags, "--profile", files.ShellWord(inv.Globals.Profile))
+	if p := cmp.Or(inv.Globals.Profile, inv.storedProfile()); p != "" {
+		flags = append(flags, "--profile", files.ShellWord(p))
 	}
 	if inv.Globals.APIKeyFile != "" {
 		flags = append(flags, "--api-key-file", files.ShellWord(absPath(inv.Globals.APIKeyFile)))
 	}
 	return flags
+}
+
+// reconcileCommand is the list a create of src whose outcome is unknown is
+// looked for in, read with the same credential, or it shows another
+// account's tasks. The executor asks for it once it has the credential.
+func reconcileCommand(inv *Invocation, src *taskSource) func() string {
+	return func() string {
+		return strings.Join(append([]string{src.group, "list"}, credentialFlags(inv)...), " ")
+	}
 }
 
 func absPath(p string) string {
