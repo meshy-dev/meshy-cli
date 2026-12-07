@@ -112,11 +112,26 @@ func URL(getenv func(string) string, cn bool) (string, error) {
 		}
 		return GlobalURL, nil
 	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+	if u, err := url.Parse(raw); err != nil || !fetchable(u) {
 		return "", fmt.Errorf("%s must be an https URL without credentials, a query or a fragment", URLEnv)
 	}
 	return raw, nil
+}
+
+// fetchable reports whether a spec may be fetched from u, or a fetch
+// redirected to it: https, a host, and no credentials, query or fragment,
+// so the URL can be shown and recorded as it is.
+func fetchable(u *url.URL) bool {
+	return u.Scheme == "https" && u.Host != "" && u.User == nil && u.RawQuery == "" && !u.ForceQuery &&
+		u.Fragment == "" && u.Opaque == ""
+}
+
+// shown is u as an error may name it: without credentials, query or
+// fragment.
+func shown(u *url.URL) string {
+	c := *u
+	c.User, c.RawQuery, c.ForceQuery, c.Fragment, c.RawFragment = nil, "", false, "", ""
+	return c.String()
 }
 
 // PinnedTo reads CatalogEnv: true for "embedded", false when unset, an
@@ -163,10 +178,11 @@ type Options struct {
 	URLErr error
 	// Pinned is CatalogEnv's answer.
 	Pinned bool
-	// Overlay, Base and Require are build.RuntimeInputs'.
+	// Overlay, Base, Require and Streams are build.RuntimeInputs'.
 	Overlay []byte
 	Base    *catalog.Catalog
 	Require []string
+	Streams []string
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 }
@@ -209,7 +225,7 @@ func Load(o Options) *Result {
 	case err != nil:
 		return embedded(ReasonDamaged, err.Error())
 	}
-	cat, report, err := build.Runtime(build.RuntimeInputs{Spec: e.spec, Overlay: o.Overlay, Base: o.Base, Require: o.Require})
+	cat, report, err := build.Runtime(build.RuntimeInputs{Spec: e.spec, Overlay: o.Overlay, Base: o.Base, Require: o.Require, Streams: o.Streams})
 	if err != nil {
 		return embedded(ReasonBuild, err.Error())
 	}
@@ -324,13 +340,13 @@ func refresh(ctx context.Context, o Options) (*Outcome, error) {
 	if err != nil {
 		return nil, err
 	}
-	cat, report, err := build.Runtime(build.RuntimeInputs{Spec: spec, Overlay: o.Overlay, Base: o.Base, Require: o.Require})
+	cat, report, err := build.Runtime(build.RuntimeInputs{Spec: spec, Overlay: o.Overlay, Base: o.Base, Require: o.Require, Streams: o.Streams})
 	if err != nil {
 		return nil, &UnusableError{fmt.Errorf("%s: %w", o.URL, err)}
 	}
 	e := &entry{URL: o.URL, SHA256: cat.Spec.SHA256, Version: cat.Spec.Version, FetchedAt: o.now().UTC(), spec: spec}
 	if err := writeCache(o.Dir, e); err != nil {
-		return nil, err
+		return nil, &CacheError{err}
 	}
 	out.Changed = out.Before.SHA256 != e.SHA256
 	out.After = Info{Source: SourceRemote, URL: o.URL, Version: e.Version, SHA256: e.SHA256, FetchedAt: e.FetchedAt}
@@ -352,6 +368,15 @@ func Fetch(ctx context.Context, getenv func(string) string, rawURL string) ([]by
 	req.Header.Set("User-Agent", version.UserAgent())
 	client := &http.Client{Transport: Transport(getenv), CheckRedirect: CheckRedirect}
 	resp, err := client.Do(req)
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		// The URL a redirect led to is named in the error; it may carry a
+		// query, which the state file and a status must not repeat.
+		if u, perr := url.Parse(ue.URL); perr == nil {
+			ue.URL = shown(u)
+		} else {
+			ue.URL = "(a redirect)"
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -372,6 +397,12 @@ func Fetch(ctx context.Context, getenv func(string) string, rawURL string) ([]by
 	return b, nil
 }
 
+// CacheError is a spec fetched and usable that could not be cached.
+type CacheError struct{ Err error }
+
+func (e *CacheError) Error() string { return e.Err.Error() }
+func (e *CacheError) Unwrap() error { return e.Err }
+
 // UnusableError is a spec the CLI will not use whatever the network does:
 // not over https, too large, or one it cannot build commands from.
 type UnusableError struct{ Err error }
@@ -379,10 +410,11 @@ type UnusableError struct{ Err error }
 func (e *UnusableError) Error() string { return e.Err.Error() }
 func (e *UnusableError) Unwrap() error { return e.Err }
 
-// CheckRedirect follows at most five redirects, each to https.
+// CheckRedirect follows at most five redirects, each to a URL the spec
+// could be fetched from in the first place (fetchable).
 func CheckRedirect(req *http.Request, via []*http.Request) error {
-	if req.URL.Scheme != "https" {
-		return &UnusableError{fmt.Errorf("redirected to %s, which is not https", req.URL.Redacted())}
+	if !fetchable(req.URL) {
+		return &UnusableError{fmt.Errorf("redirected to %s, which is not an https URL without credentials, a query or a fragment", shown(req.URL))}
 	}
 	if len(via) >= 5 {
 		return errors.New("more than 5 redirects")

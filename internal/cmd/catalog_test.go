@@ -12,7 +12,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/meshy-dev/meshy-cli/internal/auth"
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/catalog/live"
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -421,8 +423,14 @@ func TestBackgroundRefresh(t *testing.T) {
 	t.Cleanup(func() { startCatalogRefresh = orig })
 	startCatalogRefresh = func(url string) error { started = append(started, url); return nil }
 
+	// A local command or a dry run starts none.
 	runEnv(t, env, "schema", "--format", "json")
-	runEnv(t, env, "schema", "--format", "json")
+	runEnv(t, env, "remesh", "create", "--input-task-id", "x", "--dry-run", "--format", "json")
+	if len(started) != 0 {
+		t.Fatalf("started %q", started)
+	}
+	runEnv(t, env, "balance", "get", "--format", "json")
+	runEnv(t, env, "balance", "get", "--format", "json")
 	if !slices.Equal(started, []string{env[live.URLEnv]}) || s.hits.Load() != 0 {
 		t.Fatalf("started %q, %d fetches", started, s.hits.Load())
 	}
@@ -434,14 +442,14 @@ func TestBackgroundRefresh(t *testing.T) {
 	if code != 0 || out.Len() != 0 || errOut.Len() != 0 || s.hits.Load() != 1 {
 		t.Fatalf("child: exit %d, %d fetches\n%s%s", code, s.hits.Load(), out.String(), errOut.String())
 	}
-	r := runEnv(t, env, "schema", "--format", "json")
+	r := runEnv(t, env, "balance", "get", "--format", "json")
 	if catalogMetaOf(t, r)["source"] != "remote" || len(started) != 1 {
 		t.Fatalf("after the child: %v, started %q", catalogMetaOf(t, r), started)
 	}
 
 	env[live.CatalogEnv] = "embedded"
 	os.RemoveAll(filepath.Join(env["MESHY_CONFIG_DIR"], "catalog"))
-	runEnv(t, env, "schema", "--format", "json")
+	runEnv(t, env, "balance", "get", "--format", "json")
 	if len(started) != 1 {
 		t.Fatalf("a pinned run started a refresh: %q", started)
 	}
@@ -510,7 +518,10 @@ func TestAStartedRefreshDoesNotHoldBackAFetch(t *testing.T) {
 	t.Cleanup(func() { startCatalogRefresh = orig })
 	startCatalogRefresh = func(string) error { return nil }
 
-	runEnv(t, env, "catalog", "status", "--format", "json")
+	runEnv(t, env, "balance", "get", "--format", "json")
+	if st := live.ReadState(loadRunCatalog(Options{Getenv: func(k string) string { return env[k] }}).opts); st.StartedAt.IsZero() {
+		t.Fatal("no background refresh was marked started")
+	}
 	r := runEnv(t, env, "gadgets", "create", "--help")
 	if r.code != 0 || s.hits.Load() != 1 || !strings.Contains(r.stdout, "Create a gadget") {
 		t.Fatalf("exit %d, %d fetches\n%s", r.code, s.hits.Load(), r.stdout)
@@ -575,5 +586,146 @@ func TestARemovedOperation(t *testing.T) {
 	r = runEnv(t, env, "schema", "--format", "json")
 	if strings.Contains(r.stdout, "print.analyze.create") {
 		t.Fatal("meshy schema still lists print analyze create")
+	}
+}
+
+// make keeps the catalog it was built with: a spec that renames the
+// image-to-3d operation drops the overlay's media entry from the generated
+// command, but make still sends a local image inline.
+func TestMakeKeepsTheBuiltInCatalog(t *testing.T) {
+	doc := specDoc(t)
+	doc["info"].(map[string]any)["version"] = "v-renamed"
+	doc["paths"].(map[string]any)["/v2/image-to-3d"].(map[string]any)["post"].(map[string]any)["operationId"] = "makeImageTo3D"
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, specJSON(t, doc))
+	env := catalogEnv(t, a, s)
+	if r := runEnv(t, env, "catalog", "refresh", "--format", "json"); r.code != 0 {
+		t.Fatalf("refresh: exit %d\n%s", r.code, r.stdout)
+	}
+	img := filepath.Join(t.TempDir(), "chair.png")
+	if err := os.WriteFile(img, []byte("\x89PNG\r\n\x1a\n0000"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := runEnv(t, env, "make", img, "--dry-run", "--format", "json")
+	if r.code != 0 || !strings.Contains(r.stdout, "data:image/png;base64") || strings.Contains(r.stdout, `"image_url": "`+jsonString(img)) {
+		t.Fatalf("exit %d\n%s%s", r.code, r.stdout, r.stderr)
+	}
+}
+
+// toServer sends every request to srv, whatever its host: a test can then
+// fetch the default docs-site URLs.
+type toServer struct{ srv *httptest.Server }
+
+func (t toServer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.URL.Host = strings.TrimPrefix(t.srv.URL, "https://")
+	return t.srv.Client().Transport.RoundTrip(r)
+}
+
+// A login takes its scopes from the catalog of the site it signs in on.
+func TestALoginTakesTheCatalogOfItsSite(t *testing.T) {
+	env := map[string]string{"MESHY_CONFIG_DIR": t.TempDir()}
+	getenv := func(k string) string { return env[k] }
+	s := newSpecServer(t, nextSpec(t))
+	live.Transport = func(func(string) string) http.RoundTripper { return toServer{s.srv} }
+	rc := loadRunCatalog(Options{Getenv: getenv})
+	cn := rc.opts
+	cn.URL = live.CNURL
+	if _, err := live.Refresh(t.Context(), cn, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+
+	inv := &Invocation{Getenv: getenv, catalog: loadRunCatalog(Options{Getenv: getenv})}
+	if inv.catalog.opts.URL != live.GlobalURL || inv.catalog.res.Info.Source != live.SourceEmbedded {
+		t.Fatalf("the run's catalog: %+v", inv.catalog.res.Info)
+	}
+	cat, err := inv.catalogAt(auth.RegionBaseURL(auth.RegionCN))
+	if err != nil || !slices.Contains(cat.Scopes, "gadget:create") {
+		t.Fatalf("cn catalog scopes %v, %v", cat.Scopes, err)
+	}
+	if m := inv.catalog.meta(); m.Source != live.SourceRemote || m.URL != live.CNURL {
+		t.Fatalf("meta = %+v", m)
+	}
+	cat, _ = inv.catalogAt(auth.RegionBaseURL(auth.RegionGlobal))
+	if slices.Contains(cat.Scopes, "gadget:create") || inv.catalog.meta().URL != "" {
+		t.Fatalf("back on the global site: %v %+v", cat.Scopes, inv.catalog.meta())
+	}
+}
+
+// A run that may not fetch yet (a refresh just ended) still runs again on a
+// spec another run cached after this one loaded its catalog.
+func TestASpecAnotherRunCached(t *testing.T) {
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, nextSpec(t))
+	env := catalogEnv(t, a, s)
+	getenv := func(k string) string { return env[k] }
+	rc := loadRunCatalog(Options{Getenv: getenv})
+	if rc.res.Info.Source != live.SourceEmbedded {
+		t.Fatalf("%+v", rc.res.Info)
+	}
+	// Another run refreshes now: this one may not fetch for a minute.
+	if _, err := live.Refresh(t.Context(), rc.opts, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	next := rc.fetchNow(t.Context(), newLogger(io.Discard, 0))
+	if next == nil || next.res.Info.Version != "v-next" || s.hits.Load() != 1 {
+		t.Fatalf("next = %+v, %d fetches", next, s.hits.Load())
+	}
+	// Nothing newer than the catalog in use: no second run.
+	if again := next.fetchNow(t.Context(), newLogger(io.Discard, 0)); again != nil {
+		t.Fatalf("again = %+v", again.res.Info)
+	}
+}
+
+// A spec fetched that cannot be written to the cache is a local error, not
+// one a retry gets past.
+func TestARefreshThatCannotCache(t *testing.T) {
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, nextSpec(t))
+	env := catalogEnv(t, a, s)
+	if err := os.WriteFile(filepath.Join(env["MESHY_CONFIG_DIR"], "catalog"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := runEnv(t, env, "catalog", "refresh", "--format", "json")
+	if e := r.envelope(t)["error"].(map[string]any); r.code != output.ExitCode(output.CodeLocalIO) || e["code"] != "local_io" || e["retryable"] != false {
+		t.Fatalf("exit %d\n%s", r.code, r.stdout)
+	}
+}
+
+// tasks stream, whose command is its own code, takes the parameters its
+// operation gains.
+func TestTasksStreamTakesNewParameters(t *testing.T) {
+	doc := specDoc(t)
+	doc["info"].(map[string]any)["version"] = "v-stream"
+	op := doc["paths"].(map[string]any)["/v2/tasks/{id}/stream"].(map[string]any)["get"].(map[string]any)
+	op["parameters"] = []any{map[string]any{"name": "since", "in": "query", "description": "Events after this one.", "schema": map[string]any{"type": "integer"}}}
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, specJSON(t, doc))
+	env := catalogEnv(t, a, s)
+	r := runEnv(t, env, "tasks", "stream", "0193a1b2-0000-7000-8000-000000000001", "--since", "5", "--dry-run", "--format", "json")
+	if r.code != 0 || !strings.Contains(r.stdout, "/stream?since=5") || s.hits.Load() != 1 {
+		t.Fatalf("exit %d, %d fetches\n%s%s", r.code, s.hits.Load(), r.stdout, r.stderr)
+	}
+}
+
+// doctor keeps the catalog it was built with: a spec in which balance get
+// needs a new parameter does not change the request it checks the API with.
+func TestDoctorKeepsTheBuiltInCatalog(t *testing.T) {
+	doc := specDoc(t)
+	doc["info"].(map[string]any)["version"] = "v-balance"
+	op := doc["paths"].(map[string]any)["/v2/balance"].(map[string]any)["get"].(map[string]any)
+	op["parameters"] = []any{map[string]any{"name": "currency", "in": "query", "required": true, "schema": map[string]any{"type": "string"}}}
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"balance": 100}`)
+	})
+	s := newSpecServer(t, specJSON(t, doc))
+	env := catalogEnv(t, a, s)
+	if r := runEnv(t, env, "catalog", "refresh", "--format", "json"); r.code != 0 {
+		t.Fatalf("refresh: exit %d\n%s", r.code, r.stdout)
+	}
+	r := runEnv(t, env, "doctor", "--check-api", "--format", "json")
+	if got := a.requests(); !slices.Contains(got, "GET /openapi/v2/balance") || slices.ContainsFunc(got, func(r string) bool { return strings.Contains(r, "currency") }) {
+		t.Fatalf("exit %d, requests %q\n%s", r.code, got, r.stdout)
 	}
 }

@@ -21,10 +21,16 @@ import (
 	"github.com/meshy-dev/meshy-cli/overlay"
 )
 
-// requiredCommands are the API commands the hand-written commands call: a
-// spec without one of them is not used, so make, doctor, tasks wait and
-// the rest keep working on the catalog they were written for.
+// requiredCommands are commands a spec must have to be used: those the
+// tasks commands build on (tasks wait reads tasks get; -o and tasks stream
+// are their own code), and the ones make and doctor send. A spec without
+// one is taken for a publish gone wrong, and the runs keep the catalog they
+// have.
 var requiredCommands = []string{"tasks.get", "tasks.list", "tasks.stream", "balance.get", "text-to-3d.create", "image-to-3d.create"}
+
+// streamCommands are the commands whose events the CLI follows (tasks
+// stream); another stream operation of a spec is left out.
+var streamCommands = []string{"tasks.stream"}
 
 // catalogDir is the directory the spec cache lives under; tests replace it.
 var catalogDir = auth.ConfigDir
@@ -55,7 +61,7 @@ func loadRunCatalog(o Options) *runCatalog {
 		// this is a broken build, like a bad regexp.MustCompile.
 		panic(err)
 	}
-	opts := live.Options{Getenv: o.Getenv, Overlay: overlay.CLI, Base: base, Require: requiredCommands}
+	opts := live.Options{Getenv: o.Getenv, Overlay: overlay.CLI, Base: base, Require: requiredCommands, Streams: streamCommands}
 	rc := &runCatalog{opts: opts}
 	opts.Pinned, rc.envErr = live.PinnedTo(o.Getenv)
 	if dir, err := catalogDir(o.Getenv); err == nil {
@@ -100,6 +106,25 @@ func rawFlag(args []string, name string) string {
 }
 
 func (rc *runCatalog) catalog() *catalog.Catalog { return rc.res.Catalog }
+
+// catalogAt is the catalog of the site of baseURL, for a command whose
+// site is not the one the run's catalog was chosen for (auth login
+// --region, or a login on the active profile's site under --profile): the
+// cached spec of that site's docs site, else the embedded catalog. The run
+// then reports and refreshes that one.
+func (inv *Invocation) catalogAt(baseURL string) (*catalog.Catalog, error) {
+	rc := inv.catalog
+	if rc == nil {
+		return catalog.Load()
+	}
+	url, err := live.URL(inv.Getenv, auth.RegionOf(baseURL) == auth.RegionCN)
+	if url != rc.opts.URL || (err == nil) != (rc.opts.URLErr == nil) {
+		opts := rc.opts
+		opts.URL, opts.URLErr = url, err
+		inv.catalog = &runCatalog{opts: opts, res: live.Load(opts), envErr: rc.envErr}
+	}
+	return inv.catalog.catalog(), nil
+}
 
 // meta is the envelope's meta.catalog: which spec the run's commands came
 // from.
@@ -177,37 +202,50 @@ func debugAsked(args []string) bool {
 }
 
 // fetchNow fetches the spec once, for a run that met a command or flag its
-// catalog lacks, and returns the catalog of the new spec; nil when it may
-// not fetch yet, the fetch failed, or the spec is the one in use.
+// catalog lacks, and returns the catalog of the new spec. When it may not
+// fetch yet, or the fetch failed, another run may have cached a new spec
+// since this one loaded its catalog: then that one. Nil when there is no
+// spec other than the one in use.
 func (rc *runCatalog) fetchNow(ctx context.Context, log *slog.Logger) *runCatalog {
-	if rc.envErr != nil || !live.MayFetchNow(rc.opts) {
+	if rc.envErr != nil {
 		return nil
 	}
-	out, err := live.Refresh(ctx, rc.opts, live.SyncTimeout)
-	if err != nil {
-		log.Debug("catalog: fetching the spec for an unknown command or flag failed", "url", rc.opts.URL, "error", err)
-		return nil
+	if live.MayFetchNow(rc.opts) {
+		out, err := live.Refresh(ctx, rc.opts, live.SyncTimeout)
+		switch {
+		case err != nil:
+			log.Debug("catalog: fetching the spec for an unknown command or flag failed", "url", rc.opts.URL, "error", err)
+		case out.After.SHA256 == rc.res.Info.SHA256:
+			log.Debug("catalog: the spec is the one in use", "url", rc.opts.URL, "version", out.After.Version)
+			return nil
+		default:
+			log.Debug("catalog: fetched a new spec; running again", "url", rc.opts.URL, "version", out.After.Version)
+			return &runCatalog{opts: rc.opts, res: &live.Result{Catalog: out.Catalog, Info: out.After, Report: out.Report}}
+		}
 	}
-	if out.After.SHA256 == rc.res.Info.SHA256 {
-		log.Debug("catalog: the spec is the one in use", "url", rc.opts.URL, "version", out.After.Version)
-		return nil
+	if res := live.Load(rc.opts); res.Info.Source == live.SourceRemote && res.Info.SHA256 != rc.res.Info.SHA256 {
+		log.Debug("catalog: another run cached a new spec; running again", "url", rc.opts.URL, "version", res.Info.Version)
+		return &runCatalog{opts: rc.opts, res: res}
 	}
-	log.Debug("catalog: fetched a new spec; running again", "url", rc.opts.URL, "version", out.After.Version)
-	return &runCatalog{opts: rc.opts, res: &live.Result{Catalog: out.Catalog, Info: out.After, Report: out.Report}}
+	return nil
 }
 
 // refreshLater starts the background refresh when the cache is due, after
-// a run that did not refresh it itself.
-func (inv *Invocation) refreshLater() {
+// a run that called the API, as the update check does: a local command or
+// a dry run neither reaches the network nor writes to the configuration
+// directory for it.
+func (inv *Invocation) refreshLater(found *cobra.Command) {
 	rc := inv.catalog
-	if rc == nil || rc.envErr != nil || inv.Command == "catalog.refresh" || !live.Due(rc.opts) {
+	if rc == nil || rc.envErr != nil || !inv.started || found == nil || sendsNothing(found) || !live.Due(rc.opts) {
 		return
 	}
+	// Marked before it starts, so the runs that follow do not start one
+	// too. Runs that end at the same moment may each start one: the limit
+	// is a best effort.
+	_ = live.MarkStarted(rc.opts)
 	if err := startCatalogRefresh(rc.opts.URL); err != nil {
 		inv.Log.Debug("catalog refresh not started", "error", err)
-		return
 	}
-	_ = live.MarkStarted(rc.opts)
 }
 
 // refreshChild is the run of meshy __refresh-catalog <url>: it refreshes
@@ -228,8 +266,10 @@ func newCatalogCommand() *cobra.Command {
 		Long: "The API commands and their flags are built, on every run, from the v2 API spec the\n" +
 			"docs site publishes (" + live.GlobalURL + ", or docs.meshy.cn for the China site),\n" +
 			"cached under the configuration directory. A cache older than 6 hours is refreshed in\n" +
-			"the background after a run; a command or flag the cached spec lacks makes the run fetch\n" +
-			"it once and try again. Without a usable spec the CLI uses the catalog it was built with.\n\n" +
+			"the background after a run that calls the API; a command or flag the cached spec lacks\n" +
+			"makes the run fetch it once and try again. Without a usable spec the CLI uses the catalog\n" +
+			"it was built with. make, doctor and the other hand-written commands keep what they were\n" +
+			"built with.\n\n" +
 			"Environment:\n" +
 			"  " + live.CatalogEnv + "=embedded  use only the catalog the CLI was built with (reproducible runs)\n" +
 			"  " + live.URLEnv + "=<https URL>  fetch the spec from there instead\n\n" +
@@ -423,6 +463,9 @@ func refreshError(rc *runCatalog, err error) error {
 	}
 	if _, unusable := errors.AsType[*live.UnusableError](err); unusable {
 		return &output.Error{Code: output.CodeProtocol, Message: "the spec at " + rc.opts.URL + " is not usable: " + err.Error(), Hint: keep, Err: err}
+	}
+	if _, local := errors.AsType[*live.CacheError](err); local {
+		return &output.Error{Code: output.CodeLocalIO, Message: "the spec was fetched but could not be cached: " + err.Error(), Hint: keep, Err: err}
 	}
 	return &output.Error{Code: output.CodeNetwork, Message: "fetching the spec failed: " + err.Error(), Retryable: true, Hint: keep, Err: err}
 }

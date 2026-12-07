@@ -1927,24 +1927,30 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   (`catalog/<host>-<digest of the URL>.spec`: a header line with the URL,
   digest, `info.version` and fetch time, then the bytes as fetched),
   replaced whole. A run reads no network for it: a cache older than six
-  hours is refreshed by a detached child after the run (as the update
-  check is), at most every 15 minutes while it fails. A run that meets a
-  command or flag its catalog lacks (an unknown command, a group's
-  `--help` with one, an unknown flag, `meshy schema` of one) fetches once,
-  for up to 5 seconds, and runs again on the new catalog when the spec
-  changed; it does not fetch again within a minute of the last fetch, so a
-  typo costs one fetch a minute at most.
+  hours is refreshed by a detached child after a run that called the API
+  (as the update check is; a local command or a dry run starts none), at
+  most every 15 minutes while it fails. A run that meets a command or flag
+  its catalog lacks (an unknown command, a group's `--help` with one, an
+  unknown flag of a generated command or a group, `meshy schema` of one)
+  fetches once, for up to 5 seconds, and runs again on the new catalog
+  when the spec changed; within a minute of the last fetch it does not
+  fetch, but runs again on a spec another run cached meanwhile. These
+  limits are kept per configuration directory and are a best effort: runs
+  that start at the same moment may each fetch once.
 - The embedded catalog is used when there is no cache, it does not match
   its digest, or it does not build; also with `MESHY_CATALOG=embedded`,
-  for runs that must not change (contract tests, pinned agents). Any other
-  value of `MESHY_CATALOG` is a usage error.
+  for runs that must not change (contract tests, pinned agents). With any
+  other value of `MESHY_CATALOG` a command fails with a usage error
+  (`--help` and `--version` still print).
 - The spec decides commands and flags, never where requests go: its
   `servers` are not read, only `/v2/` operations become commands, the URL
-  must be https (redirects too) without credentials, a query or a
+  and every redirect must be https without credentials, a query or a
   fragment, a spec over 8 MiB is refused, and `$ref` expansion is bounded.
-  A spec that lacks a command the hand-written ones call (`tasks get`,
-  `tasks list`, `tasks stream`, `balance get`, `text-to-3d create`,
-  `image-to-3d create`) is not used.
+  A spec that lacks `tasks get`, `tasks list`, `tasks stream`,
+  `balance get`, `text-to-3d create` or `image-to-3d create` is taken for
+  a publish gone wrong and not used. `tasks stream` takes the parameters
+  its operation gains; any other operation that answers with a stream is
+  left out, since the CLI follows only that one.
 - The build at run time does not stop on what the build at release time
   stops on, so a person can still decide later: an operation that does not
   build keeps its built-in command, or is left out when it is new; an
@@ -1961,12 +1967,14 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   remote). `meshy catalog status` shows the catalog in use, the cache, the
   last refresh and its error, and the commands that differ from the
   built-in ones; `meshy catalog refresh` fetches now.
-- A login asks for the scopes of the run's catalog, so a new operation's
-  scope is granted by signing in again.
+- A login asks for the scopes of the catalog of the site it signs in on
+  (`--region`, else the active profile's), so a new operation's scope is
+  granted by signing in again.
 - Still bound to a release: the hand-written commands and what the overlay
   adds (local files for media fields, billing, waiting and downloads,
-  `make`, Creative Lab). The spec is not signed; the docs site and https
-  are trusted as the API reference is.
+  Creative Lab). `make` and `doctor` send the creates and the balance read
+  they were written for, from the embedded catalog. The spec is not
+  signed; the docs site and https are trusted as the API reference is.
 - Reviewer check: `TestRuntimeRepoSpec` builds the committed spec at run
   time into exactly the embedded catalog, and without its extensions into
   the same commands; `internal/cmd/catalog_test.go` runs the CLI against a

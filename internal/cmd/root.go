@@ -242,7 +242,7 @@ func (inv *Invocation) finish(found *cobra.Command, err error) int {
 		code = inv.fail(found, err)
 	}
 	inv.noticeUpdate(found, err != nil)
-	inv.refreshLater()
+	inv.refreshLater(found)
 	return code
 }
 

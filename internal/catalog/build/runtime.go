@@ -20,9 +20,13 @@ type RuntimeInputs struct {
 	// not build keeps its definition from Base, and a spec without the
 	// x-meshy-* extensions takes them from Base.
 	Base *catalog.Catalog
-	// Require names commands (dotted, "tasks.get") that the hand-written
-	// commands call. A spec that does not yield every one is refused.
+	// Require names commands (dotted, "tasks.get") a spec must yield to be
+	// used. A spec that does not yield every one is refused.
 	Require []string
+	// Streams names the commands (dotted) whose Server-Sent Events the CLI
+	// can follow. Any other operation that answers with a stream is left
+	// out, so meshy schema lists only commands that run. Nil keeps them all.
+	Streams []string
 }
 
 // Report says what a runtime build left out, kept from the built-in
@@ -176,6 +180,16 @@ func Runtime(in RuntimeInputs) (*catalog.Catalog, *Report, error) {
 
 	cmds = dropDuplicates(cmds, base, builtin, r)
 	cmds = runtimeOverlay(o, cmds, baseByID, builtin, r)
+	if in.Streams != nil {
+		cmds = slices.DeleteFunc(cmds, func(c catalog.Command) bool {
+			if c.Response.Kind != catalog.ResponseStream || slices.Contains(in.Streams, c.Name()) {
+				return false
+			}
+			r.Notes = append(r.Notes, Note{Kind: NoteSkipped, Command: c.Name(), Operation: c.OperationID,
+				Message: "it answers with a stream of events, which the CLI follows only for " + strings.Join(in.Streams, ", ")})
+			return true
+		})
+	}
 	slices.SortFunc(cmds, func(a, b catalog.Command) int { return strings.Compare(a.Name(), b.Name()) })
 
 	if !r.Extensions {

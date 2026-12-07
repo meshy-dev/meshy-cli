@@ -234,8 +234,16 @@ func TestRefreshFailures(t *testing.T) {
 		}, true, "more than"},
 		{"a redirect to http", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "http://docs.example/spec", http.StatusFound)
-		}, true, "not https"},
+		}, true, "not an https URL"},
 		{"HTTP 503", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }, false, "HTTP 503"},
+		{"a redirect to a URL with a query", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/spec" {
+				http.Redirect(w, r, "/signed?token=SECRET-TOKEN", http.StatusFound)
+			}
+		}, true, "without credentials, a query or a fragment"},
+		{"a redirect to a URL with credentials", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "https://user:SECRET-TOKEN@"+r.Host+"/other", http.StatusFound)
+		}, true, "without credentials, a query or a fragment"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -259,6 +267,9 @@ func TestRefreshFailures(t *testing.T) {
 			}
 			if st := ReadState(o); !strings.Contains(st.Error, tc.want) || st.CheckedAt.IsZero() {
 				t.Fatalf("state = %+v", st)
+			}
+			if strings.Contains(err.Error(), "SECRET-TOKEN") || strings.Contains(ReadState(o).Error, "SECRET-TOKEN") {
+				t.Fatalf("the error repeats the redirect's secret: %v", err)
 			}
 			if r := Load(o); r.Info.Source != SourceRemote || r.Info.SHA256 != o.Base.Spec.SHA256 {
 				t.Fatalf("the run no longer uses the cached spec: %+v", r.Info)

@@ -24,7 +24,8 @@ var startRefresh = notifier.Start
 // revocation reach the sign-in server, never the API); doctor, even with
 // --check-api, only reads what a diagnosis needs; and view, inspect, mesh
 // and slicer work on model files (inspect --task-id reads that one task
-// first). 0.8 skipped those five too.
+// first). 0.8 skipped those five too. catalog reaches the docs site, never
+// the API, and refreshes the spec itself.
 var localCommands = map[string]bool{
 	"schema":     true,
 	"operations": true,
@@ -34,6 +35,7 @@ var localCommands = map[string]bool{
 	"inspect":    true,
 	"mesh":       true,
 	"slicer":     true,
+	"catalog":    true,
 }
 
 // noticeUpdate follows a run's envelope, for a person at a terminal (stdin,

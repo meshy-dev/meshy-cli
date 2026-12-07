@@ -283,6 +283,7 @@ func newTasksStreamCommand(c *catalog.Command) *cobra.Command {
 			"dropped or went silent, 8 when --timeout passed first, 130 on Ctrl-C.",
 		Args: cobra.ExactArgs(len(c.Args)),
 	}
+	values := addParamFlags(cmd, c)
 	cmd.Flags().Float64Var(&timeout, flagTimeout, defaultTimeout, "seconds to follow the stream in total; the task keeps running after it")
 	cmd.Flags().Float64Var(&idle, flagIdleTimeout, defaultIdleTimeout, "seconds without any bytes after which the stream is given up")
 	dryRun := cmd.Flags().Bool(flagDryRun, false, "print the request that would be sent, and send nothing")
@@ -300,9 +301,9 @@ func newTasksStreamCommand(c *catalog.Command) *cobra.Command {
 		if err != nil {
 			return nil, nil, err
 		}
-		req := catalog.Request{Path: map[string]string{}}
-		for i, a := range c.Args {
-			req.Path[a.Field] = args[i]
+		req, err := paramRequest(cmd, c, values, args)
+		if err != nil {
+			return nil, nil, err
 		}
 		x := newExecutor(inv)
 		if *dryRun {

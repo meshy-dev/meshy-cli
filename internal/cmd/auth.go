@@ -137,7 +137,7 @@ func newAuthLoginCommand() *cobra.Command {
 		if err := store.CheckWritable(); err != nil {
 			return nil, nil, err
 		}
-		cat, err := inv.Catalog()
+		cat, err := inv.catalogAt(baseURL)
 		if err != nil {
 			return nil, nil, err
 		}

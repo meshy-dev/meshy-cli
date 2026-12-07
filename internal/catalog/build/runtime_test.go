@@ -316,6 +316,20 @@ func TestRuntimeLeavesOut(t *testing.T) {
 				t.Fatal("the publishing check refused the operation")
 			}
 		}},
+		{"a stream the CLI does not follow", func(s obj) {
+			paths(s)["/v2/gadgets/{id}/stream"] = obj{
+				"parameters": []any{obj{"name": "id", "in": "path", "required": true, "schema": obj{"type": "string"}}},
+				"get": obj{
+					"operationId": "streamGadget",
+					"responses":   obj{"200": obj{"description": "events", "content": obj{"text/event-stream": obj{"schema": obj{"type": "string"}}}}},
+				},
+			}
+		}, func(t *testing.T, cat *catalog.Catalog, r *Report) {
+			if cat.Find([]string{"gadgets", "stream"}) != nil || cat.Find([]string{"widgets", "stream"}) == nil ||
+				!hasNote(r, NoteSkipped, "follows only for widgets.stream") {
+				t.Fatalf("commands %v notes %+v", names(cat), r.Notes)
+			}
+		}},
 		{"servers", func(s obj) {
 			s["servers"] = []any{obj{"url": "https://elsewhere.example"}}
 		}, func(t *testing.T, cat *catalog.Catalog, r *Report) {
@@ -329,7 +343,14 @@ func TestRuntimeLeavesOut(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := fixture()
 			tc.edit(s)
-			cat, r := runtime(t, s, fixtureOverlay, base)
+			b, err := json.Marshal(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cat, r, err := Runtime(RuntimeInputs{Spec: b, Overlay: []byte(fixtureOverlay), Base: base, Streams: []string{"widgets.stream"}})
+			if err != nil {
+				t.Fatal(err)
+			}
 			tc.check(t, cat, r)
 		})
 	}
