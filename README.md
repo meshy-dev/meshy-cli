@@ -91,10 +91,12 @@ does not have yet.
 ## For scripts and agents
 
 stdout is the result and nothing else; progress and messages go to stderr.
-Whenever stdout is not a terminal, a command prints one `meshy.cli/v2`
-envelope as JSON (`schema_version`, `command`, `ok`, `result`, `error`,
-`warnings`); a terminal gets a readable view of it. Say `--format json` and the
-shape never depends on how you are run:
+Whenever stdout is not a terminal, a command prints its result as one
+`meshy.cli/v2` envelope in JSON (`schema_version`, `command`, `ok`, `result`,
+`error`, `warnings`); a terminal gets a readable view of it. `--help`,
+`--version` and `tasks stream --format ndjson` print otherwise, as
+[Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/refactor/docs/scripting.md)
+says. Say `--format json` and the shape never depends on how you are run:
 
 ```bash
 meshy text-to-3d create --prompt "a cactus" --texture-model meshy-7 --format json \

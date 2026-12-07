@@ -96,9 +96,17 @@ when there is one; `error.hint` says the same for a person.
   request it does send twice is one the API refused with `401` before acting
   on it, when another process had just refreshed the stored OAuth login: it
   goes once more with the new token.
+- **An unknown outcome is not only exit 10.** Ctrl-C while the request was
+  in flight is exit 130 (`interrupted`), and it too may have created a task.
+  Read `result.submission.state: unknown` on a create, and
+  `error.recovery.action: reconcile` on a create or on `meshy api`, rather
+  than the exit code.
 - **Finding out whether an unknown create made a task** is a check you make,
-  as the error's hint says: with the same credential, page back through
-  `meshy tasks list` (newest first) past the time the create was sent. Found:
+  as the error's hint says: with the same credential, page back through the
+  list `error.recovery.command` names (`meshy tasks list` for an API v2 task,
+  the stage's own list for Creative Lab, such as
+  `meshy creative-lab figure prototype list`), newest first, past the time the
+  create was sent. Found:
   `meshy operations resolve <operation-id> --task-id <id>`. Not found right
   away does not prove there is no task, since the server may still be making
   it: look again several minutes later, and only if that look also gets past
@@ -113,11 +121,13 @@ when there is one; `error.hint` says the same for a person.
 - **Once the API has accepted a task**, its id is in
   `result.submission.task_id`, whatever fails afterwards: a failure after the
   create never reads as "no task was created". When the task may still be
-  running (a timeout, a failed read while waiting, Ctrl-C), `result.task_id`
-  and `result.next` (the `meshy tasks get`, `wait` and `stream` commands that
-  pick it up) are there too, and a recovery that would otherwise retry the
-  create waits for the task instead (`retryable: false`). A task that ended
-  `FAILED` or `CANCELED` has no `next`. If the journal cannot be updated after
+  running (a timeout, a failed read while waiting, Ctrl-C while waiting),
+  `result.task_id` and `result.next` are there too: `get` and `wait` commands
+  that pick it up (`meshy tasks …`, or the stage's own for Creative Lab), and
+  `stream` for an API v2 task. A recovery that would otherwise retry the
+  create waits for the task instead (`retryable: false`). A task that has
+  ended has no `next`: when it `SUCCEEDED` but saving its files failed, follow
+  that error's `error.recovery` (below). If the journal cannot be updated after
   the API accepted the task, the error (`local_io`) has
   `result.submission.task_id` and a hint with the `meshy operations resolve`
   command to run once the journal is writable.
@@ -137,8 +147,9 @@ when there is one; `error.hint` says the same for a person.
   `--timeout` (in total) or `--idle-timeout` (no bytes at all). It is not
   reopened when it closes early: `tasks wait` picks the task up.
 - **Ctrl-C** stops waiting, streaming or downloading (exit 130) and deletes
-  nothing on the server; the envelope carries the task id and the commands that
-  pick it up.
+  nothing on the server. The envelope carries the task id; while the task may
+  still be running, also `result.next`, and once it has ended, the download's
+  own `error.recovery`.
 
 ## Saving files
 
@@ -158,11 +169,15 @@ in `result.downloads`:
 Nothing is overwritten except the files the sidecar there says an earlier
 download of the same task saved, so running the same download again replaces
 those and fetches the rest; any other file in the way is refused before a
-transfer (exit 11). A failed transfer keeps what was saved, writes the sidecar
-for it and exits with the file host's class (7 network, 5 not found, 4 a link
-that expired). `error.recovery` then says what to do: `download`, with the
-same download again in `command`, or `choose_path` when a file is in the way or
-the sidecar could not be written: delete those files or pick another `-o`. Between
+transfer (exit 11). A failed transfer keeps the files already saved and exits
+with the file host's class (7 network, 5 not found, 4 a link that expired).
+The sidecar lists them when it could be written: there is none when nothing was
+saved, and files can be on disk without one when writing it failed.
+`error.recovery` says what to do next. `download`: run `error.recovery.command`,
+the same download again. `choose_path`: a file is in the way, or files this
+download saved are in no sidecar; pick another `-o`, and delete files there
+only if you know this download saved them, never a file that was there
+before. Between
 steps of a pipeline, pass the task id (`--input-task-id`, `--rig-task-id`)
 instead of downloading. Files are fetched without any Meshy credential.
 

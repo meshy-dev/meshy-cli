@@ -28,7 +28,7 @@ runs it without installing.
 meshy auth login                                # browser sign-in with a device code
 meshy auth login --with-key msy_your_key_here   # store an API key instead
 meshy auth status                               # what is in effect, and whose it is
-meshy auth logout                               # remove the login here (an OAuth login is revoked first)
+meshy auth logout                               # remove the login here, asking the server to revoke an OAuth login first
 ```
 
 `auth login` prints a link and a code on stderr and waits while you approve the
@@ -186,8 +186,11 @@ and sends nothing.
 `create` sends one request and returns the task the API accepted, at once.
 `--wait` waits for it to reach `SUCCEEDED`, `FAILED` or `CANCELED`, and `-o`
 then saves its files. A create is not sent again when its outcome is unknown
-(a lost response, a 5xx): the command says so (exit 10) and how to find out
-whether the task exists. [scripting.md](scripting.md) has the details.
+(a lost response, a 5xx, Ctrl-C while it was in flight): the command says so
+(`submission_unknown`, exit 10, or `interrupted`, exit 130) and how to find out
+whether the task exists. The one request sent twice is one the API refused
+with `401` before acting on it, right after another process refreshed the
+stored OAuth login. [scripting.md](scripting.md) has the details.
 
 API v2 tasks of every type are read through `meshy tasks` (Creative Lab tasks
 through their own commands):
@@ -238,8 +241,10 @@ meshy creative-lab fidget-collapsible create --image-url ./photo.png --wait
 ### Anything else
 
 `meshy api` sends one request as written, with the credential in effect: for an
-endpoint or a field the CLI does not have yet. The API's response is in the
-envelope: `result.http_status` and `result.body`.
+endpoint or a field the CLI does not have yet. A `2xx` response is in the
+envelope's `result.http_status` and `result.body`; any other fails like every
+command, with the status in `error.http_status` and the API's error code in
+`error.details`.
 
 ```bash
 meshy api GET '/v2/tasks?page_size=5&sort_by=-created_at'
@@ -249,7 +254,11 @@ meshy api POST /v2/remesh --data '{"input_task_id":"…","target_polycount":3000
 It checks that the path is a v2 path and that `--data` is JSON, but not the
 request against the API's schema. It keeps no journal and takes no
 `--operation-id`, so do not use it for a paid create that a script may run
-again; a `POST` whose outcome is unknown exits 10 and is not sent again.
+again. A `POST` whose outcome is unknown is not sent again: it fails with
+`error.recovery.action: reconcile` (exit 10, or 130 after Ctrl-C), and the hint
+says how to look for its task. As with a create, the one request sent twice is
+one refused with `401` right after another process refreshed the stored
+login.
 
 ## Media inputs
 
