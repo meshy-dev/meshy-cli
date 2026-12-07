@@ -9,7 +9,10 @@ Never parse `pretty`: it is a view that drops fields.
 
 ## The envelope
 
-Every command prints one envelope with six fixed keys on stdout:
+In `json`, a command prints one envelope with six fixed keys on stdout;
+`pretty` is a view of it for a person, and `--format ndjson` prints it on one
+line (`tasks stream` prints each task event on a line of its own, and the
+outcome last). `--help` and `--version` print plain text.
 
 ```json
 {
@@ -80,34 +83,44 @@ message and `error.details` its own `code`, `type` and `doc_url`. `error.recover
 `retry`, `wait`, `reconcile`, …) and `error.recovery.command` gives the command
 when there is one; `error.hint` says the same for a person.
 
-`--format ndjson` prints the envelope on one line; `tasks stream` prints each
-task event on a line of its own, and the outcome last.
-
 ## Create, wait and money
 
 - **A create sends one request** and returns the task the API accepted
   (`result.task`, `result.submission.task_id`). `--wait` then waits for it, as
   `meshy tasks wait` does; `--dry-run` prints the request and sends nothing.
-- **It is never sent twice.** Before it goes out, the create is recorded in a
-  local journal (`<MESHY_CONFIG_DIR>/operations/`, no key material). A lost
-  response, a 5xx or a malformed success is `submission_unknown` (exit 10): the
-  server may have created the task, so the CLI never retries it and never
-  suggests running it again. The hint says how to look for the task with
-  `meshy tasks list` and the same credential; then record what you found:
-  `meshy operations resolve <operation-id> --task-id <id>` when the task is
-  there, or `--not-created` when it is not (the same `--operation-id` can then
-  submit again). `meshy operations list` and `meshy operations show <id>` read
-  the journal.
+- **It is not sent again when its outcome is unknown.** Before it goes out,
+  the create is recorded in a local journal (`<MESHY_CONFIG_DIR>/operations/`,
+  no key material). A lost response, a 5xx or a malformed success is
+  `submission_unknown` (exit 10): the server may have created the task, so the
+  CLI does not send it again and does not suggest running it again. The one
+  request it does send twice is one the API refused with `401` before acting
+  on it, when another process had just refreshed the stored OAuth login: it
+  goes once more with the new token.
+- **Finding out whether an unknown create made a task** is a check you make,
+  as the error's hint says: with the same credential, page back through
+  `meshy tasks list` (newest first) past the time the create was sent. Found:
+  `meshy operations resolve <operation-id> --task-id <id>`. Not found right
+  away does not prove there is no task, since the server may still be making
+  it: look again several minutes later, and only if that look also gets past
+  the time without finding it, `meshy operations resolve <operation-id>
+  --not-created` (the same `--operation-id` can then submit again). While you
+  cannot tell, leave the operation as it is and do not create again.
+  `meshy operations list` and `meshy operations show <id>` read the journal.
 - **`--operation-id <id>`** names the journal record. Running the same
   request with the same id returns the recorded outcome instead of creating
   again; a different request under that id is refused (`operation_conflict`,
   exit 2). This is a local record, not a server-side idempotency key.
-- **Once the API has accepted a task**, every later failure (a failed read
-  while waiting, a download, Ctrl-C) still reports `result.task_id`,
-  `result.submission` and `result.next`: the `meshy tasks get`, `wait` and
-  `stream` commands that pick the task up. A failure after the create never
-  reads as "no task was created", and its recovery waits for the task rather
-  than creating it again.
+- **Once the API has accepted a task**, its id is in
+  `result.submission.task_id`, whatever fails afterwards: a failure after the
+  create never reads as "no task was created". When the task may still be
+  running (a timeout, a failed read while waiting, Ctrl-C), `result.task_id`
+  and `result.next` (the `meshy tasks get`, `wait` and `stream` commands that
+  pick it up) are there too, and a recovery that would otherwise retry the
+  create waits for the task instead (`retryable: false`). A task that ended
+  `FAILED` or `CANCELED` has no `next`. If the journal cannot be updated after
+  the API accepted the task, the error (`local_io`) has
+  `result.submission.task_id` and a hint with the `meshy operations resolve`
+  command to run once the journal is writable.
   When the stored login was removed or replaced while the command ran, and
   another run may not use the same account, profile and API base,
   `result.next` is left out (its commands could read the task as another
@@ -147,7 +160,9 @@ download of the same task saved, so running the same download again replaces
 those and fetches the rest; any other file in the way is refused before a
 transfer (exit 11). A failed transfer keeps what was saved, writes the sidecar
 for it and exits with the file host's class (7 network, 5 not found, 4 a link
-that expired); `error.recovery.command` is the same download again. Between
+that expired). `error.recovery` then says what to do: `download`, with the
+same download again in `command`, or `choose_path` when a file is in the way or
+the sidecar could not be written: delete those files or pick another `-o`. Between
 steps of a pipeline, pass the task id (`--input-task-id`, `--rig-task-id`)
 instead of downloading. Files are fetched without any Meshy credential.
 
@@ -174,8 +189,9 @@ instead of downloading. Files are fetched without any Meshy credential.
 
 ## Agent skill
 
-The agent skill for Claude Code, Cursor and other agents is
-[meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent). An agent can look
-up the rest on demand: `meshy schema` lists the API commands,
+Meshy's agent skills for Claude Code, Cursor and other agents are in
+[meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent). They are
+written for meshy-cli 0.8 and install it: keep them on 0.8 until they are
+updated for 1.0. An agent using 1.0 can learn its commands on demand: `meshy schema` lists the API commands,
 `meshy schema <command>` describes one (flags, JSON Schemas, OAuth scopes,
 billing, the response), and `meshy <command> --help` documents every command.

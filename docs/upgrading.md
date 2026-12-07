@@ -9,6 +9,11 @@ npm i -g meshy-cli@next      # the 1.0 beta
 npm i -g meshy-cli@latest    # back to 0.8
 ```
 
+Installed as `@meshy-ai/cli`? Use that name the same way
+(`npm i -g @meshy-ai/cli@next`, `@latest` to go back). The two packages share
+the `meshy` command, so to switch names, `npm uninstall -g` the one you have
+first.
+
 ## What stays the same
 
 - **Logins and keys.** `~/.config/meshy/credentials.v2.json` and its
@@ -22,11 +27,14 @@ npm i -g meshy-cli@latest    # back to 0.8
   its six keys (`schema_version`, `command`, `ok`, `result`, `error`,
   `warnings`); stdout is only the result. The exit-code table is unchanged,
   and `error.code` uses the same names.
-- **Creates are sent once.** A create is never retried; `--operation-id`,
-  `meshy operations` and `submission_unknown` (exit 10) work as before.
-- **Local tools.** `make`, `download`, `view`, `inspect faces`,
-  `mesh prepare-print`, `slicer`, `doctor`, `api`, `--workspace` and the proxy
-  variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`).
+- **A create is not sent again when its outcome is unknown.**
+  `--operation-id`, `meshy operations` and `submission_unknown` (exit 10) work
+  as before, on the commands' own `create`.
+- **Local tools.** `make`, `view`, `inspect faces`, `mesh prepare-print`,
+  `slicer`, `doctor`, `api`, `--workspace` (it confines the files a command
+  saves, not the configuration directory) and the proxy variables
+  (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`). `download` changed: see the
+  tables below.
 
 ## Install
 
@@ -36,8 +44,10 @@ npm i -g meshy-cli@latest    # back to 0.8
   `omit=optional` in `.npmrc`) leaves the binary out.
 - The package has no JavaScript API: `require('meshy-cli')` no longer finds
   anything. Run the `meshy` command.
-- The agent skill is no longer in the npm package. It lives in
-  [meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent).
+- The agent skill is no longer in the npm package. Meshy's agent skills are in
+  [meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent); they are
+  written for 0.8 and install it, so keep them on 0.8 until they are updated
+  for 1.0.
 
 ## Commands
 
@@ -51,7 +61,13 @@ method is the verb (`POST /v2/print/analyze` is `meshy print analyze create`).
 | `meshy <resource> create …` (waits) | `meshy <resource> create … --wait` |
 | `meshy <resource> create … --async` | `meshy <resource> create …` (returns at once) |
 | `meshy <resource> get <id>`, `wait`, `stream` | `meshy tasks get <id>`, `wait`, `stream` |
-| `meshy <resource> list` | `meshy tasks list --type <type>` |
+| `meshy <resource> list` | `meshy tasks list --type <type>`: the type is the resource name, except the ones below |
+| `meshy rigging list` | `meshy tasks list --type rig` |
+| `meshy animate list` | `meshy tasks list --type animate` |
+| `meshy analyze-printability list` | `meshy tasks list --type print-analyze` |
+| `meshy repair-printability list` | `meshy tasks list --type print-repair` |
+| `meshy multi-color-print list` | `meshy tasks list --type print-multi-color` |
+| `meshy auto-split list` | `meshy tasks list --type print-split` |
 | `meshy <resource> delete <id>`, `meshy delete <id>` | `meshy tasks delete <id>` |
 | `meshy analyze-printability create` | `meshy print analyze create` |
 | `meshy repair-printability create` | `meshy print repair create` |
@@ -61,14 +77,16 @@ method is the verb (`POST /v2/print/analyze` is `meshy print analyze create`).
 | `meshy animation-catalog list` | `meshy animations library list` |
 | `meshy usage tasks` | `meshy usage tasks list` |
 | `meshy resources` | `meshy schema` |
-| `meshy download --resource <r> --task-id <id> …` | `meshy download <id> …` |
+| `meshy download --resource <r> --task-id <id> …` | `meshy download <id> …` (with `-o` or `--list`) |
+| `meshy download --task-json <file>`, `--url <url>` | not available: download by task id, which reads the task with your credential, or fetch the link yourself |
 | `meshy creative-lab <product> <stage> stream <id>` | `meshy creative-lab <product> <stage> wait <id>` |
 | `meshy auth list` | `meshy auth status` (lists the stored profiles) |
 | `meshy auth use <name>` | `--profile <name>` on a command, or `meshy auth login --profile <name>` |
 | `meshy showcases list` | not available: the endpoint is in API v1 only |
 
 Creative Lab keeps its commands (`meshy creative-lab <product> prototype|build
-create|get|list|wait|download|delete`) and still takes an API key only.
+create|get|list|wait|download|delete`) and still takes an API key only. It is
+not part of API v2, so `meshy tasks` does not read its tasks.
 
 ## Flags
 
@@ -89,17 +107,18 @@ error (exit 2).
 | `--async` | the default; `--wait` waits |
 | `--api-key <key>` | `MESHY_API_KEY`, or `--api-key-file <file>` |
 | `--json` | `--format json` |
-| `--data <json>` on `create` | the command's flags; `meshy api POST /v2/<path> --data <json>` sends a body as written |
-| `--save-json <file>` on tasks | `--format json > file` (the task is `result.task`) |
+| `--data <json>` on `create` | the command's flags, which keep the journal and `--operation-id`. `meshy api POST /v2/<path> --data <json>` sends a body as written, without them: not for a paid create a script may run again |
+| `--save-json <file>` on tasks | gone. `--format json` prints the whole envelope; the task is `result.task`. A shell redirect replaces an existing file even when the command fails, which `--save-json` refused to do: redirect into a new file and check the exit code before using it |
 | `--include-raw` | not needed: `result.task` is the task as the API sent it |
 | `--all-assets` | `meshy download <id> --all -o <dir>` |
 | `--page` | `--page-num` |
 | `-v`, `--verbose`, `--log-level` | `--debug` |
-| `--base-url-v1`, `--base-url-v2`, `--base-url-creative-lab` | `MESHY_BASE_URL_V2` |
+| `--base-url-v1`, `--base-url-v2`, `--base-url-creative-lab` | `MESHY_BASE_URL_V2`; Creative Lab is reached beside it (`…/openapi/creative-lab/…` on the same host), so a separate Creative Lab host is not possible |
 | `auth login --port`, `--device`, `--manual`, `--no-wait` | not needed: sign-in uses a device code (below) |
 | `auth status --offline` | not needed: `auth status` reads only, and never refreshes a login |
-| `download --resource`, `--task-id`, `--task-json`, `--url` | `meshy download <id>`, which reads the task |
-| `download --model-format`, `--kind`, `--output-dir`, `--output`, `--overwrite` | `--asset <key>` (keys from `--list`), `--all`, `-o` |
+| `download --resource`, `--task-id` | `meshy download <id>` |
+| `download --model-format`, `--kind`, `--output-dir`, `--output` | `--asset <key>` (keys from `--list`), `--all`, `-o` |
+| `download --overwrite` | not available: an existing file is replaced only when the sidecar there says an earlier download of the same task saved it |
 | `inspect faces --resource` | `--task-id` alone |
 | `doctor --check-slicers` | `meshy slicer detect` |
 | `animate create --post-process-operation`, `--post-process-fps` | `animations create --post-process <json>` |
@@ -112,12 +131,16 @@ error (exit 2).
 waits while you approve the code in any browser, on any machine. A terminal
 also opens the link (`MESHY_CLI_NO_BROWSER=1` to never). Nothing listens on a
 local port, so it works the same over SSH, in CI and in an agent's shell.
-`meshy auth logout` also revokes an OAuth login on the server before it
-removes it from this machine.
+`meshy auth logout` now asks the server to revoke an OAuth login before it
+removes it from this machine. When that fails (no network, the site does not
+offer it), the login is still removed here with a `revoke_failed` warning, and
+it may stay valid on the server until it expires. An API key stays valid:
+revoke it in your Meshy account.
 
 ## What API v2 changes
 
-0.8 calls API v1 (text-to-3d excepted). 1.0 calls v2 only, so these follow:
+0.8 calls API v1 (text-to-3d excepted). 1.0 calls v2 (and Creative Lab, which
+has no v2), so these follow:
 
 - **A create returns the task.** `result.task` is the new task (`PENDING`);
   its id is `result.task.id` and `result.submission.task_id`.
@@ -169,6 +192,11 @@ migration guide at <https://docs.meshy.ai/en/api/migrate-to-v2>.
 
 - The User-Agent does not name the AI agent or the tool running the CLI yet:
   `MESHY_CLI_AGENT` and `MESHY_CLI_CLIENT` are not read.
+- The API commands are those of the v2 reference this build was made from
+  (`meshy schema` lists them); an endpoint published since is reached with
+  `meshy api`.
+- `DSH_MESHY_STATE_DIR` is not read: a host app's operations journal stays
+  under `MESHY_CONFIG_DIR`.
 - These variables are not read: `MESHY_BASE_URL_V1`,
   `MESHY_BASE_URL_CREATIVE_LAB`, `MESHY_OAUTH_AUTHORIZE_URL`,
   `MESHY_POLL_INTERVAL_MS` (waits follow the API's `Retry-After`) and

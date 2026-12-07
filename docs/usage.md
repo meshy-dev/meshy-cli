@@ -28,7 +28,7 @@ runs it without installing.
 meshy auth login                                # browser sign-in with a device code
 meshy auth login --with-key msy_your_key_here   # store an API key instead
 meshy auth status                               # what is in effect, and whose it is
-meshy auth logout                               # revoke the login and remove it here
+meshy auth logout                               # remove the login here (an OAuth login is revoked first)
 ```
 
 `auth login` prints a link and a code on stderr and waits while you approve the
@@ -58,7 +58,11 @@ than send the request as another account.
 **Profiles:** `auth login --profile work` stores a second login and makes it
 the active one; `--profile <name>` picks one for a single command;
 `auth status` lists them; `auth logout --profile work` removes one and
-`auth logout --all` all of them.
+`auth logout --all` all of them. Logging out first asks the server to revoke an
+OAuth login; when it cannot (no network, the site does not offer it), the login
+is still removed here with a `revoke_failed` warning, and it may stay valid on
+the server until it expires. An API key stays valid: revoke it in your Meshy
+account.
 
 **Where it lives:** `~/.config/meshy/credentials.v2.json` (`MESHY_CONFIG_DIR`
 or `MESHY_CREDENTIALS_PATH` move it), the same file meshy-cli 0.8 uses, so a
@@ -74,7 +78,8 @@ uses `credentials.v2.dev.json`, so testing does not touch a production login.
 **Host apps:** a host app that keeps the login itself passes it to each command
 in `DSH_MESHY_CREDENTIAL` (used as is, never refreshed or stored), with
 `DSH_MESHY_REGION` (its site) and `DSH_MESHY_SUBJECT` (the account it belongs
-to).
+to). The operations journal stays under `MESHY_CONFIG_DIR`; 0.8's
+`DSH_MESHY_STATE_DIR` is not read.
 
 ## One model, one command
 
@@ -105,12 +110,13 @@ and pays again.
 
 ## API commands
 
-Every endpoint of the [Meshy API v2](https://docs.meshy.ai/en/api/) is a
-command, named after its path: the path after `/v2/` is the command, and the
-method is the verb. `POST` on a collection is `create`, `GET` is `get` or
-`list`, `DELETE` is `delete`. Flags are the request's field names in
-kebab-case (`texture_model` is `--texture-model`). New endpoints arrive as
-commands of the same shape.
+The [Meshy API v2](https://docs.meshy.ai/en/api/) endpoints are commands,
+named after their path: the path after `/v2/` is the command, and the method
+is the verb. `POST` on a collection is `create`, `GET` is `get` or `list`,
+`DELETE` is `delete`. Flags are the request's field names in kebab-case
+(`texture_model` is `--texture-model`). `meshy schema` lists the API commands
+this build has; an endpoint it does not have yet is reached with `meshy api`
+(below). Creative Lab, which is not part of API v2, has commands of its own.
 
 | Command | API |
 |---|---|
@@ -179,11 +185,12 @@ and sends nothing.
 
 `create` sends one request and returns the task the API accepted, at once.
 `--wait` waits for it to reach `SUCCEEDED`, `FAILED` or `CANCELED`, and `-o`
-then saves its files. A create is never sent twice: when its outcome is unknown
-(a lost response, a 5xx) the command says so (exit 10) and how to find out
+then saves its files. A create is not sent again when its outcome is unknown
+(a lost response, a 5xx): the command says so (exit 10) and how to find out
 whether the task exists. [scripting.md](scripting.md) has the details.
 
-Tasks of every kind are read through `meshy tasks`:
+API v2 tasks of every type are read through `meshy tasks` (Creative Lab tasks
+through their own commands):
 
 ```bash
 meshy tasks get <id>                         # one read; any status exits 0
@@ -203,7 +210,12 @@ Deleting is permanent. A `PENDING` task is deleted and refunded; an
 `IN_PROGRESS` task cannot be deleted (exit 14): wait for it, then delete it.
 
 `meshy tasks list` returns tasks created with the API, on v1 or v2, newest
-first; `--page-num` pages on while `has_more` is `true`.
+first; `--page-num` pages on while `has_more` is `true`. `--type` takes the
+task's `type`, which is the command name for most tasks; the others are `rig`
+(rigging), `rig-check`, `animate` (animations), `print-analyze`,
+`print-repair`, `print-multi-color` and `print-split`, and text-to-3d's
+`text-to-3d-preview` and `text-to-3d-refine`. The CLI sends a value it does not
+know with a warning, and the API refuses it.
 
 ### Creative Lab
 
@@ -225,16 +237,19 @@ meshy creative-lab fidget-collapsible create --image-url ./photo.png --wait
 
 ### Anything else
 
-`meshy api` sends one request as written, with the credential in effect, and
-prints the response body: for an endpoint or a field the CLI does not have yet.
+`meshy api` sends one request as written, with the credential in effect: for an
+endpoint or a field the CLI does not have yet. The API's response is in the
+envelope: `result.http_status` and `result.body`.
 
 ```bash
 meshy api GET '/v2/tasks?page_size=5&sort_by=-created_at'
 meshy api POST /v2/remesh --data '{"input_task_id":"…","target_polycount":30000}'
 ```
 
-It does no validation and no retry, and keeps no journal; a `POST` whose
-outcome is unknown exits 10.
+It checks that the path is a v2 path and that `--data` is JSON, but not the
+request against the API's schema. It keeps no journal and takes no
+`--operation-id`, so do not use it for a paid create that a script may run
+again; a `POST` whose outcome is unknown exits 10 and is not sent again.
 
 ## Media inputs
 
@@ -266,8 +281,9 @@ meshy download <id> -o out/ --all                # every file the task has
   task saved there: the sidecar (`meta.json`, or `<name>_meta.json` beside one
   file) records them, so running the same download again replaces them and
   fetches the rest. Anything else in the way stops the download (exit 11).
-- **`--workspace <dir>`** confines every file the command writes to that
-  directory.
+- **`--workspace <dir>`** confines the files the command saves to that
+  directory (the configuration directory, with the credentials and the
+  operations journal, is not affected).
 - Files are fetched from the links in the task, without any Meshy credential.
   A failed transfer keeps the files already saved and exits with the file
   host's error class (7 network, 5 not found, 4 a link that expired).
@@ -296,7 +312,7 @@ and the balance (free).
 | `--format json\|pretty\|ndjson` | stdout rendering; `pretty` on a terminal, `json` everywhere else |
 | `--profile <name>` | the stored profile to use (default: the active one) |
 | `--api-key-file <path>` | read `MESHY_API_KEY` from this dotenv-style file |
-| `--workspace <dir>` | confine the files a command writes to this directory |
+| `--workspace <dir>` | confine the files a command saves to this directory (not the configuration directory) |
 | `--debug` | log debug details to stderr |
 | `--no-update-check` | do not check npm for a newer release |
 | `-V`, `--version` | print the version |

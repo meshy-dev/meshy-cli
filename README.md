@@ -39,9 +39,10 @@ Each release on
 per platform and a `checksums.txt`.
 
 The same build is published as
-[`@meshy-ai/cli`](https://www.npmjs.com/package/@meshy-ai/cli). **Install one,
+[`@meshy-ai/cli`](https://www.npmjs.com/package/@meshy-ai/cli), with the same
+tags: `@meshy-ai/cli@next` is this beta and `@latest` is 0.8. **Install one,
 not both**: they share the `meshy` command, and npm refuses the second with
-`EEXIST`.
+`EEXIST`. To switch, `npm uninstall -g` the one you have first.
 
 ## Log in
 
@@ -67,7 +68,7 @@ meshy make "a red sports car" -o car/     # waits, then saves model.glb, thumbna
 meshy make ./cat.png -o cat/              # a local image works too
 ```
 
-Every API endpoint is also a command, named after its path in the v2 API:
+The API v2 endpoints are also commands, named after their path:
 
 ```bash
 meshy image-to-3d create --image-url ./cat.png --texture-model meshy-7   # returns the task at once
@@ -76,21 +77,24 @@ meshy text-to-3d create --prompt "a toy robot" --texture-model meshy-7 --wait -o
 meshy tasks list
 meshy download <task-id> --list
 meshy balance get
-meshy schema                     # every API command
+meshy schema                     # the API commands this build has
 meshy schema rigging create      # one command's flags, schemas and billing
 ```
 
 A create returns as soon as the API accepts the task; `--wait` waits for it,
-and `-o` saves its files. Tasks of every kind are read with `meshy tasks get`,
-`list`, `wait`, `stream` and `delete`. `meshy <command> --help` documents each
-command, and `meshy api GET /v2/balance` sends a request as written.
+and `-o` saves its files. API tasks of every type are read with
+`meshy tasks get`, `list`, `wait`, `stream` and `delete` (Creative Lab has
+commands of its own). `meshy <command> --help` documents each command, and
+`meshy api GET /v2/balance` sends a request as written, for an endpoint the CLI
+does not have yet.
 
 ## For scripts and agents
 
 stdout is the result and nothing else; progress and messages go to stderr.
-Every command prints one `meshy.cli/v2` envelope (`schema_version`, `command`,
-`ok`, `result`, `error`, `warnings`), as JSON whenever stdout is not a
-terminal. Say `--format json` and the shape never depends on how you are run:
+Whenever stdout is not a terminal, a command prints one `meshy.cli/v2`
+envelope as JSON (`schema_version`, `command`, `ok`, `result`, `error`,
+`warnings`); a terminal gets a readable view of it. Say `--format json` and the
+shape never depends on how you are run:
 
 ```bash
 meshy text-to-3d create --prompt "a cactus" --texture-model meshy-7 --format json \
@@ -98,7 +102,7 @@ meshy text-to-3d create --prompt "a cactus" --texture-model meshy-7 --format jso
 ```
 
 Exit codes are stable (`3` auth, `8` timed out, `10` submission unknown, …),
-and a create is sent once, never retried behind your back. The envelope, the
+and a create whose outcome is unknown is never sent again behind your back. The envelope, the
 create, wait and download rules and the exit codes are in
 [Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/refactor/docs/scripting.md).
 
