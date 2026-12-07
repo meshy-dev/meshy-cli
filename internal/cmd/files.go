@@ -326,7 +326,7 @@ func downloadCommand(src *taskSource, long, example string) *cobra.Command {
 			return nil, warnings, exec.Failure(call, err)
 		}
 		if resp.Status < 200 || resp.Status > 299 {
-			return nil, warnings, exec.ResponseError(call, resp, cred, exec.SpecRoute)
+			return nil, warnings, x.ResponseError(call, resp, cred, exec.SpecRoute)
 		}
 		t, err := tasks.ParseTask(resp.Body)
 		if err != nil {

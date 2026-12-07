@@ -96,23 +96,75 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 			e.Hint = "No such v2 route: check the method and path against the API reference."
 		}
 	}
-	if resp.Status == http.StatusForbidden && cred.Kind == credential.OAuth && strings.HasPrefix(c.Path, "/creative-lab/") {
+	if resp.Status == http.StatusForbidden && cred.Kind == credential.OAuth && strings.HasPrefix(c.Path, "/creative-lab/") && body.Code == scopeNotGranted {
 		// A login's token holds the permissions it was granted, which only
 		// the v2 API honors: Creative Lab, which has no v2, refuses it.
 		e.Recovery = &output.Recovery{Action: "use_api_key"}
-		e.Hint = creativeLabKeyHint
-		if cred.Source == credential.SourceHost {
-			e.Hint = "The Creative Lab API takes an API key, not a sign-in: export " + credential.APIKeyEnv + "=<msy_...>, which takes precedence over the host app's credential."
+		e.Hint = creativeLabKeyHint(cred, "", "")
+	}
+	return e
+}
+
+// scopeNotGranted is the code of the API's refusal of a credential for its
+// permissions. Outside the v2 API it refuses every credential restricted to
+// some, which a login's token is; other refusals there (a banned account, a
+// moderated image) have other codes.
+const scopeNotGranted = "scope_not_granted"
+
+// ResponseError is ResponseError for a response to a request x sent: the
+// hint of a Creative Lab refusal of a login keeps to x's site and says what
+// to do with x's --profile.
+func (x *Executor) ResponseError(c Call, resp *Response, cred credential.Credential, route RouteNotFound) *output.Error {
+	e := ResponseError(c, resp, cred, route)
+	if e.Recovery != nil && e.Recovery.Action == "use_api_key" && strings.HasPrefix(c.Path, "/creative-lab/") {
+		if base, err := x.BaseURL(); err == nil {
+			e.Hint = creativeLabKeyHint(cred, base, x.Profile)
 		}
 	}
 	return e
 }
 
-// creativeLabKeyHint is what a 403 from the Creative Lab API to a login
-// tells the caller to do. A key saved without --profile would replace the
-// login in the default profile, which the v2 commands may still need.
-const creativeLabKeyHint = "The Creative Lab API takes an API key, not a sign-in: export " + credential.APIKeyEnv + "=<msy_...>, " +
-	"or save one under a profile of its own (meshy auth login --with-key <msy_...> --profile <name>) and pass --profile <name>."
+// creativeLabKeyHint is what a Creative Lab refusal of a login (cred) tells
+// the caller: run the command again with an API key, on the same site base
+// ("" when not known). MESHY_API_KEY wins over every other credential, but
+// --profile next to it is refused, and without --profile the site follows
+// the active profile unless MESHY_REGION or MESHY_BASE_URL_V2 says; a key
+// saved without --profile would replace the login in the default profile,
+// and auth login --with-key goes to the active profile's site without
+// --region. A host app's credential takes no --profile and keeps its site.
+func creativeLabKeyHint(cred credential.Credential, base, profile string) string {
+	const lead = "The Creative Lab API takes an API key, not a sign-in"
+	switch {
+	case cred.Source == credential.SourceHost:
+		return lead + ": run the command again with " + credential.APIKeyEnv + "=<msy_...> set, which takes precedence over the host app's credential."
+	case base == "":
+		return lead + ": run the command again with one on the same site, in " + credential.APIKeyEnv +
+			" or saved under a profile of its own with meshy auth login --with-key."
+	}
+	env, login, either := credential.APIKeyEnv+"=<msy_...>", "meshy auth login --with-key <msy_...> --profile <name>", ". Either"
+	if region := regionOf(base); region != "" {
+		env += " and " + RegionEnv + "=" + region
+		login += " --region " + region
+	} else {
+		either = ". With " + BaseURLEnv + " still set to this API base, either"
+	}
+	without, instead := "", ""
+	if profile != "" {
+		without, instead = ", without --profile", " instead of --profile "+profile
+	}
+	return lead + either + " run the command again with " + env + " set" + without +
+		"; or save the key under a profile of its own (" + login + ") and run the command with --profile <name>" + instead + "."
+}
+
+// regionOf is the region whose site base is, or "" for another API base.
+func regionOf(base string) string {
+	for region, api := range regionAPIs {
+		if base == api+"/openapi/v2" {
+			return region
+		}
+	}
+	return ""
+}
 
 // SendFailure is the envelope error for a read that got no response: a
 // network failure, which the caller may retry.

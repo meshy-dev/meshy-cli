@@ -637,7 +637,7 @@ func TestDoctorOffersNoLoginBeforeTheFileCanBeWritten(t *testing.T) {
 			// The error still fails the run, once: the next one reads the
 			// file that holds the login.
 			exit:      11,
-			hint:      left + "The login is stored there: the command can be run again.",
+			hint:      strings.TrimSpace(left),
 			message:   "the login stored as profile 'work' was refreshed and its new tokens stored in " + fileMark + ", but deleting " + oldMark,
 			keyStore:  moved,
 			refreshes: 1,

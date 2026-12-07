@@ -316,7 +316,7 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 	case err != nil && stored != nil && rotated:
 		return nil, &output.Error{Code: output.CodeLocalIO, Err: errors.Join(ErrLegacyNotRemoved, err),
 			Message: fmt.Sprintf("the login stored as profile '%s' was refreshed and its new tokens stored in %s, but %v", name, store.Path, err),
-			Hint:    legacyLeftHint(store, "The login is stored there: the command can be run again.")}
+			Hint:    legacyLeftHint(store, "")}
 	case err != nil && stored != nil && marked:
 		_, hint := r.relogin(siteBase, name, snap)
 		return nil, &output.Error{Code: output.CodeLocalIO, Err: errors.Join(ErrLegacyNotRemoved, err),
@@ -366,10 +366,12 @@ var ErrRefreshNotStored = errors.New("the result of a refresh could not be store
 var ErrLegacyNotRemoved = errors.New("the credentials file of a release before 0.8 could not be deleted")
 
 // legacyLeftHint is the hint of a pre-0.8 credentials file left behind next
-// to store's file, which now holds its logins, followed by then.
+// to store's file, which now holds its logins, followed by then. It does not
+// say to run the command again: after a create was accepted, that would
+// create another task (the caller adds how to pick the task up).
 func legacyLeftHint(store *Store, then string) string {
-	return fmt.Sprintf("Delete %s by hand: it may still hold the login in plain text, and the CLI no longer reads it once %s exists. %s",
-		legacyPath(store.Path), store.Path, then)
+	return strings.TrimSpace(fmt.Sprintf("Delete %s by hand: it may still hold the login in plain text, and the CLI no longer reads it once %s exists. %s",
+		legacyPath(store.Path), store.Path, then))
 }
 
 // cannotStore explains a refresh that was not sent because its result

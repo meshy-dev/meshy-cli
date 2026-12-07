@@ -178,7 +178,7 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 
 	switch {
 	case resp.Status >= 400 && resp.Status < 500:
-		return nil, nil, definite(operations.Rejected, resp.Status, ResponseError(call, resp, cred, SpecRoute))
+		return nil, nil, definite(operations.Rejected, resp.Status, x.ResponseError(call, resp, cred, SpecRoute))
 	case resp.Status < 200 || resp.Status > 299:
 		return nil, nil, unknownState(fmt.Sprintf("HTTP %d", resp.Status), resp, nil)
 	}

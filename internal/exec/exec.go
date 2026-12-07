@@ -202,7 +202,7 @@ func (x *Executor) read(ctx context.Context, c *catalog.Command, call Call, cred
 	if err != nil {
 		return nil, warnings, Failure(call, err)
 	}
-	result, err := decode(c, call, cred, resp)
+	result, err := x.decode(c, call, cred, resp)
 	return result, warnings, err
 }
 
@@ -212,14 +212,14 @@ func (x *Executor) once(ctx context.Context, c *catalog.Command, call Call, cred
 	if err != nil {
 		return nil, Failure(call, err)
 	}
-	return decode(c, call, cred, resp)
+	return x.decode(c, call, cred, resp)
 }
 
 // decode turns a response into the command's result: the JSON body as the
 // API sent it, or null for an empty one.
-func decode(c *catalog.Command, call Call, cred credential.Credential, resp *Response) (any, error) {
+func (x *Executor) decode(c *catalog.Command, call Call, cred credential.Credential, resp *Response) (any, error) {
 	if resp.Status < 200 || resp.Status > 299 {
-		return nil, ResponseError(call, resp, cred, SpecRoute)
+		return nil, x.ResponseError(call, resp, cred, SpecRoute)
 	}
 	if c.Response.Kind == catalog.ResponseEmpty && len(strings.TrimSpace(string(resp.Body))) == 0 {
 		return nil, nil

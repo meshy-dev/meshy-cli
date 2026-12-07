@@ -1966,11 +1966,17 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
 ## D-102 Creative Lab's 403 to a login says to use an API key
 
 - The Creative Lab API has no v2 and refuses a login's token with a 403
-  ("only API v2 honors" its permissions). That was a plain `server` error
-  with no recovery, though only an API key works there.
-- A 403 from a `/creative-lab/` path to an OAuth credential now has the
-  `use_api_key` recovery and a hint: `MESHY_API_KEY`, or a key saved under
-  a profile of its own and passed with `--profile` (a key saved without
-  one would replace the login in the default profile); for a host app's
+  `scope_not_granted` ("only API v2 honors" its permissions). That was a
+  plain `server` error with no recovery, though only an API key works
+  there.
+- That refusal (a 403 with code `scope_not_granted` from a `/creative-lab/`
+  path to an OAuth credential) now has the `use_api_key` recovery and a
+  hint; other 403s there (a banned account, a moderated image) keep their
+  plain error. The hint keeps to the run's site: `MESHY_API_KEY` with
+  `MESHY_REGION` set to the site's region, the command run without
+  `--profile` (which `MESHY_API_KEY` refuses), or a key saved under a
+  profile of its own with `--region` and passed instead (a key saved
+  without `--profile` would replace the login in the default profile); on
+  another API base, `MESHY_BASE_URL_V2` stays set. For a host app's
   credential, `MESHY_API_KEY`, which a saved key would not override. The
   code stays `server` and the exit code 1, as for any 403.
