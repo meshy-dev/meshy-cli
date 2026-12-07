@@ -300,7 +300,11 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 	wait := "meshy tasks wait " + taskID + " --profile work"
 	const baseMark = "<base>" // the run's API base, known once the server is up
 	sameWait := recoveryOf{exit: 3, hint: "Run: " + wait + "  (running the create again could create another task)", action: "wait", command: wait}
-	belongs := "Task " + taskID + " belongs to the account this command started with, on " + baseMark + ": signed in as that account there, run: "
+	// The command names the run's profile, which no longer holds the
+	// login: the hint says to run it with a profile that does.
+	belongs := "Task " + taskID + " belongs to the account this command started with, on " + baseMark +
+		", and profile 'work' no longer holds that login: with --profile naming a profile signed in as that account there " +
+		"(meshy auth login --profile <name> signs one in), run: "
 	cases := map[string]struct {
 		was, user string // the user id of the run's login and of the new one
 		// otherActive also makes another profile active; active runs

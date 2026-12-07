@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -597,7 +598,12 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 			// "no such task" to a caller that might create it again.
 			base, _ := x.BaseURL()
 			e.Message += fmt.Sprintf(" (task %s was created on %s and keeps running under the account this command started with)", id, base)
-			e.Hint = fmt.Sprintf("Task %s belongs to the account this command started with, on %s: signed in as that account there, run: %s", id, base, wait)
+			// wait names the run's profile, which no longer holds that
+			// login: a plain login would not put it back there (it writes
+			// the default profile), so the hint says which profile to use.
+			e.Hint = fmt.Sprintf("Task %s belongs to the account this command started with, on %s, and profile '%s' no longer holds that login: "+
+				"with --profile naming a profile signed in as that account there (meshy auth login --profile <name> signs one in), run: %s",
+				id, base, cmp.Or(inv.Globals.Profile, inv.storedProfile()), wait)
 			next = nil
 		}
 		if next != nil {

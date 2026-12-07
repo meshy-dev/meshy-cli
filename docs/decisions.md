@@ -358,7 +358,9 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   `result.submission` stay; `result.next` is left out, because its commands would
   read the task as another account, whose 404 reads as "no such task". The hint
   says the task belongs to the account the command started with, on the API base
-  it names.
+  it names, and that its wait command is run with `--profile` naming a profile
+  signed in as that account there: the profile the command ran with no longer
+  holds that login, and a plain `meshy auth login` writes the default profile.
 
 ## D-035 Nested option objects merge field by field
 
