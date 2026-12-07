@@ -31,6 +31,9 @@ const (
 const (
 	// SourceEnv is the MESHY_API_KEY environment variable.
 	SourceEnv = "env"
+	// SourceHost is a host app's credential (DSH_MESHY_CREDENTIAL), which
+	// MESHY_API_KEY takes precedence over and a stored login does not.
+	SourceHost = "host"
 )
 
 // APIKeyEnv holds an API key. It takes precedence over a stored login, so CI

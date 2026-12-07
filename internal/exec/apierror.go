@@ -96,8 +96,23 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 			e.Hint = "No such v2 route: check the method and path against the API reference."
 		}
 	}
+	if resp.Status == http.StatusForbidden && cred.Kind == credential.OAuth && strings.HasPrefix(c.Path, "/creative-lab/") {
+		// A login's token holds the permissions it was granted, which only
+		// the v2 API honors: Creative Lab, which has no v2, refuses it.
+		e.Recovery = &output.Recovery{Action: "use_api_key"}
+		e.Hint = creativeLabKeyHint
+		if cred.Source == credential.SourceHost {
+			e.Hint = "The Creative Lab API takes an API key, not a sign-in: export " + credential.APIKeyEnv + "=<msy_...>, which takes precedence over the host app's credential."
+		}
+	}
 	return e
 }
+
+// creativeLabKeyHint is what a 403 from the Creative Lab API to a login
+// tells the caller to do. A key saved without --profile would replace the
+// login in the default profile, which the v2 commands may still need.
+const creativeLabKeyHint = "The Creative Lab API takes an API key, not a sign-in: export " + credential.APIKeyEnv + "=<msy_...>, " +
+	"or save one under a profile of its own (meshy auth login --with-key <msy_...> --profile <name>) and pass --profile <name>."
 
 // SendFailure is the envelope error for a read that got no response: a
 // network failure, which the caller may retry.

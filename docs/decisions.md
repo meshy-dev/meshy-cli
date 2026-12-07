@@ -1943,3 +1943,34 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   changed: the profile the run used is known without reading the
   credentials file again, and a command that names it stays right however
   the active profile changes after it was printed.
+
+## D-101 A refresh that moved the login but left the pre-0.8 file says so
+
+- The first write of a default v2 credentials file starts from the
+  pre-0.8 file and then deletes it. When a token refresh made that write
+  and only the delete failed (on macOS, a file locked with `chflags uchg`),
+  the error said the new tokens could not be stored and that the login
+  would have to be signed in again, and `doctor`'s `key_store` check still
+  offered a login to move it. The tokens were stored, and a login would
+  not delete the old file: it writes the v2 file, which now exists.
+- The error now says the tokens (or, for `invalid_grant`, the mark that the
+  login needs a new one) are stored in the v2 file, and its hint says to
+  delete the pre-0.8 file by hand, since it may still hold the login in
+  plain text and the CLI no longer reads it. It keeps `local_io`, exit 11
+  and no recovery: the run that met it stops once, and the next one reads
+  the v2 file. `auth.ErrLegacyNotRemoved` is in its chain, and `doctor`
+  then reports the login as moved, with the old file to delete and no fix.
+- A login or logout that met the same delete failure is unchanged: its
+  error names the file it could not delete and claims nothing else.
+
+## D-102 Creative Lab's 403 to a login says to use an API key
+
+- The Creative Lab API has no v2 and refuses a login's token with a 403
+  ("only API v2 honors" its permissions). That was a plain `server` error
+  with no recovery, though only an API key works there.
+- A 403 from a `/creative-lab/` path to an OAuth credential now has the
+  `use_api_key` recovery and a hint: `MESHY_API_KEY`, or a key saved under
+  a profile of its own and passed with `--profile` (a key saved without
+  one would replace the login in the default profile); for a host app's
+  credential, `MESHY_API_KEY`, which a saved key would not override. The
+  code stays `server` and the exit code 1, as for any 403.

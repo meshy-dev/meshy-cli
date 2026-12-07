@@ -442,3 +442,61 @@ func TestCreativeLabRecoveryKeepsTheCredential(t *testing.T) {
 		t.Errorf("%q: exit %d\n%s", words, r.code, r.stdout)
 	}
 }
+
+// The Creative Lab API refuses a login's token (403: only the v2 API honors
+// its permissions). The error says to use an API key, with a use_api_key
+// recovery: a key in MESHY_API_KEY, or saved under a profile of its own so
+// the login stays; for a host app's token, MESHY_API_KEY, which a saved key
+// would not override. Other 403s keep their plain error.
+func TestCreativeLabRefusesALoginAndSaysToUseAKey(t *testing.T) {
+	const (
+		refused = `{"message":"This credential is limited to some permissions, which only API v2 (/openapi/v2) honors"}`
+		key     = "The Creative Lab API takes an API key, not a sign-in: export MESHY_API_KEY=<msy_...>, " +
+			"or save one under a profile of its own (meshy auth login --with-key <msy_...> --profile <name>) and pass --profile <name>."
+		hostKey = "The Creative Lab API takes an API key, not a sign-in: export MESHY_API_KEY=<msy_...>, which takes precedence over the host app's credential."
+	)
+	create := []string{"creative-lab", "figure", "prototype", "create", "--image-url", "https://example.com/a.png"}
+	for name, c := range map[string]struct {
+		env    func(e authEnv)
+		args   []string
+		status int // the API's answer; 0 is 403 with refused
+		hint   string
+	}{
+		"a stored login": {env: func(e authEnv) { oauthLogin(t.Context(), t, e, "default", "login-1", "user-1") }, args: create, hint: key},
+		"a stored login, a stage's get": {env: func(e authEnv) { oauthLogin(t.Context(), t, e, "default", "login-1", "user-1") },
+			args: []string{"creative-lab", "figure", "prototype", "get", clTaskID}, hint: key},
+		"a host app's login": {env: func(e authEnv) { e["DSH_MESHY_CREDENTIAL"] = "aaa.bbb.ccc" }, args: create, hint: hostKey},
+		"an API key":         {env: func(e authEnv) { e["MESHY_API_KEY"] = "msy_test_key" }, args: create},
+		"a stored login, a v2 403": {env: func(e authEnv) { oauthLogin(t.Context(), t, e, "default", "login-1", "user-1") },
+			args: []string{"tasks", "get", taskID}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				if strings.HasPrefix(r.URL.Path, "/openapi/v2/") {
+					io.WriteString(w, `{"type":"forbidden","code":"plan_upgrade_required","message":"upgrade your plan"}`)
+					return
+				}
+				io.WriteString(w, refused)
+			})
+			e := newAuthEnv(t)
+			e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
+			c.env(e)
+			r, env := e.run(t, c.args...)
+			if r.code != 1 || field(env, "error.code") != "server" || field(env, "error.http_status") != 403.0 {
+				t.Fatalf("exit %d, error %v; want 1, server, 403", r.code, field(env, "error"))
+			}
+			if c.hint == "" {
+				if rec, hint := field(env, "error.recovery"), field(env, "error.hint"); rec != nil || hint != nil {
+					t.Errorf("recovery %v, hint %v; want neither", rec, hint)
+				}
+				return
+			}
+			checkRecovery(t, r, env, recoveryOf{exit: 1, hint: c.hint, action: "use_api_key"})
+			if hint, _ := field(env, "error.hint").(string); hint != c.hint {
+				t.Errorf("error.hint %q, want %q", hint, c.hint)
+			}
+		})
+	}
+}

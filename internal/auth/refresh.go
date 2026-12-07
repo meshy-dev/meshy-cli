@@ -310,6 +310,19 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 		cause = errors.Join(ErrRefreshNotStored, err)
 	}
 	switch {
+	// The result is in the file; the pre-0.8 one it moved from is still
+	// there. A login would not delete it either: it writes the file that
+	// now exists, and only the first write moves the old one.
+	case err != nil && stored != nil && rotated:
+		return nil, &output.Error{Code: output.CodeLocalIO, Err: errors.Join(ErrLegacyNotRemoved, err),
+			Message: fmt.Sprintf("the login stored as profile '%s' was refreshed and its new tokens stored in %s, but %v", name, store.Path, err),
+			Hint:    legacyLeftHint(store, "The login is stored there: the command can be run again.")}
+	case err != nil && stored != nil && marked:
+		_, hint := r.relogin(siteBase, name, snap)
+		return nil, &output.Error{Code: output.CodeLocalIO, Err: errors.Join(ErrLegacyNotRemoved, err),
+			Message: fmt.Sprintf("the server refused the refresh token of the login stored as profile '%s' (invalid_grant); it is marked in %s as needing a new login, but %v", name, store.Path, err),
+			Hint:    legacyLeftHint(store, "Then sign in again. "+hint),
+			Details: map[string]any{"oauth_error": "invalid_grant"}}
 	// The two cases below need a new login, which writes the same file: it
 	// can be signed in again only once that write can succeed, so neither
 	// error has a recovery that would sign in now.
@@ -342,8 +355,22 @@ func (r *Resolver) refresh(ctx context.Context, siteBase string, store *Store, n
 // be written back. The login has to be signed in again, and a login writes
 // the same file: it can succeed only once what stopped that write is fixed.
 // A result written whose pre-0.8 file alone could not be deleted afterwards
-// is not one.
+// is not one (ErrLegacyNotRemoved).
 var ErrRefreshNotStored = errors.New("the result of a refresh could not be stored")
+
+// ErrLegacyNotRemoved is in the chain of the error for a refresh whose
+// result was written to the v2 credentials file, moving the login there from
+// the file a release before 0.8 wrote, when that file could not be deleted
+// afterwards. Nothing has to be signed in again for it: the old file is
+// deleted by hand.
+var ErrLegacyNotRemoved = errors.New("the credentials file of a release before 0.8 could not be deleted")
+
+// legacyLeftHint is the hint of a pre-0.8 credentials file left behind next
+// to store's file, which now holds its logins, followed by then.
+func legacyLeftHint(store *Store, then string) string {
+	return fmt.Sprintf("Delete %s by hand: it may still hold the login in plain text, and the CLI no longer reads it once %s exists. %s",
+		legacyPath(store.Path), store.Path, then)
+}
 
 // cannotStore explains a refresh that was not sent because its result
 // could not have been stored, typically in a sandbox that can read the
