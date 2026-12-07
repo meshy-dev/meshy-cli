@@ -116,6 +116,75 @@ func TestWithheldLinksKeepPathErrors(t *testing.T) {
 	}
 }
 
+// A directory with a path the download would write taken, by another
+// task's sidecar or by a file no sidecar lists, is refused as taken before
+// the task's links are found left out: the save the withheld error suggests
+// would stop there. A file path that finds nothing still gets the withheld
+// error.
+func TestWithheldLinksKeepTakenPaths(t *testing.T) {
+	const (
+		withPreview = `{"id":"t1","output":{"model_urls":{},"thumbnail_url":"https://f.test/p.png"}}`
+		noPreview   = `{"id":"t1","output":{"image_urls":[]}}`
+		otherTask   = `{"task":{"id":"other"},"saved_files":["model.glb"]}`
+	)
+	cases := map[string]struct{ task, name, content string }{
+		"another task's sidecar":                   {withPreview, "meta.json", otherTask},
+		"a preview no sidecar lists":               {withPreview, "thumbnail.png", "an earlier preview"},
+		"another task's sidecar, with no previews": {noPreview, "meta.json", otherTask},
+	}
+	for name, c := range cases {
+		for _, all := range []bool{false, true} {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			taken := filepath.Join(dir, c.name)
+			if err := os.WriteFile(taken, []byte(c.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, warnings, err := Download(t.Context(), Request{Task: json.RawMessage(c.task), Output: dir, All: all, Client: refusingClient(t)})
+			e, ok := errors.AsType[*output.Error](err)
+			if !ok || e.Code != output.CodeLocalIO || errors.Is(err, ErrLinksWithheld) ||
+				!strings.HasPrefix(e.Message, "refusing to overwrite "+taken+", which no earlier download of task t1 saved") ||
+				e.Recovery == nil || e.Recovery.Action != "choose_path" || len(warnings) > 0 {
+				t.Errorf("%s, all=%v: %#v, warnings %v", name, all, err, warnings)
+			}
+		}
+	}
+
+	// An extra preview is saved, and so checked, only with --all.
+	const twoPreviews = `{"id":"t1","output":{"model_urls":{},"thumbnail_url":"https://f.test/p.png","alpha_thumbnail_url":"https://f.test/a.png"}}`
+	for _, all := range []bool{false, true} {
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		taken := filepath.Join(dir, "thumbnail_alpha.png")
+		if err := os.WriteFile(taken, []byte("an earlier preview"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = Download(t.Context(), Request{Task: json.RawMessage(twoPreviews), Output: dir, All: all, Client: refusingClient(t)})
+		e, _ := errors.AsType[*output.Error](err)
+		switch {
+		case !all && !errors.Is(err, ErrLinksWithheld):
+			t.Errorf("an extra preview taken, without --all: %v, want the withheld error", err)
+		case all && (e == nil || e.Code != output.CodeLocalIO || errors.Is(err, ErrLinksWithheld) ||
+			!strings.HasPrefix(e.Message, "refusing to overwrite "+taken+", which no earlier download of task t1 saved") ||
+			e.Recovery == nil || e.Recovery.Action != "choose_path"):
+			t.Errorf("an extra preview taken, with --all: %#v, want it refused as taken", err)
+		}
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "scene_meta.json"), []byte(otherTask), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := Download(t.Context(), Request{Task: json.RawMessage(noPreview), Output: filepath.Join(dir, "scene.png"), Client: refusingClient(t)})
+	if !errors.Is(err, ErrLinksWithheld) {
+		t.Errorf("-o scene.png, which finds nothing, next to another task's sidecar: %v, want the withheld error", err)
+	}
+}
+
 // The preview of a task whose other links were left out is still saved
 // when it is asked for by name or by a file path.
 func TestDownloadSavesAPreviewAskedFor(t *testing.T) {
