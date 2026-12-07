@@ -15,7 +15,8 @@ import (
 // cannot take it.
 func builtins() []*cobra.Command {
 	return []*cobra.Command{newSchemaCommand(), newAPICommand(), newOperationsCommand(), newAuthCommand(), newDownloadCommand(),
-		newViewCommand(), newInspectCommand(), newMeshCommand(), newSlicerCommand(), newCreativeLabCommand(), newDoctorCommand(), newMakeCommand()}
+		newViewCommand(), newInspectCommand(), newMeshCommand(), newSlicerCommand(), newCreativeLabCommand(), newDoctorCommand(), newMakeCommand(),
+		newCatalogCommand()}
 }
 
 func newSchemaCommand() *cobra.Command {
@@ -33,8 +34,8 @@ func newSchemaCommand() *cobra.Command {
 	}
 }
 
-func runSchema(_ context.Context, _ *Invocation, args []string) (any, []output.Warning, error) {
-	cat, err := catalog.Load()
+func runSchema(_ context.Context, inv *Invocation, args []string) (any, []output.Warning, error) {
+	cat, err := inv.Catalog()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -51,6 +52,7 @@ func runSchema(_ context.Context, _ *Invocation, args []string) (any, []output.W
 			Code:    output.CodeUsage,
 			Message: "no API command " + strings.Join(path, " "),
 			Hint:    "meshy schema",
+			Err:     errUnknownCommand,
 		}
 	}
 	return schemaOf(c), nil, nil

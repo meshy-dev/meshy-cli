@@ -1,6 +1,6 @@
 // Package output prints the CLI's one machine contract: a command run writes
-// exactly one envelope to stdout, with the same six top-level keys. (--help
-// and --version print plain text.)
+// exactly one envelope to stdout, with the same top-level keys. (--help and
+// --version print plain text.)
 //
 //	{
 //	  "schema_version": "meshy.cli/v2",
@@ -8,7 +8,8 @@
 //	  "ok": true,
 //	  "result": { … },
 //	  "error": null,
-//	  "warnings": []
+//	  "warnings": [],
+//	  "meta": { "catalog": { "source": "remote", "version": "…", "sha256": "…", "url": "…" } }
 //	}
 //
 // "command" is the command path joined with dots ("print.analyze.create"),
@@ -17,11 +18,14 @@
 // (the state that must survive it). "error" is null on success and otherwise
 // {code, message, http_status, retryable, recovery[, hint][, details]}, with
 // code from the closed vocabulary in errors.go. "warnings" is always a list
-// of {code, message}.
+// of {code, message}. "meta" says what the run was built from: meta.catalog
+// names the API spec its commands came from (source "remote", fetched from
+// url, or "embedded", the one the CLI was built with).
 //
-// The keys are those of the 0.x releases' meshy.cli/v1 envelope; the schema
-// version moved to meshy.cli/v2 with the move to the v2 API, whose objects
-// "result" now carries as the API returns them.
+// The first six keys are those of the 0.x releases' meshy.cli/v1 envelope;
+// the schema version moved to meshy.cli/v2 with the move to the v2 API, whose
+// objects "result" now carries as the API returns them, and "meta" came with
+// commands built from the spec the docs site publishes.
 //
 // Formats: json is the envelope indented by two spaces, ndjson the envelope
 // on one line, and pretty a view of "result" for a person (warnings and
@@ -59,6 +63,9 @@ type Envelope struct {
 	Result        any        `json:"result"`
 	Error         *ErrorBody `json:"error"`
 	Warnings      []Warning  `json:"warnings"`
+	// Meta says what the run was built from: meta.catalog names the API
+	// spec its commands came from.
+	Meta any `json:"meta,omitempty"`
 	// Event and Sequence are set only on the lines of an ndjson stream.
 	Event    string `json:"event,omitempty"`
 	Sequence int    `json:"sequence,omitempty"`
@@ -124,6 +131,8 @@ type Printer struct {
 	// Outcome, when positive, makes the envelope the last line of an ndjson
 	// stream, with this sequence number.
 	Outcome int
+	// Meta is every envelope's meta; nil leaves it out.
+	Meta any
 }
 
 // Event prints one event line of an ndjson stream: a success envelope of
@@ -170,6 +179,7 @@ func (p Printer) warnings(ws []Warning) {
 }
 
 func (p Printer) writeJSON(env Envelope) error {
+	env.Meta = p.Meta
 	if p.Outcome > 0 && p.Format == NDJSON {
 		env.Event, env.Sequence = "outcome", p.Outcome
 	}

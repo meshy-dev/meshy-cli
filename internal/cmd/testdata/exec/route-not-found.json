@@ -15,5 +15,12 @@
       "type": "not_found"
     }
   },
-  "warnings": []
+  "warnings": [],
+  "meta": {
+    "catalog": {
+      "source": "embedded",
+      "version": "$SPEC_VERSION",
+      "sha256": "$SPEC_SHA256"
+    }
+  }
 }

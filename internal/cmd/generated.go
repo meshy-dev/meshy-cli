@@ -109,6 +109,10 @@ func asCredential(c *auth.Credential) credential.Credential {
 	}
 }
 
+// generatedAnnotation marks a command generated from the catalog, with its
+// operationId.
+const generatedAnnotation = "meshy.operation"
+
 // apiCommands are the commands generated from the catalog, under their
 // group commands, and tasks wait. Of the commands whose response is a
 // stream, tasks stream follows its events; others would need code of their
@@ -145,6 +149,10 @@ func apiCommands(cat *catalog.Catalog) []*cobra.Command {
 		default:
 			cmd = apiCommand(c, &v2Tasks)
 		}
+		if cmd.Annotations == nil {
+			cmd.Annotations = map[string]string{}
+		}
+		cmd.Annotations[generatedAnnotation] = c.OperationID
 		group(c.Path[:len(c.Path)-1]).AddCommand(cmd)
 	}
 	// tasks wait reads tasks get until a final status; no API operation is

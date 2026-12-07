@@ -15,6 +15,7 @@ import (
 
 	"github.com/meshy-dev/meshy-cli/internal/auth"
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
+	"github.com/meshy-dev/meshy-cli/internal/catalog/live"
 	"github.com/meshy-dev/meshy-cli/internal/notifier"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 	"github.com/meshy-dev/meshy-cli/internal/version"
@@ -86,6 +87,24 @@ type Invocation struct {
 	// emitted is set once a command printed its own success envelope
 	// (emit); RunE then prints nothing more.
 	emitted bool
+	// catalog is the run's command catalog; nil in tests that register
+	// their own commands.
+	catalog *runCatalog
+	// retried is set on the second run of an invocation, after a fetch of
+	// the spec for a command or flag the first did not know.
+	retried bool
+	// unknownHelp is set when a group's help was asked with a subcommand it
+	// does not have, and nothing was printed so the run can try again.
+	unknownHelp bool
+}
+
+// Catalog is the run's command catalog: built from the spec the docs site
+// publishes, or the one the CLI embeds.
+func (inv *Invocation) Catalog() (*catalog.Catalog, error) {
+	if inv.catalog != nil {
+		return inv.catalog.catalog(), nil
+	}
+	return catalog.Load()
 }
 
 type invocationKey struct{}
@@ -117,6 +136,12 @@ func RunE(action Action) func(*cobra.Command, []string) error {
 		}
 		inv.Log.Debug("run", "command", inv.Command, "version", version.Version,
 			"user_agent", version.UserAgent(), "format", string(format))
+		if inv.catalog != nil {
+			if err := inv.catalog.envErr; err != nil {
+				return output.Errorf(output.CodeUsage, "%v", err)
+			}
+			inv.catalog.logReport(inv.Log)
+		}
 		result, warnings, err := action(c.Context(), inv, args)
 		if err != nil {
 			return err
@@ -128,26 +153,66 @@ func RunE(action Action) func(*cobra.Command, []string) error {
 	}
 }
 
-// Execute runs one invocation and returns its exit code.
+// Execute runs one invocation and returns its exit code. Its API commands
+// come from the run's catalog (loadRunCatalog); a run that fails on a
+// command or flag that catalog lacks fetches the spec once and, when it is
+// a new one, runs again on its catalog.
 func Execute(ctx context.Context, o Options) int {
-	cat, err := catalog.Load()
-	if err != nil {
-		// The catalog is embedded at build time and a test loads it, so
-		// this is a broken build, like a bad regexp.MustCompile.
-		panic(err)
+	if child(ctx, o) {
+		return output.ExitOK
 	}
-	return execute(ctx, o, append(builtins(), apiCommands(cat)...)...)
+	return executeCatalog(ctx, o, loadRunCatalog(o), false)
 }
 
+func executeCatalog(ctx context.Context, o Options, rc *runCatalog, retried bool) int {
+	inv, found, err := start(ctx, o, rc, retried, append(builtins(), apiCommands(rc.catalog())...))
+	if !retried && inv.unknownMet(found, err) {
+		level := slog.LevelWarn
+		if inv.Globals.Debug || debugAsked(o.Args) {
+			level = slog.LevelDebug
+		}
+		if next := rc.fetchNow(ctx, newLogger(o.Stderr, level)); next != nil {
+			return executeCatalog(ctx, o, next, true)
+		}
+		if inv.unknownHelp {
+			// Nothing new: show the help the first run held back.
+			inv, found, err = start(ctx, o, rc, true, append(builtins(), apiCommands(rc.catalog())...))
+		}
+	}
+	return inv.finish(found, err)
+}
+
+// execute runs one invocation with only the commands given (tests).
 func execute(ctx context.Context, o Options, extra ...*cobra.Command) int {
-	if len(o.Args) == 2 && o.Args[0] == notifier.RefreshCommand {
-		// The child a run starts to refresh the update cache: no envelope,
-		// and nothing printed (it has no streams).
+	if child(ctx, o) {
+		return output.ExitOK
+	}
+	inv, found, err := start(ctx, o, nil, false, extra)
+	return inv.finish(found, err)
+}
+
+// child runs the invocation when it is a child a run started in the
+// background to refresh a cache: no envelope, and nothing printed (it has
+// no streams).
+func child(ctx context.Context, o Options) bool {
+	if len(o.Args) != 2 {
+		return false
+	}
+	switch o.Args[0] {
+	case notifier.RefreshCommand:
 		if dir, err := auth.ConfigDir(o.Getenv); err == nil {
 			_ = notifier.Refresh(ctx, o.Getenv, dir, o.Args[1])
 		}
-		return output.ExitOK
+		return true
+	case live.RefreshCommand:
+		refreshChild(ctx, o, o.Args[1])
+		return true
 	}
+	return false
+}
+
+// start parses and runs the command line, printing nothing on failure.
+func start(ctx context.Context, o Options, rc *runCatalog, retried bool, cmds []*cobra.Command) (*Invocation, *cobra.Command, error) {
 	inv := &Invocation{
 		Log:              newLogger(o.Stderr, slog.LevelWarn),
 		Stdout:           o.Stdout,
@@ -157,17 +222,27 @@ func execute(ctx context.Context, o Options, extra ...*cobra.Command) int {
 		stderrIsTerminal: o.StderrIsTerminal,
 		stdinIsTerminal:  o.StdinIsTerminal,
 		args:             o.Args,
+		catalog:          rc,
+		retried:          retried,
 	}
-	root := newRoot(inv, extra...)
+	root := newRoot(inv, cmds...)
 	root.SetArgs(o.Args)
 	root.SetOut(o.Stdout)
 	root.SetErr(o.Stderr)
 	found, err := root.ExecuteContextC(context.WithValue(ctx, invocationKey{}, inv))
+	return inv, found, err
+}
+
+// finish prints the failure envelope of a failed run, then what follows
+// every run (the update notice, a due refresh of the spec cache), and
+// returns the exit code.
+func (inv *Invocation) finish(found *cobra.Command, err error) int {
 	code := output.ExitOK
 	if err != nil {
 		code = inv.fail(found, err)
 	}
 	inv.noticeUpdate(found, err != nil)
+	inv.refreshLater()
 	return code
 }
 
@@ -200,8 +275,24 @@ func newRoot(inv *Invocation, extra ...*cobra.Command) *cobra.Command {
 		root.AddCommand(c)
 	}
 	asGroups(root)
+	help := root.HelpFunc()
+	root.SetHelpFunc(func(c *cobra.Command, args []string) {
+		// A group's help asked with a subcommand it does not have: a run
+		// whose catalog may lack it prints nothing, so it can fetch the
+		// spec and try again.
+		if isGroup(c) && c.Flags().NArg() > 0 && inv.catalog != nil && !inv.retried {
+			inv.unknownHelp = true
+			return
+		}
+		help(c, args)
+	})
 	return root
 }
+
+// groupAnnotation marks a command that only groups subcommands.
+const groupAnnotation = "meshy.group"
+
+func isGroup(c *cobra.Command) bool { return c.Annotations[groupAnnotation] != "" }
 
 // asGroups makes the root, and every other command that only groups
 // subcommands, print its help when run alone and fail with a usage error on
@@ -222,6 +313,10 @@ func asGroups(root *cobra.Command) {
 }
 
 func asGroup(c *cobra.Command) {
+	if c.Annotations == nil {
+		c.Annotations = map[string]string{}
+	}
+	c.Annotations[groupAnnotation] = "true"
 	if c.SuggestionsMinimumDistance <= 0 {
 		c.SuggestionsMinimumDistance = 2 // cobra's default for the root
 	}
@@ -233,7 +328,7 @@ func asGroup(c *cobra.Command) {
 		if s := c.SuggestionsFor(args[0]); len(s) > 0 {
 			msg += fmt.Sprintf("; did you mean %q?", s[0])
 		}
-		return output.Errorf(output.CodeUsage, "%s", msg)
+		return &output.Error{Code: output.CodeUsage, Message: msg, Err: errUnknownCommand}
 	}
 	c.RunE = func(c *cobra.Command, args []string) error { return c.Help() }
 }
@@ -278,6 +373,9 @@ func (inv *Invocation) resolveFormat() (output.Format, error) {
 
 func (inv *Invocation) printer() output.Printer {
 	p := output.Printer{Format: inv.Format, Stdout: inv.Stdout, Stderr: inv.Stderr}
+	if inv.catalog != nil {
+		p.Meta = envelopeMeta{Catalog: inv.catalog.meta()}
+	}
 	if inv.streaming {
 		p.Outcome = inv.events + 1
 	}

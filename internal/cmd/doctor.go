@@ -454,7 +454,7 @@ func oauthCheck(ctx context.Context, r *auth.Resolver, baseURL string) doctorChe
 // pinned to it, not a new read of the credentials file.
 func balanceCheck(ctx context.Context, inv *Invocation, site *auth.Site) (doctorCheck, []output.Warning, error) {
 	c := doctorCheck{ID: "api"}
-	cat, err := catalog.Load()
+	cat, err := inv.Catalog()
 	if err != nil {
 		return c, nil, err
 	}

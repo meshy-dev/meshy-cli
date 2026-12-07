@@ -1911,3 +1911,63 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   siblings, an `http.Client` without a `Transport`, or an `http.Transport`
   built outside `internal/proxy`. A new client takes
   `proxy.Transport(getenv)` with the run's getenv.
+
+## D-101 The API commands follow the spec the docs site publishes, without a release
+
+- The catalog was built from `spec/openapi.v2.json` when the binary was
+  built, so a parameter or operation the API added reached users only with
+  a CLI release. Now every run builds its catalog from the v2 spec the docs
+  site publishes (`https://docs.meshy.ai/api/v2/openapi.json`, or
+  `docs.meshy.cn` on the China site, as the run's profile or
+  `MESHY_REGION` decides; `MESHY_SPEC_URL` replaces it), with the overlay
+  and the builder the binary carries (`build.Runtime`). A spec is read by
+  the code that reads specs today, so no catalog format has to stay
+  readable by older binaries.
+- The spec is cached under the configuration directory
+  (`catalog/<host>-<digest of the URL>.spec`: a header line with the URL,
+  digest, `info.version` and fetch time, then the bytes as fetched),
+  replaced whole. A run reads no network for it: a cache older than six
+  hours is refreshed by a detached child after the run (as the update
+  check is), at most every 15 minutes while it fails. A run that meets a
+  command or flag its catalog lacks (an unknown command, a group's
+  `--help` with one, an unknown flag, `meshy schema` of one) fetches once,
+  for up to 5 seconds, and runs again on the new catalog when the spec
+  changed; it does not fetch again within a minute of the last fetch, so a
+  typo costs one fetch a minute at most.
+- The embedded catalog is used when there is no cache, it does not match
+  its digest, or it does not build; also with `MESHY_CATALOG=embedded`,
+  for runs that must not change (contract tests, pinned agents). Any other
+  value of `MESHY_CATALOG` is a usage error.
+- The spec decides commands and flags, never where requests go: its
+  `servers` are not read, only `/v2/` operations become commands, the URL
+  must be https (redirects too) without credentials, a query or a
+  fragment, a spec over 8 MiB is refused, and `$ref` expansion is bounded.
+  A spec that lacks a command the hand-written ones call (`tasks get`,
+  `tasks list`, `tasks stream`, `balance get`, `text-to-3d create`,
+  `image-to-3d create`) is not used.
+- The build at run time does not stop on what the build at release time
+  stops on, so a person can still decide later: an operation that does not
+  build keeps its built-in command, or is left out when it is new; an
+  overlay entry naming an operation or field the spec no longer has is
+  dropped; an optional parameter that would take a CLI flag's name is left
+  out; a create the overlay says nothing of is taken to spend credits; and
+  a spec without the `x-meshy-*` extensions (the docs site before it
+  publishes them) lends each operation the scopes, paging and streaming of
+  the built-in command with its operationId. The release-time checks that
+  are about publishing (allowed extensions, issue keys in text) are not
+  run. `meshy catalog status` and `--debug` list each such note.
+- Every envelope names the spec its run used under `meta.catalog`
+  (`source` remote or embedded, `version`, `sha256`, and `url` when
+  remote). `meshy catalog status` shows the catalog in use, the cache, the
+  last refresh and its error, and the commands that differ from the
+  built-in ones; `meshy catalog refresh` fetches now.
+- A login asks for the scopes of the run's catalog, so a new operation's
+  scope is granted by signing in again.
+- Still bound to a release: the hand-written commands and what the overlay
+  adds (local files for media fields, billing, waiting and downloads,
+  `make`, Creative Lab). The spec is not signed; the docs site and https
+  are trusted as the API reference is.
+- Reviewer check: `TestRuntimeRepoSpec` builds the committed spec at run
+  time into exactly the embedded catalog, and without its extensions into
+  the same commands; `internal/cmd/catalog_test.go` runs the CLI against a
+  mock docs site.

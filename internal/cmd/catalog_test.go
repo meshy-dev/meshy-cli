@@ -1,0 +1,579 @@
+package cmd
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/meshy-dev/meshy-cli/internal/catalog"
+	"github.com/meshy-dev/meshy-cli/internal/catalog/live"
+	"github.com/meshy-dev/meshy-cli/internal/output"
+)
+
+// specServer is the docs site for CLI runs: it serves a spec over TLS and
+// counts the requests.
+type specServer struct {
+	srv    *httptest.Server
+	hits   atomic.Int32
+	mu     sync.Mutex
+	body   []byte
+	status int
+}
+
+func newSpecServer(t *testing.T, body []byte) *specServer {
+	t.Helper()
+	s := &specServer{body: body, status: http.StatusOK}
+	s.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.hits.Add(1)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.status != http.StatusOK {
+			w.WriteHeader(s.status)
+			return
+		}
+		w.Write(s.body)
+	}))
+	t.Cleanup(s.srv.Close)
+	orig := live.Transport
+	t.Cleanup(func() { live.Transport = orig })
+	live.Transport = func(func(string) string) http.RoundTripper { return s.srv.Client().Transport }
+	return s
+}
+
+func (s *specServer) set(body []byte, status int) {
+	s.mu.Lock()
+	s.body, s.status = body, status
+	s.mu.Unlock()
+}
+
+// specDoc is the committed spec, decoded, for a test to change.
+func specDoc(t *testing.T) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "spec", "openapi.v2.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func specJSON(t *testing.T, doc map[string]any) []byte {
+	t.Helper()
+	b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// nextSpec is the committed spec as the API might publish it next: remesh
+// takes a finish, and there is a new create, gadgets create, with a scope
+// of its own.
+func nextSpec(t *testing.T) []byte {
+	t.Helper()
+	doc := specDoc(t)
+	doc["info"].(map[string]any)["version"] = "v-next"
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
+	schemas["RemeshRequest"].(map[string]any)["properties"].(map[string]any)["finish"] = map[string]any{
+		"type": "string", "description": "The surface finish.",
+	}
+	paths := doc["paths"].(map[string]any)
+	remesh := paths["/v2/remesh"].(map[string]any)["post"].(map[string]any)
+	gadget := map[string]any{}
+	for k, v := range remesh {
+		gadget[k] = v
+	}
+	gadget["operationId"] = "createGadgetTask"
+	gadget["summary"] = "Create a gadget"
+	gadget["x-meshy-scopes"] = []any{"gadget:create"}
+	paths["/v2/gadgets"] = map[string]any{"post": gadget}
+	scheme := doc["components"].(map[string]any)["securitySchemes"].(map[string]any)
+	for _, s := range scheme {
+		if sc, ok := s.(map[string]any)["x-meshy-scopes"].([]any); ok {
+			s.(map[string]any)["x-meshy-scopes"] = append(sc, "gadget:create")
+		}
+	}
+	return specJSON(t, doc)
+}
+
+// catalogEnv is the environment of runs against a and the docs site s.
+func catalogEnv(t *testing.T, a *api, s *specServer) map[string]string {
+	env := a.env(t)
+	env[live.URLEnv] = s.srv.URL + "/api/v2/openapi.json"
+	return env
+}
+
+func acceptAll(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusAccepted)
+	io.WriteString(w, createdTask)
+}
+
+func catalogMetaOf(t *testing.T, r run) map[string]any {
+	t.Helper()
+	m, _ := r.envelope(t)["meta"].(map[string]any)
+	c, _ := m["catalog"].(map[string]any)
+	if c == nil {
+		t.Fatalf("no meta.catalog:\n%s", r.stdout)
+	}
+	return c
+}
+
+var remeshFinish = []string{"remesh", "create", "--input-task-id", "0193a1b2-0000-7000-8000-0000000000aa", "--target-polycount", "30000", "--finish", "matte", "--format", "json"}
+
+// A flag the embedded catalog lacks fetches the spec, once, and the run
+// sends it; the runs after it use the cache without fetching.
+func TestAnUnknownFlagFetchesTheSpec(t *testing.T) {
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, nextSpec(t))
+	env := catalogEnv(t, a, s)
+
+	r := runEnv(t, env, remeshFinish...)
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	if got := a.requests(); len(got) != 1 || !strings.Contains(got[0], `"finish":"matte"`) {
+		t.Fatalf("requests = %q", got)
+	}
+	m := catalogMetaOf(t, r)
+	if m["source"] != "remote" || m["version"] != "v-next" || m["url"] != env[live.URLEnv] {
+		t.Fatalf("meta.catalog = %v", m)
+	}
+	if s.hits.Load() != 1 {
+		t.Fatalf("spec fetched %d times", s.hits.Load())
+	}
+
+	r = runEnv(t, env, remeshFinish...)
+	if r.code != 0 || s.hits.Load() != 1 || catalogMetaOf(t, r)["source"] != "remote" {
+		t.Fatalf("second run: exit %d, %d fetches\n%s", r.code, s.hits.Load(), r.stderr)
+	}
+}
+
+// A command the embedded catalog lacks: its run, its --help, meshy schema,
+// and the help of its group.
+func TestAnUnknownCommandFetchesTheSpec(t *testing.T) {
+	create := []string{"gadgets", "create", "--input-task-id", "0193a1b2-0000-7000-8000-0000000000aa", "--target-polycount", "30000", "--format", "json"}
+	cases := []struct {
+		name  string
+		args  []string
+		check func(t *testing.T, r run, a *api)
+	}{
+		{"run", create, func(t *testing.T, r run, a *api) {
+			if got := a.requests(); len(got) != 1 || !strings.HasPrefix(got[0], "POST /openapi/v2/gadgets ") {
+				t.Fatalf("requests = %q", got)
+			}
+		}},
+		{"help", []string{"gadgets", "create", "--help"}, func(t *testing.T, r run, a *api) {
+			for _, want := range []string{"Create a gadget", "--target-polycount", "Billing: may spend credits"} {
+				if !strings.Contains(r.stdout, want) {
+					t.Errorf("help lacks %q:\n%s", want, r.stdout)
+				}
+			}
+		}},
+		{"group help", []string{"gadgets", "--help"}, func(t *testing.T, r run, a *api) {
+			if !strings.Contains(r.stdout, "create") || strings.Contains(r.stdout, "Meshy command-line interface for the Meshy API") {
+				t.Fatalf("not the gadgets help:\n%s", r.stdout)
+			}
+		}},
+		{"schema", []string{"schema", "gadgets", "create", "--format", "json"}, func(t *testing.T, r run, a *api) {
+			res := r.envelope(t)["result"].(map[string]any)
+			if res["command"] != "gadgets.create" || res["billing"] != catalog.BillingMayCharge {
+				t.Fatalf("schema = %v", res)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newAPI(t, acceptAll)
+			s := newSpecServer(t, nextSpec(t))
+			r := runEnv(t, catalogEnv(t, a, s), tc.args...)
+			if r.code != 0 || s.hits.Load() != 1 {
+				t.Fatalf("exit %d, %d fetches\n%s%s", r.code, s.hits.Load(), r.stdout, r.stderr)
+			}
+			tc.check(t, r, a)
+		})
+	}
+}
+
+// What a spec fetch cannot help with fails as before, and is not fetched
+// for again within a minute.
+func TestAnUnknownFlagTheSpecLacks(t *testing.T) {
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, nextSpec(t))
+	env := catalogEnv(t, a, s)
+	args := []string{"remesh", "create", "--no-such-flag", "x", "--format", "json"}
+
+	for i := range 2 {
+		r := runEnv(t, env, args...)
+		env := r.envelope(t)
+		if r.code != output.ExitUsage || !strings.Contains(env["error"].(map[string]any)["message"].(string), "unknown flag: --no-such-flag") {
+			t.Fatalf("run %d: exit %d\n%s", i, r.code, r.stdout)
+		}
+		if n := s.hits.Load(); n != 1 {
+			t.Fatalf("run %d: %d fetches, want 1", i, n)
+		}
+	}
+	if len(a.requests()) != 0 {
+		t.Fatalf("requests = %q", a.requests())
+	}
+}
+
+func TestADocsSiteThatDoesNotAnswer(t *testing.T) {
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, nil)
+	s.set(nil, http.StatusServiceUnavailable)
+	env := catalogEnv(t, a, s)
+
+	r := runEnv(t, env, remeshFinish...)
+	if r.code != output.ExitUsage || s.hits.Load() != 1 || catalogMetaOf(t, r)["source"] != "embedded" {
+		t.Fatalf("exit %d, %d fetches\n%s", r.code, s.hits.Load(), r.stdout)
+	}
+	// The run before it tried a minute ago: this one does not wait.
+	r = runEnv(t, env, remeshFinish...)
+	if r.code != output.ExitUsage || s.hits.Load() != 1 {
+		t.Fatalf("exit %d, %d fetches", r.code, s.hits.Load())
+	}
+	r = runEnv(t, env, "catalog", "status", "--format", "json")
+	res := r.envelope(t)["result"].(map[string]any)
+	if res["source"] != "embedded" || res["reason"] != live.ReasonNoCache || !strings.Contains(res["last_error"].(string), "HTTP 503") {
+		t.Fatalf("status = %v", res)
+	}
+}
+
+func TestPinnedToTheEmbeddedCatalog(t *testing.T) {
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, nextSpec(t))
+	env := catalogEnv(t, a, s)
+	if r := runEnv(t, env, "catalog", "refresh", "--format", "json"); r.code != 0 {
+		t.Fatalf("refresh: exit %d\n%s", r.code, r.stdout)
+	}
+	env[live.CatalogEnv] = "embedded"
+
+	r := runEnv(t, env, remeshFinish...)
+	if r.code != output.ExitUsage || s.hits.Load() != 1 {
+		t.Fatalf("exit %d, %d fetches", r.code, s.hits.Load())
+	}
+	base, _ := catalog.Load()
+	m := catalogMetaOf(t, r)
+	if m["source"] != "embedded" || m["version"] != base.Spec.Version || m["sha256"] != base.Spec.SHA256 || m["url"] != nil {
+		t.Fatalf("meta.catalog = %v", m)
+	}
+	r = runEnv(t, env, "catalog", "status", "--format", "json")
+	if res := r.envelope(t)["result"].(map[string]any); res["reason"] != live.ReasonPinned || res["cached"] == nil {
+		t.Fatalf("status = %v", res)
+	}
+
+	env[live.CatalogEnv] = "builtin"
+	r = runEnv(t, env, "schema", "--format", "json")
+	if r.code != output.ExitUsage || !strings.Contains(r.stdout, "MESHY_CATALOG must be") {
+		t.Fatalf("exit %d\n%s", r.code, r.stdout)
+	}
+}
+
+func TestCatalogRefreshAndStatus(t *testing.T) {
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, nextSpec(t))
+	env := catalogEnv(t, a, s)
+
+	r := runEnv(t, env, "catalog", "status", "--format", "json")
+	res := r.envelope(t)["result"].(map[string]any)
+	if r.code != 0 || res["source"] != "embedded" || res["reason"] != live.ReasonNoCache || res["cached"] != nil || res["refresh_due"] != true || s.hits.Load() != 0 {
+		t.Fatalf("status before: exit %d %v", r.code, res)
+	}
+
+	r = runEnv(t, env, "catalog", "refresh", "--format", "json")
+	res = r.envelope(t)["result"].(map[string]any)
+	if r.code != 0 || res["changed"] != true || res["before"] != nil || res["after"].(map[string]any)["version"] != "v-next" ||
+		!slices.Contains(res["added_commands"].([]any), any("gadgets create")) || res["in_use"] != "remote" {
+		t.Fatalf("refresh: exit %d %v", r.code, res)
+	}
+	if !slices.ContainsFunc(res["notes"].([]any), func(n any) bool {
+		m := n.(map[string]any)
+		return m["kind"] == "billing_assumed" && m["command"] == "gadgets.create"
+	}) {
+		t.Fatalf("notes = %v", res["notes"])
+	}
+
+	r = runEnv(t, env, "catalog", "status", "--format", "json")
+	res = r.envelope(t)["result"].(map[string]any)
+	if res["source"] != "remote" || res["spec"].(map[string]any)["version"] != "v-next" || res["extensions"] != true ||
+		res["refresh_due"] != false || res["cache_file"] == nil || !slices.Contains(res["added_commands"].([]any), any("gadgets create")) {
+		t.Fatalf("status after: %v", res)
+	}
+
+	// The same spec again changes nothing.
+	r = runEnv(t, env, "catalog", "refresh", "--format", "json")
+	if res := r.envelope(t)["result"].(map[string]any); res["changed"] != false || res["before"] == nil {
+		t.Fatalf("refresh again: %v", res)
+	}
+
+	// The login asks for the union of the new catalog's scopes.
+	rc := loadRunCatalog(Options{Getenv: func(k string) string { return env[k] }})
+	if scope := loginScope(rc.catalog()); !slices.Contains(strings.Fields(scope), "gadget:create") {
+		t.Fatalf("login scope = %q", scope)
+	}
+}
+
+func TestCatalogRefreshErrors(t *testing.T) {
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, nextSpec(t))
+	env := catalogEnv(t, a, s)
+
+	for _, tc := range []struct {
+		name   string
+		body   []byte
+		status int
+		code   output.Code
+	}{
+		{"not answered", nil, http.StatusBadGateway, output.CodeNetwork},
+		{"not a spec", []byte(`{"openapi": "3.1.0"`), http.StatusOK, output.CodeProtocol},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s.set(tc.body, tc.status)
+			r := runEnv(t, env, "catalog", "refresh", "--format", "json")
+			e := r.envelope(t)["error"].(map[string]any)
+			if r.code != output.ExitCode(tc.code) || e["code"] != string(tc.code) || !strings.Contains(e["hint"].(string), "keeps using the embedded catalog") {
+				t.Fatalf("exit %d\n%s", r.code, r.stdout)
+			}
+		})
+	}
+
+	env[live.URLEnv] = "http://docs.example/openapi.json"
+	r := runEnv(t, env, "catalog", "refresh", "--format", "json")
+	if r.code != output.ExitUsage || !strings.Contains(r.stdout, "MESHY_SPEC_URL must be an https URL") {
+		t.Fatalf("exit %d\n%s", r.code, r.stdout)
+	}
+	r = runEnv(t, env, "catalog", "status", "--format", "json")
+	if res := r.envelope(t)["result"].(map[string]any); res["reason"] != live.ReasonBadURL {
+		t.Fatalf("status = %v", res)
+	}
+}
+
+// A spec without the x-meshy-* extensions (the docs site before it
+// publishes them) still gives every command, and --debug says what its
+// build assumed.
+func TestASpecWithoutExtensions(t *testing.T) {
+	var strip func(v any) any
+	strip = func(v any) any {
+		switch x := v.(type) {
+		case map[string]any:
+			out := map[string]any{}
+			for k, e := range x {
+				if !strings.HasPrefix(k, "x-meshy-") {
+					out[k] = strip(e)
+				}
+			}
+			return out
+		case []any:
+			for i := range x {
+				x[i] = strip(x[i])
+			}
+		}
+		return v
+	}
+	var nextDoc map[string]any
+	if err := json.Unmarshal(nextSpec(t), &nextDoc); err != nil {
+		t.Fatal(err)
+	}
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"data":[],"has_more":false}`)
+	})
+	s := newSpecServer(t, specJSON(t, strip(nextDoc).(map[string]any)))
+	env := catalogEnv(t, a, s)
+	if r := runEnv(t, env, "catalog", "refresh", "--format", "json"); r.code != 0 {
+		t.Fatalf("refresh: exit %d\n%s", r.code, r.stdout)
+	}
+
+	r := runEnv(t, env, "tasks", "list", "--format", "json", "--debug")
+	if r.code != 0 || catalogMetaOf(t, r)["source"] != "remote" {
+		t.Fatalf("tasks list: exit %d\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	for _, want := range []string{"no x-meshy-* extensions", "kind=scopes_unknown command=gadgets.create", "kind=billing_assumed"} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("--debug lacks %q:\n%s", want, r.stderr)
+		}
+	}
+	r = runEnv(t, env, "catalog", "status", "--format", "json")
+	if res := r.envelope(t)["result"].(map[string]any); res["extensions"] != false {
+		t.Fatalf("status = %v", res)
+	}
+}
+
+// A run starts the background refresh when the cache is due, and not again
+// while that one may still be running.
+func TestBackgroundRefresh(t *testing.T) {
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, nextSpec(t))
+	env := catalogEnv(t, a, s)
+	var started []string
+	orig := startCatalogRefresh
+	t.Cleanup(func() { startCatalogRefresh = orig })
+	startCatalogRefresh = func(url string) error { started = append(started, url); return nil }
+
+	runEnv(t, env, "schema", "--format", "json")
+	runEnv(t, env, "schema", "--format", "json")
+	if !slices.Equal(started, []string{env[live.URLEnv]}) || s.hits.Load() != 0 {
+		t.Fatalf("started %q, %d fetches", started, s.hits.Load())
+	}
+
+	// The child it starts fetches and caches the spec, printing nothing.
+	var out, errOut strings.Builder
+	code := Execute(t.Context(), Options{Args: []string{live.RefreshCommand, started[0]}, Stdout: &out, Stderr: &errOut,
+		Getenv: func(k string) string { return env[k] }})
+	if code != 0 || out.Len() != 0 || errOut.Len() != 0 || s.hits.Load() != 1 {
+		t.Fatalf("child: exit %d, %d fetches\n%s%s", code, s.hits.Load(), out.String(), errOut.String())
+	}
+	r := runEnv(t, env, "schema", "--format", "json")
+	if catalogMetaOf(t, r)["source"] != "remote" || len(started) != 1 {
+		t.Fatalf("after the child: %v, started %q", catalogMetaOf(t, r), started)
+	}
+
+	env[live.CatalogEnv] = "embedded"
+	os.RemoveAll(filepath.Join(env["MESHY_CONFIG_DIR"], "catalog"))
+	runEnv(t, env, "schema", "--format", "json")
+	if len(started) != 1 {
+		t.Fatalf("a pinned run started a refresh: %q", started)
+	}
+}
+
+func TestTheSpecFollowsTheSite(t *testing.T) {
+	for _, tc := range []struct {
+		env  map[string]string
+		want string
+	}{
+		{map[string]string{}, live.GlobalURL},
+		{map[string]string{"MESHY_REGION": "cn"}, live.CNURL},
+		{map[string]string{"MESHY_BASE_URL_V2": "https://api.meshy.cn/openapi/v2"}, live.CNURL},
+		{map[string]string{"MESHY_REGION": "cn", live.URLEnv: "https://mirror.example/spec.json"}, "https://mirror.example/spec.json"},
+	} {
+		tc.env["MESHY_CONFIG_DIR"] = t.TempDir()
+		rc := loadRunCatalog(Options{Getenv: func(k string) string { return tc.env[k] }})
+		if rc.opts.URL != tc.want {
+			t.Errorf("%v: URL %q, want %q", tc.env, rc.opts.URL, tc.want)
+		}
+	}
+}
+
+func TestRawFlag(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"tasks", "list", "--profile", "work"}, "work"},
+		{[]string{"--profile=cn", "balance", "get"}, "cn"},
+		{[]string{"--profile", "a", "--profile=b"}, "b"},
+		{[]string{"api", "GET", "/v2/x", "--", "--profile", "x"}, ""},
+		{[]string{"--profiles", "x"}, ""},
+	} {
+		if got := rawFlag(tc.args, "profile"); got != tc.want {
+			t.Errorf("rawFlag(%q) = %q, want %q", tc.args, got, tc.want)
+		}
+	}
+}
+
+// Every envelope names the catalog, failures and unparsed runs included.
+func TestEveryEnvelopeNamesTheCatalog(t *testing.T) {
+	a := newAPI(t, acceptAll)
+	env := a.env(t)
+	env[live.CatalogEnv] = "embedded"
+	for _, args := range [][]string{
+		{"schema", "--format", "json"},
+		{"nosuch", "--format", "json"},
+		{"tasks", "get", "--format", "ndjson"},
+	} {
+		r := runEnv(t, env, args...)
+		if m := catalogMetaOf(t, r); m["source"] != "embedded" {
+			t.Errorf("%q: meta.catalog = %v", args, m)
+		}
+	}
+}
+
+// A background refresh only started does not stop a run that meets an
+// unknown command from fetching: the first run on a machine starts one,
+// and the next may well ask for a command the docs site just added.
+func TestAStartedRefreshDoesNotHoldBackAFetch(t *testing.T) {
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, nextSpec(t))
+	env := catalogEnv(t, a, s)
+	orig := startCatalogRefresh
+	t.Cleanup(func() { startCatalogRefresh = orig })
+	startCatalogRefresh = func(string) error { return nil }
+
+	runEnv(t, env, "catalog", "status", "--format", "json")
+	r := runEnv(t, env, "gadgets", "create", "--help")
+	if r.code != 0 || s.hits.Load() != 1 || !strings.Contains(r.stdout, "Create a gadget") {
+		t.Fatalf("exit %d, %d fetches\n%s", r.code, s.hits.Load(), r.stdout)
+	}
+}
+
+// A hand-written command's unknown flag fetches nothing: no spec adds one.
+func TestAnUnknownFlagOfAHandWrittenCommand(t *testing.T) {
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, nextSpec(t))
+	r := runEnv(t, catalogEnv(t, a, s), "operations", "list", "--finish", "x", "--format", "json")
+	if r.code != output.ExitUsage || s.hits.Load() != 0 {
+		t.Fatalf("exit %d, %d fetches", r.code, s.hits.Load())
+	}
+}
+
+func TestDebugAsked(t *testing.T) {
+	for args, want := range map[string]bool{
+		"tasks list --debug": true, "--debug=true schema": true, "--debug=false schema": false,
+		"schema": false, "api GET /v2/x -- --debug": false,
+	} {
+		if got := debugAsked(strings.Fields(args)); got != want {
+			t.Errorf("debugAsked(%q) = %v", args, got)
+		}
+	}
+}
+
+// auth login asks for the scopes of the run's catalog: after the spec adds
+// an operation with a scope of its own, signing in again grants it.
+func TestLoginAsksForTheScopesOfTheRunsCatalog(t *testing.T) {
+	e, srv := oauthEnv(t)
+	s := newSpecServer(t, nextSpec(t))
+	e[live.URLEnv] = s.srv.URL + "/api/v2/openapi.json"
+	if r, env := e.run(t, "catalog", "refresh"); r.code != 0 {
+		t.Fatalf("refresh: exit %d %v", r.code, env)
+	}
+	if r, env := e.run(t, "auth", "login"); r.code != 0 {
+		t.Fatalf("login: exit %d %v\n%s", r.code, env, r.stderr)
+	}
+	if asked := strings.Fields(srv.LastScope()); !slices.Contains(asked, "gadget:create") || !slices.Contains(asked, "asset:file:download") {
+		t.Fatalf("the login asked for %q", srv.LastScope())
+	}
+}
+
+// An operation the spec no longer has is no longer a command: not in
+// meshy schema, and refused as unknown.
+func TestARemovedOperation(t *testing.T) {
+	doc := specDoc(t)
+	doc["info"].(map[string]any)["version"] = "v-less"
+	delete(doc["paths"].(map[string]any), "/v2/print/analyze")
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, specJSON(t, doc))
+	env := catalogEnv(t, a, s)
+	if r := runEnv(t, env, "catalog", "refresh", "--format", "json"); r.code != 0 ||
+		!slices.Contains(r.envelope(t)["result"].(map[string]any)["removed_commands"].([]any), any("print analyze create")) {
+		t.Fatalf("refresh: exit %d\n%s", r.code, r.stdout)
+	}
+	r := runEnv(t, env, "print", "analyze", "create", "--format", "json")
+	if r.code != output.ExitUsage || !strings.Contains(r.stdout, `unknown command \"analyze\"`) || len(a.requests()) != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.stdout)
+	}
+	r = runEnv(t, env, "schema", "--format", "json")
+	if strings.Contains(r.stdout, "print.analyze.create") {
+		t.Fatal("meshy schema still lists print analyze create")
+	}
+}

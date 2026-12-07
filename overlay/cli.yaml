@@ -50,6 +50,8 @@ commands:
   - creative-lab
   - doctor
   - make
+  # Shows and refreshes the spec the API commands are built from.
+  - catalog
 
 # Scopes `meshy auth login` asks for beside the ones operations declare
 # (x-meshy-scopes). Each changes only what a response holds, so no operation
