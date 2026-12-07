@@ -358,9 +358,11 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   `result.submission` stay; `result.next` is left out, because its commands would
   read the task as another account, whose 404 reads as "no such task". The hint
   says the task belongs to the account the command started with, on the API base
-  it names, and that its wait command is run with `--profile` naming a profile
-  signed in as that account there: the profile the command ran with no longer
-  holds that login, and a plain `meshy auth login` writes the default profile.
+  it names. The profile the command ran with no longer holds that login, and a
+  plain `meshy auth login` writes the default profile, on the active profile's
+  site: the hint signs that account in under a profile of its own on the
+  task's site (`--region` on a production site; `MESHY_BASE_URL_V2` kept set
+  for another) and waits with it, `<name>` standing for that profile.
 
 ## D-035 Nested option objects merge field by field
 

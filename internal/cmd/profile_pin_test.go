@@ -193,3 +193,29 @@ func TestPrintedCommandsOfAnEnvironmentKeyNameNoProfile(t *testing.T) {
 		t.Errorf("exit %d, recovery %v, next %v; want 8 and %q", r.code, field(env, "error.recovery"), field(env, "result.next"), want)
 	}
 }
+
+// A login replaced while the run ran: the hint signs the account that created
+// the task in on the task's own site, under a profile of its own, and waits
+// with that profile (<name>), keeping the wait command's other flags.
+func TestLoginChangedHintNamesTheSiteAndAProfileOfItsOwn(t *testing.T) {
+	const id = "0193d3c0-0000-7000-8000-000000000001"
+	for name, c := range map[string]struct {
+		base, profile, wait, want string
+	}{
+		"global": {"https://api.meshy.ai/openapi/v2", "work", "meshy tasks wait " + id + " --profile work",
+			"Task " + id + " belongs to the account this command started with, on https://api.meshy.ai/openapi/v2, and profile 'work' no longer holds that login. " +
+				"Sign that account in there under a profile of its own (meshy auth login --profile <name> --region global), then run: meshy tasks wait " + id + " --profile <name>"},
+		"China, -o, a name to quote": {"https://api.meshy.cn/openapi/v2", "my work", "meshy tasks wait " + id + " -o /tmp/out/ --profile 'my work'",
+			"Task " + id + " belongs to the account this command started with, on https://api.meshy.cn/openapi/v2, and profile 'my work' no longer holds that login. " +
+				"Sign that account in there under a profile of its own (meshy auth login --profile <name> --region cn), then run: meshy tasks wait " + id + " -o /tmp/out/ --profile <name>"},
+		"another site": {"https://api.staging.test/openapi/v2", "default", "meshy creative-lab figure prototype wait " + id + " --profile default",
+			"Task " + id + " belongs to the account this command started with, on https://api.staging.test/openapi/v2, and profile 'default' no longer holds that login. " +
+				"Sign that account in there under a profile of its own (with MESHY_BASE_URL_V2 still set to it, meshy auth login --profile <name>), then run: meshy creative-lab figure prototype wait " + id + " --profile <name>"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := loginChangedHint(id, c.base, c.profile, c.wait); got != c.want {
+				t.Errorf("hint\n got %q\nwant %q", got, c.want)
+			}
+		})
+	}
+}

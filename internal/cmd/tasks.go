@@ -598,12 +598,7 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 			// "no such task" to a caller that might create it again.
 			base, _ := x.BaseURL()
 			e.Message += fmt.Sprintf(" (task %s was created on %s and keeps running under the account this command started with)", id, base)
-			// wait names the run's profile, which no longer holds that
-			// login: a plain login would not put it back there (it writes
-			// the default profile), so the hint says which profile to use.
-			e.Hint = fmt.Sprintf("Task %s belongs to the account this command started with, on %s, and profile '%s' no longer holds that login: "+
-				"with --profile naming a profile signed in as that account there (meshy auth login --profile <name> signs one in), run: %s",
-				id, base, cmp.Or(inv.Globals.Profile, inv.storedProfile()), wait)
+			e.Hint = loginChangedHint(id, base, cmp.Or(inv.Globals.Profile, inv.storedProfile()), wait)
 			next = nil
 		}
 		if next != nil {
@@ -626,6 +621,32 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 		return nil, nil, e
 	}
 	return r, warnings, err
+}
+
+// loginChangedHint is the hint for task id, created on base as the login
+// profile held when the run started, which another login has since removed
+// or replaced. wait, the command that waits for the task, names profile,
+// which no longer holds that login. The hint signs that account in on base
+// under a profile of its own, by the region of a production site (a login
+// without --region goes to the active profile's site) or with
+// MESHY_BASE_URL_V2 still pointing at another site, and waits with that
+// profile: <name> stands for it, so neither is a command to run as it is.
+// Signing it in under profile again would replace the login another
+// process stored there.
+func loginChangedHint(id, base, profile, wait string) string {
+	login := "meshy auth login --profile <name>"
+	if auth.IsNonProdBaseURL(base) {
+		login = "with " + auth.BaseURLEnv + " still set to it, " + login
+	} else {
+		login += " --region " + string(cmp.Or(auth.RegionOf(base), auth.RegionGlobal))
+	}
+	// The run's profile is the last flag of every command it prints
+	// (credentialFlags): a stored login takes no --api-key-file.
+	if old := " --profile " + files.ShellWord(profile); strings.HasSuffix(wait, old) {
+		wait = strings.TrimSuffix(wait, old) + " --profile <name>"
+	}
+	return fmt.Sprintf("Task %s belongs to the account this command started with, on %s, and profile '%s' no longer holds that login. "+
+		"Sign that account in there under a profile of its own (%s), then run: %s", id, base, profile, login, wait)
 }
 
 // rerunsCreate reports whether e's recovery, after a create was accepted,
