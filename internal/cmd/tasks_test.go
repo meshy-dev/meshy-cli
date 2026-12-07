@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -728,6 +729,104 @@ func TestCreateWaitCredentialFailsAfterTheCreate(t *testing.T) {
 			t.Errorf("requests = %v, want the create alone", got)
 		}
 	})
+}
+
+// hangUp drops the connection without an answer.
+func hangUp(w http.ResponseWriter) {
+	conn, _, _ := w.(http.Hijacker).Hijack()
+	conn.Close()
+}
+
+// The one read of --timeout 0 failing after the server accepted the create,
+// in a way a later read could get past, waits for the task: running the
+// create again would create, and pay for, another task.
+func TestCreateWaitSingleReadFailsAfterTheCreate(t *testing.T) {
+	const id = "0193a1b2-0000-7000-8000-000000000001"
+	wait := "meshy tasks wait " + id
+	cases := map[string]struct {
+		poll    func(w http.ResponseWriter)
+		save    bool // -o
+		code    int
+		errCode string
+	}{
+		"the connection drops": {poll: hangUp, code: output.ExitNetwork, errCode: "network"},
+		"a 503": {
+			poll: func(w http.ResponseWriter) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				io.WriteString(w, `{"type":"service_unavailable","code":"service_unavailable","message":"busy","doc_url":null}`)
+			},
+			code: output.ExitGeneric, errCode: "server",
+		},
+		"a 429": {
+			poll: func(w http.ResponseWriter) {
+				w.WriteHeader(http.StatusTooManyRequests)
+				io.WriteString(w, `{"type":"rate_limit_exceeded","code":"rate_limit_exceeded","message":"slow down","doc_url":null}`)
+			},
+			code: output.ExitRateLimit, errCode: "rate_limit",
+		},
+		"the connection drops, with -o": {poll: hangUp, save: true, code: output.ExitNetwork, errCode: "network"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					w.WriteHeader(http.StatusAccepted)
+					io.WriteString(w, createdTask)
+					return
+				}
+				c.poll(w)
+			})
+			args := append(slices.Clone(remesh), "--wait", "--timeout", "0")
+			dir := filepath.Join(t.TempDir(), "out")
+			if c.save {
+				args = append(args, "-o", dir)
+			}
+			r := runEnv(t, a.env(t), args...)
+			env := r.envelope(t)
+			// The failure keeps its own code and exit code.
+			if r.code != c.code || field(env, "error.code") != c.errCode {
+				t.Fatalf("exit %d, error %v; want %d, %s", r.code, field(env, "error"), c.code, c.errCode)
+			}
+			command, _ := field(env, "error.recovery.command").(string)
+			want := wait
+			if c.save {
+				// The wait that also saves the files where -o said.
+				want = command
+				if words := splitCommand(t, command); !slices.Equal(words, []string{"meshy", "tasks", "wait", id, "-o", dir}) {
+					t.Errorf("recovery.command %q, want %s -o %s", command, wait, dir)
+				}
+			}
+			if field(env, "error.retryable") != false || field(env, "error.recovery.action") != "wait" || command != want {
+				t.Errorf("retryable %v, recovery %v; want false and a wait with %q", field(env, "error.retryable"), field(env, "error.recovery"), want)
+			}
+			if field(env, "result.task_id") != id || field(env, "result.submission.state") != "accepted" || field(env, "result.next.wait") != want {
+				t.Errorf("result = %v, want the task id, the submission and the wait command", env["result"])
+			}
+			if hint := "hint: Run: " + want + "  (running the create again could create another task)\n"; !strings.Contains(r.stderr, hint) {
+				t.Errorf("stderr = %q, want %q", r.stderr, hint)
+			}
+			posts := 0
+			for _, l := range a.requests() {
+				if strings.HasPrefix(l, "POST ") {
+					posts++
+				}
+			}
+			if posts != 1 {
+				t.Errorf("requests = %v, want one POST", a.requests())
+			}
+		})
+	}
+}
+
+// tasks wait creates nothing: its one read failing on a dropped connection
+// can be retried as it is.
+func TestTasksWaitSingleReadDropped(t *testing.T) {
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) { hangUp(w) })
+	r := runEnv(t, a.env(t), "tasks", "wait", taskID, "--timeout", "0", "--format", "json")
+	env := r.envelope(t)
+	if r.code != output.ExitNetwork || field(env, "error.retryable") != true || field(env, "error.recovery.action") != "retry" {
+		t.Errorf("exit %d, error %v; want 7, retryable, retry", r.code, field(env, "error"))
+	}
 }
 
 func TestTimeoutFlagValues(t *testing.T) {

@@ -82,7 +82,12 @@ one JSON document (`ndjson` streams emit one line per event plus a final
   polling (a 503), downloading, Ctrl-C — still reports
   `result.task_id`, `result.submission` and `result.next` (the `get`/`wait`/
   `stream` commands that pick the task up). A bookkeeping problem never reads
-  as "no task was created". One exception, in the Go CLI: when the stored login
+  as "no task was created". In the Go CLI, when such a failure of
+  `create --wait` or `make` would otherwise be a `retry` or
+  `retryable: true` (the one read of `--timeout 0` failing on a dropped
+  connection, a 429 or a 5xx), its recovery waits for the task instead, with
+  `retryable: false`: running the create again could create another task.
+  One exception, in the Go CLI: when the stored login
   was removed or replaced while the command ran, and another run may not use the
   same account (OAuth, same user id), profile and API base, `result.next` is left
   out (its commands could read the task as another account). `result.task_id`
