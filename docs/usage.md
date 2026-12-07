@@ -16,7 +16,10 @@ meshy doctor --check-api    # also reads the sign-in metadata and the balance (f
 
 npm installs the binary for your platform from an optional dependency
 (`@meshy-ai/cli-<platform>-<arch>`): an install with `--omit=optional` has no
-binary, and `meshy` says so. `npm exec --yes --package=meshy-cli@next -- meshy …`
+binary, and `meshy` says so. The `meshy` command npm installs is a small
+Node.js script that starts the binary; the archives on the
+[releases page](https://github.com/meshy-dev/meshy-cli/releases) hold the
+binary alone. `npm exec --yes --package=meshy-cli@next -- meshy …`
 runs it without installing.
 
 ## Log in
@@ -66,7 +69,7 @@ are encrypted, and the key that opens them is kept by the OS: the Keychain on
 macOS, DPAPI on Windows, the Secret Service on a Linux desktop. Where none of
 those works (CI, containers, SSH), or with `MESHY_KEYRING=file`, it is a `0600`
 `master.key` file beside the credentials. A non-production `MESHY_BASE_URL_V2`
-uses `credentials.v2.dev.json`, so testing never touches a production login.
+uses `credentials.v2.dev.json`, so testing does not touch a production login.
 
 **Host apps:** a host app that keeps the login itself passes it to each command
 in `DSH_MESHY_CREDENTIAL` (used as is, never refreshed or stored), with

@@ -22,10 +22,11 @@ meshy --version
 meshy doctor              # checks this machine's setup, sends nothing
 ```
 
-`meshy` is a native binary. npm installs the build for your platform (macOS,
+The CLI is a native binary. npm installs the build for your platform (macOS,
 Linux and Windows, each on x64 and arm64) as an optional dependency, so do not
-install with `--omit=optional`. Node.js is needed only for npm; the CLI is
-tested with Node.js 22 and 24.
+install with `--omit=optional`. The `meshy` command npm puts on your PATH is a
+small Node.js script that starts that binary, so it needs Node.js (tested with
+22 and 24); the archives below run without it.
 
 To run it without installing:
 
