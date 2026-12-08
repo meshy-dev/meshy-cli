@@ -509,6 +509,12 @@ func credentialOf(name string, p *Profile, secrets Secrets) *Credential {
 // removed, or replaced by another one, while a command ran.
 var ErrLoginChanged = errors.New("the stored login changed while the command ran")
 
+// ErrSameAccountLogin is also in that chain when the profile now holds a
+// login of the same account, which a run that names the profile (--profile)
+// sends to the same site: that run reads what the first login did, even
+// when another profile became active meanwhile.
+var ErrSameAccountLogin = errors.New("the stored profile holds a new login of the same account, on the same site")
+
 // loginGone is the error for the stored login name that was removed, or
 // replaced by p, after the run that sends to siteBase started using it; f
 // is the credentials file as read now. A login would be wrong (without
@@ -519,18 +525,24 @@ var ErrLoginChanged = errors.New("the stored login changed while the command ran
 // (sameAccount), and it sends to the same site. Anything else (another
 // account, a removed profile, another profile made active, the same account
 // signed in on the other site) could pay with another account or miss the
-// task, and is for a person to check first. Whatever changes after this
-// read, this error cannot see.
+// task, and is for a person to check first. Only another profile made
+// active still leaves a run that names name as the same one: the chain
+// then holds ErrSameAccountLogin, for a caller that prints such a command,
+// and the hint stays. Whatever changes after this read, this error cannot
+// see.
 func (r *Resolver) loginGone(f *File, siteBase, name string, p *Profile, sameAccount bool) *output.Error {
 	e := &output.Error{
 		Code:    output.CodeAuth,
 		Message: fmt.Sprintf("the login stored as profile '%s' was removed or replaced by another login while this command ran", name),
 		Err:     ErrLoginChanged,
 	}
-	if next, _ := r.selected(f); sameAccount && next == name && r.nextSite(p) == siteBase {
-		e.Hint = fmt.Sprintf("Run the command again: profile '%s' now holds a new login of the same account.", name)
-		e.Retryable, e.Recovery = true, &output.Recovery{Action: "retry"}
-		return e
+	if sameAccount && r.nextSite(p) == siteBase {
+		e.Err = errors.Join(ErrLoginChanged, ErrSameAccountLogin)
+		if next, _ := r.selected(f); next == name {
+			e.Hint = fmt.Sprintf("Run the command again: profile '%s' now holds a new login of the same account.", name)
+			e.Retryable, e.Recovery = true, &output.Recovery{Action: "retry"}
+			return e
+		}
 	}
 	status, quote := "meshy auth status", ""
 	if r.Profile != "" {

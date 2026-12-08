@@ -353,8 +353,12 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   `wait` with the command that waits for this task, and `retryable: false`;
   the code and exit code stay.
 - Exception (Go CLI): a stored login removed or replaced while the command ran,
-  when another run may not use the same account (OAuth, same user id), profile
-  and API base. `result.task_id` and
+  when a run that names its profile may not use the same account (OAuth, same
+  user id) on the same API base. A login of the same account on the same API
+  base keeps `result.next` and the `wait` recovery, also when another profile
+  became active meanwhile: their commands name the run's profile (D-100), so,
+  run with the same `MESHY_BASE_URL_V2` and `MESHY_REGION`, they read the task
+  as that account. `result.task_id` and
   `result.submission` stay; `result.next` is left out, because its commands would
   read the task as another account, whose 404 reads as "no such task". The hint
   says the task belongs to the account the command started with, on the API base
