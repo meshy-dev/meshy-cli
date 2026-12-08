@@ -443,29 +443,37 @@ func TestDue(t *testing.T) {
 
 // A cache another run is replacing cannot be opened for a moment on
 // Windows: the read is tried again, and the run still uses the cached spec
-// rather than taking the cache for damaged. A missing file is not retried.
+// rather than taking the cache for damaged. Any other error, such as a
+// missing file or a permission refused, is returned at once.
 func TestAReadDuringAReplace(t *testing.T) {
 	s := newSpecServer(t, withParam(t))
 	o := options(t, s.url())
 	if _, err := Refresh(t.Context(), o, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	origRetry, origRead := retryRead, osReadFile
-	t.Cleanup(func() { retryRead, osReadFile = origRetry, origRead })
-	retryRead = true
+	errBusy := errors.New("the process cannot access the file because it is being used by another process")
+	origRetryable, origRead := retryable, osReadFile
+	t.Cleanup(func() { retryable, osReadFile = origRetryable, origRead })
+	retryable = func(err error) bool { return errors.Is(err, errBusy) }
 	calls := 0
+	var fail error
 	osReadFile = func(name string) ([]byte, error) {
 		calls++
-		if strings.HasSuffix(name, ".spec") && calls <= 2 {
-			return nil, &fs.PathError{Op: "open", Path: name, Err: errors.New("the process cannot access the file because it is being used by another process")}
+		if strings.HasSuffix(name, ".spec") && calls <= 2 && fail != nil {
+			return nil, &fs.PathError{Op: "open", Path: name, Err: fail}
 		}
 		return origRead(name)
 	}
+	fail = errBusy
 	if r := Load(o); r.Info.Source != SourceRemote || r.Info.Version != "v-next" || calls != 3 {
-		t.Fatalf("%d reads, %+v", calls, r.Info)
+		t.Fatalf("busy: %d reads, %+v", calls, r.Info)
 	}
-	calls = 0
+	calls, fail = 0, fs.ErrPermission
+	if r := Load(o); r.Info.Source != SourceEmbedded || calls != 1 {
+		t.Fatalf("permission: %d reads, %+v", calls, r.Info)
+	}
+	calls, fail = 0, nil
 	if _, err := readFile(filepath.Join(o.Dir, "no-such-file")); !errors.Is(err, fs.ErrNotExist) || calls != 1 {
-		t.Fatalf("%d reads, err %v", calls, err)
+		t.Fatalf("missing: %d reads, err %v", calls, err)
 	}
 }

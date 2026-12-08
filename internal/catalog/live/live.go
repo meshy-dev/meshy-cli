@@ -31,13 +31,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"time"
 
@@ -534,20 +532,22 @@ func writeState(o Options, s State) error {
 	return replace(statePath(o.Dir, o.URL), b)
 }
 
-// retryRead says whether a read that fails is tried again; tests set it.
-var retryRead = runtime.GOOS == "windows"
-
-// osReadFile is os.ReadFile; tests replace it.
-var osReadFile = os.ReadFile
+// retryable says whether a failed read is tried again (busy); tests
+// replace it, and osReadFile, which is os.ReadFile.
+var (
+	retryable  = busy
+	osReadFile = os.ReadFile
+)
 
 // readFile reads a cache or state file. On Windows a file another run is
-// replacing (replace's rename) cannot be opened for a moment, so a failed
-// read is tried a few times, as replace tries its rename, rather than taken
-// for a damaged cache.
+// replacing (replace's rename) cannot be opened for a moment, so a read
+// refused for that is tried a few times, as replace tries its rename,
+// rather than taken for a damaged cache. Any other error is returned at
+// once.
 func readFile(name string) ([]byte, error) {
 	for try := 0; ; try++ {
 		b, err := osReadFile(name)
-		if err == nil || !retryRead || errors.Is(err, fs.ErrNotExist) || try == 9 {
+		if err == nil || !retryable(err) || try == 9 {
 			return b, err
 		}
 		time.Sleep(20 * time.Millisecond)
