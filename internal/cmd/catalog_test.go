@@ -797,3 +797,22 @@ func TestALoginsCatalogInTheDebugLog(t *testing.T) {
 		t.Fatalf("debug log:\n%s", log.String())
 	}
 }
+
+// tasks stream sends its request on a path of its own; it starts the
+// background refresh too.
+func TestBackgroundRefreshAfterTasksStream(t *testing.T) {
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "event: message\ndata: {\"id\":\"t1\",\"type\":\"remesh\",\"status\":\"SUCCEEDED\",\"progress\":100,\"output\":null}\n\n")
+	})
+	s := newSpecServer(t, nextSpec(t))
+	env := catalogEnv(t, a, s)
+	var started []string
+	orig := startCatalogRefresh
+	t.Cleanup(func() { startCatalogRefresh = orig })
+	startCatalogRefresh = func(url string) error { started = append(started, url); return nil }
+	runEnv(t, env, "tasks", "stream", "t1", "--format", "json")
+	if len(a.requests()) != 1 || len(started) != 1 {
+		t.Fatalf("requests %q, started %q", a.requests(), started)
+	}
+}
