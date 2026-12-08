@@ -119,7 +119,8 @@ type schemaParam struct {
 	Required    bool           `json:"required"`
 	Description string         `json:"description"`
 	Schema      map[string]any `json:"schema"`
-	// Media is image or model for a flag that also takes a local file path.
+	// Media is image, model or video for a flag that also takes a local file
+	// path.
 	Media string `json:"media,omitempty"`
 }
 
