@@ -18,8 +18,8 @@
 // MESHY_CLI_AGENT names the agent explicitly (for an agent with no marker),
 // or turns detection off with "none".
 //
-// The rules and the shared case table (testdata/agent-env-cases.json) are
-// those of meshy-cli 0.8 (src/internal/agent.ts).
+// The rules and the case table (testdata/agent-env-cases.json) are those of
+// meshy-cli 0.8 (src/internal/agent.ts on the release/0.8 branch).
 package agent
 
 import (
