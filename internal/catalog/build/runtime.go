@@ -347,7 +347,8 @@ func dropDuplicates(cmds []catalog.Command, base *catalog.Catalog, builtin map[s
 }
 
 // runtimeOverlay applies the overlay as applyOverlay does, but drops what
-// does not fit rather than failing: a command a hand-written one claims, a
+// does not fit rather than failing: a command a hand-written one claims, or
+// that would open a second group of a hand-written group's name, a
 // parameter that would take a CLI flag's name, an entry for an operation or
 // field the spec lacks. A create the overlay gives no billing is taken to
 // spend credits. Built-in commands kept whole have the overlay already.
@@ -356,6 +357,21 @@ func runtimeOverlay(o *overlay, cmds []catalog.Command, baseByID map[string]*cat
 	for _, hw := range o.Commands {
 		if words := strings.Fields(hw); len(words) > 0 {
 			handWritten = append(handWritten, words)
+		}
+	}
+	// A hand-written command's group (auth of auth login) is built apart
+	// from the generated commands, unless the built-in catalog has generated
+	// commands in it (tasks of tasks wait). A generated command there would
+	// make a second group of that name, and one of the two would hide the
+	// other.
+	generated := map[string]bool{}
+	for _, b := range baseByID {
+		generated[b.Path[0]] = true
+	}
+	handGroups := map[string]bool{}
+	for _, words := range handWritten {
+		if len(words) > 1 && !generated[words[0]] {
+			handGroups[words[0]] = true
 		}
 	}
 	var cliFlags []string
@@ -375,6 +391,11 @@ func runtimeOverlay(o *overlay, cmds []catalog.Command, baseByID map[string]*cat
 		if claimed >= 0 {
 			r.Notes = append(r.Notes, Note{Kind: NoteSkipped, Command: c.Name(), Operation: c.OperationID,
 				Message: fmt.Sprintf("the hand-written command %q has its path", strings.Join(handWritten[claimed], " "))})
+			continue
+		}
+		if handGroups[c.Path[0]] {
+			r.Notes = append(r.Notes, Note{Kind: NoteSkipped, Command: c.Name(), Operation: c.OperationID,
+				Message: fmt.Sprintf("%q is a group of hand-written commands", c.Path[0])})
 			continue
 		}
 		var params []catalog.Param

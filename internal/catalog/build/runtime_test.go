@@ -419,3 +419,31 @@ func mustJSON(t *testing.T, v any) []byte {
 	}
 	return b
 }
+
+// A new operation in a group of hand-written commands is left out, so the
+// CLI never gets two groups of one name; one in a group where the built-in
+// catalog has generated commands (as tasks wait sits beside tasks get) is
+// kept.
+func TestRuntimeLeavesHandWrittenGroups(t *testing.T) {
+	base := fixtureBase(t)
+	overlay := strings.Replace(fixtureOverlay, "commands:\n  - schema\n", "commands:\n  - schema\n  - auth login\n  - widgets wait\n", 1)
+	if overlay == fixtureOverlay {
+		t.Fatal("the fixture overlay has no commands list to extend")
+	}
+	s := fixture()
+	like := func(id string) obj {
+		op := obj{}
+		for k, v := range create(s) {
+			op[k] = v
+		}
+		op["operationId"] = id
+		return op
+	}
+	paths(s)["/v2/auth/things"] = obj{"post": like("createAuthThing")}
+	paths(s)["/v2/widgets/polish"] = obj{"post": like("createWidgetPolish")}
+	cat, r := runtime(t, s, overlay, base)
+	if cat.Find([]string{"auth", "things", "create"}) != nil || !hasNote(r, NoteSkipped, `"auth" is a group of hand-written commands`) ||
+		cat.Find([]string{"widgets", "polish", "create"}) == nil {
+		t.Fatalf("commands %v, notes %+v", names(cat), r.Notes)
+	}
+}

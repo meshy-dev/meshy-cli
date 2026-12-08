@@ -2029,9 +2029,12 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   build keeps its built-in command, or is left out when it is new; an
   overlay entry naming an operation or field the spec no longer has is
   dropped; an optional parameter that would take a CLI flag's name is left
-  out; a create the overlay says nothing of is taken to spend credits; and
-  a spec without the `x-meshy-*` extensions (the docs site before it
-  publishes them) lends each operation the scopes, paging and streaming of
+  out (one named `help` stops the operation building, as at release time);
+  a new operation in a group of hand-written commands (`auth`, `operations`)
+  is left out, since the CLI would get two groups of one name; a create
+  the overlay says nothing of is taken to spend credits; and a spec
+  without the `x-meshy-*` extensions (the docs site before it publishes
+  them) lends each operation the scopes, paging and streaming of
   the built-in command with its operationId. The release-time checks that
   are about publishing (allowed extensions, issue keys in text) are not
   run. `meshy catalog status` and `--debug` list each such note.
@@ -2042,7 +2045,9 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   built-in ones; `meshy catalog refresh` fetches now.
 - A login asks for the scopes of the catalog of the site it signs in on
   (`--region`, else the active profile's), so a new operation's scope is
-  granted by signing in again.
+  granted by signing in again. When those come to more than the 512 bytes
+  the authorization server keeps, it asks for the built-in catalog's and
+  warns (`scopes_not_requested`) of the ones it left out.
 - Still bound to a release: the hand-written commands and what the overlay
   adds (local files for media fields, billing, waiting and downloads,
   Creative Lab). `make` and `doctor` send the creates and the balance read
