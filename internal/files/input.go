@@ -120,16 +120,6 @@ func readFile(path string, head bool) ([]byte, error) {
 	return b[:n], err
 }
 
-// modelTypes are the media types of model files the CLI names by their
-// extension. A GLB is known by its content.
-var modelTypes = map[string]string{
-	"gltf": "model/gltf+json",
-	"obj":  "model/obj",
-	"stl":  "model/stl",
-	"3mf":  "model/3mf",
-	"usdz": "model/vnd.usdz+zip",
-}
-
 // videoTypes are the media types of video files the CLI names by their
 // extension when their content does not say: a QuickTime file, mostly.
 var videoTypes = map[string]string{
@@ -141,8 +131,12 @@ var videoTypes = map[string]string{
 // mediaType is the type a data URI of the file declares. An image is known
 // by its content, and one the CLI cannot recognize is refused, since it
 // could only be sent with a type that is not an image. Any model or video
-// file is sent; the API says which formats it takes inline, and takes a
-// video it is not told the type of as application/octet-stream.
+// file is sent, and the API says which formats it takes inline. A model is
+// declared as glTF (a GLB known by its content, a .gltf by its extension) or
+// else as application/octet-stream: the API refuses a data URI of any other
+// model type, such as model/obj or model/stl, before it looks at the file.
+// A video the CLI cannot name is application/octet-stream too, which the
+// API takes.
 func mediaType(kind, path string, head []byte) (string, error) {
 	if kind == catalog.MediaVideo {
 		if t := http.DetectContentType(head); strings.HasPrefix(t, "video/") {
@@ -163,8 +157,8 @@ func mediaType(kind, path string, head []byte) (string, error) {
 	if len(head) >= 4 && string(head[:4]) == "glTF" {
 		return "model/gltf-binary", nil
 	}
-	if t, ok := modelTypes[extOf(path)]; ok {
-		return t, nil
+	if extOf(path) == "gltf" {
+		return "model/gltf+json", nil
 	}
 	return "application/octet-stream", nil
 }

@@ -1050,6 +1050,9 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 
 ## D-070 Inline models are glTF only
 
+*Partly superseded by D-108: the Go CLI sends a local model that is not glTF as
+`application/octet-stream`, and the API takes it.*
+
 - The API accepts an inline (`data:`) model only as glTF (`model/gltf-binary`,
   `model/gltf+json`); `model/obj` and `model/stl` data URIs are refused, and an
   FBX cannot travel as a data URI (as `application/octet-stream` it is taken
@@ -2236,3 +2239,20 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   field (`id`, `surface`, `via`, or null): the agent API requests to Meshy
   name and the variable that decided it, never a value. An invalid
   `MESHY_CLI_AGENT` is a `warn`.
+
+## D-108 The Go CLI sends a local model that is not glTF as `application/octet-stream`
+
+- The Go CLI named a local OBJ, STL, 3MF or USDZ by its extension in the data
+  URI it sent: `model/obj`, `model/stl`, `model/3mf`, `model/vnd.usdz+zip`.
+  The API refuses a data URI of any of those types, whatever it holds, with
+  400 `input_file_invalid` ("a data URI of an unsupported media type"): it
+  takes an inline model declared as glTF (`model/gltf-binary`,
+  `model/gltf+json`) or as `application/octet-stream`, and checks the format
+  itself. So `retexture create --model-url ./tree.obj` was refused, while the
+  same OBJ as `data:application/octet-stream` made a task that succeeded, as
+  a local FBX, which the CLI never named, already did.
+- A local model is now `model/gltf-binary` when its content starts with the
+  glTF magic, `model/gltf+json` when its extension is `.gltf`, and
+  `application/octet-stream` otherwise. Which formats an endpoint takes
+  inline is in its flag's description; the CLI does not refuse a format
+  itself (D-070's account of an FBX taken for a GLB no longer holds).

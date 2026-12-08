@@ -58,6 +58,10 @@ func TestInlineMedia(t *testing.T) {
 	glb := append([]byte("glTF"), 2, 0, 0, 0)
 	glbPath := write(t, "car.glb", glb)
 	objPath := write(t, "car.obj", []byte("v 0 0 0\n"))
+	stlPath := write(t, "car.STL", []byte("solid car\nendsolid car\n"))
+	threeMFPath := write(t, "car.3mf", []byte("PK\x03\x04 a 3MF zip"))
+	usdzPath := write(t, "car.usdz", []byte("PK\x03\x04 a USDZ zip"))
+	gltfPath := write(t, "car.gltf", []byte(`{"asset":{"version":"2.0"}}`))
 	// An MP4 starts with an ftyp box naming an mp4 brand; a QuickTime file's
 	// names qt, which its content alone does not tell as a video.
 	mp4 := []byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom")
@@ -76,8 +80,19 @@ func TestInlineMedia(t *testing.T) {
 			map[string]any{"image_urls": []any{"https://h.test/a.png", "data:image/png;base64," + base64.StdEncoding.EncodeToString(photo)}}},
 		"a GLB known by its content": {map[string]any{"model_url": glbPath},
 			map[string]any{"model_url": "data:model/gltf-binary;base64," + base64.StdEncoding.EncodeToString(glb)}},
-		"another model by its extension; the API decides": {map[string]any{"model_url": objPath},
-			map[string]any{"model_url": "data:model/obj;base64," + base64.StdEncoding.EncodeToString([]byte("v 0 0 0\n"))}},
+		"a glTF by its extension": {map[string]any{"model_url": gltfPath},
+			map[string]any{"model_url": "data:model/gltf+json;base64,eyJhc3NldCI6eyJ2ZXJzaW9uIjoiMi4wIn19"}},
+		// The API refuses model/obj, model/stl, model/3mf and
+		// model/vnd.usdz+zip data URIs whatever they hold, and takes the
+		// same files as application/octet-stream.
+		"an OBJ as application/octet-stream": {map[string]any{"model_url": objPath},
+			map[string]any{"model_url": "data:application/octet-stream;base64,diAwIDAgMAo="}},
+		"an STL as application/octet-stream": {map[string]any{"model_url": stlPath},
+			map[string]any{"model_url": "data:application/octet-stream;base64,c29saWQgY2FyCmVuZHNvbGlkIGNhcgo="}},
+		"a 3MF as application/octet-stream": {map[string]any{"model_url": threeMFPath},
+			map[string]any{"model_url": "data:application/octet-stream;base64,UEsDBCBhIDNNRiB6aXA="}},
+		"a USDZ as application/octet-stream": {map[string]any{"model_url": usdzPath},
+			map[string]any{"model_url": "data:application/octet-stream;base64,UEsDBCBhIFVTRFogemlw"}},
 		"an MP4 known by its content": {map[string]any{"video_url": mp4Path},
 			map[string]any{"video_url": "data:video/mp4;base64," + base64.StdEncoding.EncodeToString(mp4)}},
 		"a QuickTime file by its extension": {map[string]any{"video_url": movPath},
