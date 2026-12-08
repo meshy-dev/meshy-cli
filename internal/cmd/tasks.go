@@ -630,21 +630,15 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 // which no longer holds that login. The hint says what another profile needs
 // to read the task: that account, on base, under a profile of its own, with
 // the kind of credential the run used (kind: the Creative Lab API refuses a
-// login's token). Its login example stores an API key or signs in by the
-// browser to match, by the region of a production site (a login without
-// --region goes to the active profile's site) or with MESHY_BASE_URL_V2
-// still pointing at another site; it waits with that profile. <name> stands
-// for it, so neither is a command to run as it is. Signing it in under
-// profile again would replace the login another process stored there.
+// login's token). It waits with that profile: <name> stands for it, so it is
+// not a command to run as it is. It gives no login to copy: one with
+// --with-key would leave the key in the shell's history. Signing the account
+// in under profile again would replace the login another process stored
+// there.
 func loginChangedHint(id, base, profile string, kind auth.Kind, wait string) string {
-	with, login := "a sign-in through the browser", "meshy auth login --profile <name>"
+	with := "a sign-in through the browser"
 	if kind == auth.KindAPIKey {
-		with, login = "its API key", "meshy auth login --with-key <msy_...> --profile <name>"
-	}
-	if auth.IsNonProdBaseURL(base) {
-		login = "with " + auth.BaseURLEnv + " still set to that API base, " + login
-	} else {
-		login += " --region " + string(cmp.Or(auth.RegionOf(base), auth.RegionGlobal))
+		with = "an API key"
 	}
 	// The run's profile is the last flag of every command it prints
 	// (credentialFlags): a stored login takes no --api-key-file.
@@ -652,8 +646,8 @@ func loginChangedHint(id, base, profile string, kind auth.Kind, wait string) str
 		wait = strings.TrimSuffix(wait, old) + " --profile <name>"
 	}
 	return fmt.Sprintf("Task %s belongs to the account this command started with, on %s, and profile '%s' no longer holds that login. "+
-		"To wait for it, sign that account in on that site, under a profile of its own, with the kind of credential this command used, %s (%s), then run: %s",
-		id, base, profile, with, login, wait)
+		"To wait for it, sign that account in on that site, under a profile of its own, with the kind of credential this command used (%s), then run: %s",
+		id, base, profile, with, wait)
 }
 
 // rerunsCreate reports whether e's recovery, after a create was accepted,

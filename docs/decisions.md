@@ -362,10 +362,9 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   plain `meshy auth login` writes the default profile, on the active profile's
   site, by the browser: the hint says another profile reads the task with that
   account, on the task's site, under a profile of its own and with the kind of
-  credential the command used (the Creative Lab API refuses a login's token).
-  Its example signs the account in to match (`--with-key` for an API key;
-  `--region` on a production site, `MESHY_BASE_URL_V2` kept set for another)
-  and waits with it, `<name>` standing for that profile.
+  credential the command used (the Creative Lab API refuses a login's token),
+  and waits with it, `<name>` standing for that profile. It gives no login to
+  copy: one with `--with-key` would leave the key in the shell's history.
 
 ## D-035 Nested option objects merge field by field
 

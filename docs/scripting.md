@@ -99,8 +99,8 @@ one JSON document (`ndjson` streams emit one line per event plus a final
   the command started with, on the API base it names: sign that account in
   there under a profile of its own (the profile the command ran with no longer
   holds that login), with the kind of credential the command used (an API key
-  or a sign-in), then wait for it with that profile. The hint's commands carry
-  `<name>` for that profile, so neither runs as it is.
+  or a sign-in), then wait for it with that profile. The hint's wait command
+  carries `<name>` for that profile, so it does not run as it is.
 - `--async` returns after the POST (no polling). `get` is a query: any status
   exits 0. `wait --timeout N` polls with a monotonic deadline (`0` = one query)
   that also bounds every in-flight GET: a response arriving after the deadline

@@ -198,8 +198,8 @@ func TestPrintedCommandsOfAnEnvironmentKeyNameNoProfile(t *testing.T) {
 
 // A login replaced while the run ran: the hint says what reads the task (the
 // account that created it, on the task's own site, under a profile of its
-// own, with the kind of credential the run used), signs it in to match and
-// waits with that profile (<name>), keeping the wait command's other flags.
+// own, with the kind of credential the run used) and waits with that profile
+// (<name>), keeping the wait command's other flags.
 func TestLoginChangedHintNamesTheSiteAProfileOfItsOwnAndTheCredential(t *testing.T) {
 	const id = "0193d3c0-0000-7000-8000-000000000001"
 	for name, c := range map[string]struct {
@@ -207,18 +207,14 @@ func TestLoginChangedHintNamesTheSiteAProfileOfItsOwnAndTheCredential(t *testing
 		kind          auth.Kind
 		wait, want    string
 	}{
-		"global, a login": {"https://api.meshy.ai/openapi/v2", "work", auth.KindOAuth, "meshy tasks wait " + id + " --profile work",
+		"a login": {"https://api.meshy.ai/openapi/v2", "work", auth.KindOAuth, "meshy tasks wait " + id + " --profile work",
 			"Task " + id + " belongs to the account this command started with, on https://api.meshy.ai/openapi/v2, and profile 'work' no longer holds that login. " +
-				"To wait for it, sign that account in on that site, under a profile of its own, with the kind of credential this command used, " +
-				"a sign-in through the browser (meshy auth login --profile <name> --region global), then run: meshy tasks wait " + id + " --profile <name>"},
-		"China, an API key, -o, a name to quote": {"https://api.meshy.cn/openapi/v2", "my work", auth.KindAPIKey, "meshy tasks wait " + id + " -o /tmp/out/ --profile 'my work'",
+				"To wait for it, sign that account in on that site, under a profile of its own, with the kind of credential this command used " +
+				"(a sign-in through the browser), then run: meshy tasks wait " + id + " --profile <name>"},
+		"an API key, -o, a name to quote": {"https://api.meshy.cn/openapi/v2", "my work", auth.KindAPIKey, "meshy creative-lab figure prototype wait " + id + " -o /tmp/out/ --profile 'my work'",
 			"Task " + id + " belongs to the account this command started with, on https://api.meshy.cn/openapi/v2, and profile 'my work' no longer holds that login. " +
-				"To wait for it, sign that account in on that site, under a profile of its own, with the kind of credential this command used, " +
-				"its API key (meshy auth login --with-key <msy_...> --profile <name> --region cn), then run: meshy tasks wait " + id + " -o /tmp/out/ --profile <name>"},
-		"another site, an API key": {"https://api.staging.test/openapi/v2", "default", auth.KindAPIKey, "meshy creative-lab figure prototype wait " + id + " --profile default",
-			"Task " + id + " belongs to the account this command started with, on https://api.staging.test/openapi/v2, and profile 'default' no longer holds that login. " +
-				"To wait for it, sign that account in on that site, under a profile of its own, with the kind of credential this command used, " +
-				"its API key (with MESHY_BASE_URL_V2 still set to that API base, meshy auth login --with-key <msy_...> --profile <name>), then run: meshy creative-lab figure prototype wait " + id + " --profile <name>"},
+				"To wait for it, sign that account in on that site, under a profile of its own, with the kind of credential this command used " +
+				"(an API key), then run: meshy creative-lab figure prototype wait " + id + " -o /tmp/out/ --profile <name>"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := loginChangedHint(id, c.base, c.profile, c.kind, c.wait); got != c.want {
@@ -228,9 +224,10 @@ func TestLoginChangedHintNamesTheSiteAProfileOfItsOwnAndTheCredential(t *testing
 	}
 }
 
-// A stored API key replaced while create --wait ran: the hint's login stores
-// an API key, as the run used (the Creative Lab API refuses a login's
-// token), and following it reads the task as the account that created it.
+// A stored API key replaced while create --wait ran: the hint asks for an
+// API key, as the run used (the Creative Lab API refuses a login's token),
+// and a profile of its own holding that key reads the task as the account
+// that created it.
 func TestAReplacedKeysHintWaitsWithAKey(t *testing.T) {
 	const mine, theirs = "msy_mine_key_000000000000", "msy_their_key_00000000000"
 	var e authEnv
@@ -257,20 +254,19 @@ func TestAReplacedKeysHintWaitsWithAKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, env := e.run(t, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait")
-	login := "meshy auth login --with-key <msy_...> --profile <name>"
 	wait := "meshy tasks wait " + taskID + " --profile <name>"
 	want := "Task " + taskID + " belongs to the account this command started with, on " + e["MESHY_BASE_URL_V2"] +
 		", and profile 'work' no longer holds that login. To wait for it, sign that account in on that site, under a profile of its own, " +
-		"with the kind of credential this command used, its API key (with MESHY_BASE_URL_V2 still set to that API base, " + login + "), then run: " + wait
+		"with the kind of credential this command used (an API key), then run: " + wait
 	if r.code != 3 || field(env, "error.hint") != want || field(env, "result.next") != nil {
 		t.Fatalf("exit %d, hint %q, next %v; want 3, %q and no next", r.code, field(env, "error.hint"), field(env, "result.next"), want)
 	}
-	// As the hint says, with <name> a profile of its own and <msy_...> the
-	// key the task was created with: the wait reads it (SUCCEEDED, exit 0).
-	for _, command := range []string{login, wait} {
-		command = strings.NewReplacer("<name>", "keyed", "<msy_...>", mine).Replace(command)
-		if rerun, _ := e.run(t, strings.Fields(command)[1:]...); rerun.code != 0 {
-			t.Fatalf("%s: exit %d\n%s", command, rerun.code, rerun.stdout)
-		}
+	// As the hint says: the key the task was created with, under a profile
+	// of its own, then the wait with that profile reads it (SUCCEEDED).
+	if _, err := e.store(t).SaveProfile(t.Context(), "keyed", auth.Profile{Kind: auth.KindAPIKey, APIKey: mine}); err != nil {
+		t.Fatal(err)
+	}
+	if rerun, _ := e.run(t, strings.Fields(strings.ReplaceAll(wait, "<name>", "keyed"))[1:]...); rerun.code != 0 {
+		t.Errorf("%s: exit %d\n%s", wait, rerun.code, rerun.stdout)
 	}
 }
