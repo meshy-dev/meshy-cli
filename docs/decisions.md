@@ -3,6 +3,10 @@
 Each entry records a choice that is not derivable from the code alone, the evidence
 behind it, and what a reviewer should check. IDs are stable; append, do not renumber.
 
+From D-097 on, this file and the 0.8 line's copy on the `release/0.8` branch are
+numbered separately. There, D-097 is "A JWT is an access token, whatever its prefix"
+and D-098 is the API v1 deprecation notice; here, D-097 and D-098 are the entries below.
+
 ## D-001 Workspace and toolchain
 
 - Fresh clone of `meshy-dev/meshy-cli` at `fd94490` (main == plan baseline, no delta),

@@ -3,9 +3,7 @@ name: go
 # Checks for the Go CLI, on pushes to refactor and on pull requests. A pull
 # request runs the workflows of its merge commit, so this runs for pull
 # requests into refactor (or into a branch cut from it) and not for pull
-# requests into main from branches without this file. On this branch
-# package.json is the Go CLI's npm package, so the TypeScript checks in
-# ci.yml run only for pull requests into main.
+# requests into main from branches without this file.
 on:
   push:
     branches: [refactor]

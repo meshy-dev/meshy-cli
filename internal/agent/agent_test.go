@@ -12,7 +12,8 @@ import (
 
 // The shared case table is the oracle: each case is an agent's environment,
 // captured or read from its shipped code, and the segment the User-Agent
-// must carry. It is the same file as 0.8's tests/fixtures/agent-env-cases.json.
+// must carry. It is a copy of 0.8's tests/fixtures/agent-env-cases.json, on the
+// release/0.8 branch.
 type fixtureCase struct {
 	Name          string            `json:"name"`
 	Platform      string            `json:"platform"`
@@ -70,24 +71,6 @@ func TestDetectSharedCases(t *testing.T) {
 				t.Errorf("override = %q, want %q", d.Override, want)
 			}
 		})
-	}
-}
-
-// While the 0.8 sources sit beside the Go ones, both read one table.
-func TestSharedCasesMatchTheTSCopy(t *testing.T) {
-	ts, err := os.ReadFile("../../tests/fixtures/agent-env-cases.json")
-	if os.IsNotExist(err) {
-		t.Skip("no 0.8 copy in this tree")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	ours, err := os.ReadFile("testdata/agent-env-cases.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(ts, ours) {
-		t.Error("testdata/agent-env-cases.json differs from tests/fixtures/agent-env-cases.json; keep one table")
 	}
 }
 
