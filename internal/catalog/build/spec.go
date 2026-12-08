@@ -33,6 +33,10 @@ type lockFile struct {
 // catalog repeats them exactly as the spec writes them.
 type spec struct {
 	root map[string]any
+	// limited makes budget how many more schema nodes inline may write; it
+	// goes below zero once a build has written too many.
+	limited bool
+	budget  int
 }
 
 func decodeJSON(b []byte) (any, error) {
@@ -225,6 +229,11 @@ func (s *spec) inline(n any) (any, error) {
 }
 
 func (s *spec) inlineSeen(n any, stack []string) (any, error) {
+	if s.limited {
+		if s.budget--; s.budget < 0 {
+			return nil, fmt.Errorf("schemas expand too far")
+		}
+	}
 	switch x := n.(type) {
 	case map[string]any:
 		if r, ok := x["$ref"].(string); ok {

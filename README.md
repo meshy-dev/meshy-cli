@@ -77,7 +77,7 @@ meshy text-to-3d create --prompt "a toy robot" --texture-model meshy-7 --wait -o
 meshy tasks list
 meshy download <task-id> --list
 meshy balance get
-meshy schema                     # the API commands this build has
+meshy schema                     # the API commands this run has
 meshy schema rigging create      # one command's flags, schemas and billing
 ```
 
@@ -93,7 +93,8 @@ does not have yet.
 stdout is the result and nothing else; progress and messages go to stderr.
 Whenever stdout is not a terminal, a command prints its result as one
 `meshy.cli/v2` envelope in JSON (`schema_version`, `command`, `ok`, `result`,
-`error`, `warnings`); a terminal gets a readable view of it. Help (`--help`,
+`error`, `warnings`, and `meta`, which names the API reference the commands
+came from); a terminal gets a readable view of it. Help (`--help`,
 `meshy help …`, a command group run alone such as `meshy auth`) and
 `--version` print plain text, and `tasks stream --format ndjson` prints a
 line per event, as

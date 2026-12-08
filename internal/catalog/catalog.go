@@ -1,7 +1,9 @@
 // Package catalog is the generated description of every API command: what
 // each command sends, its parameters and their JSON Schemas, and what it gets
 // back. cmd/catalog-gen writes catalog.json from spec/openapi.v2.json and
-// overlay/cli.yaml; this package embeds it.
+// overlay/cli.yaml; this package embeds it. A run usually builds its own
+// from the spec the docs site publishes (internal/catalog/live) and falls
+// back to this one.
 //
 // Do not edit catalog.json by hand: change the spec or the overlay and run
 // `go generate ./internal/catalog`.

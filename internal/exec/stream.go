@@ -63,6 +63,9 @@ func (x *Executor) open(ctx context.Context, cred credential.Credential, c Call)
 	req.Header.Set("User-Agent", version.UserAgent())
 	req.Header.Set("Accept", "text/event-stream")
 
+	if x.OnSend != nil {
+		x.OnSend()
+	}
 	resp, err := x.httpClient().Do(req)
 	if err != nil {
 		x.Log.Debug("http", "method", c.Method, "url", target, "error", err)

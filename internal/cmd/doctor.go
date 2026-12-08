@@ -116,8 +116,9 @@ func runDoctor(ctx context.Context, inv *Invocation, checkAPI bool) (any, []outp
 	add(doctorCheck{ID: "cli", Status: checkOK, Detail: fmt.Sprintf("meshy-cli %s on %s/%s (%s)", version.Version, runtime.GOOS, runtime.GOARCH, runtime.Version())})
 	add(configDirCheck(inv))
 
-	r := inv.Auth()
-	site, siteErr := r.Site()
+	// The run's site: the API base and credentials file read its catalog
+	// was chosen for, which --check-api's request goes to as well.
+	site, siteErr := inv.site()()
 	if siteErr != nil {
 		add(doctorCheck{ID: "base_url", Status: checkFail, Detail: errorText(siteErr)})
 		for _, id := range []string{"credential", "key_store"} {
@@ -145,7 +146,7 @@ func runDoctor(ctx context.Context, inv *Invocation, checkAPI bool) (any, []outp
 		}
 		return doctorFailed(siteErr, rep)
 	}
-	oauth := oauthCheck(ctx, r, site.BaseURL)
+	oauth := oauthCheck(ctx, inv.Auth(), site.BaseURL)
 	login = oauth.Status == checkOK
 	add(oauth)
 	balance, warnings, err := balanceCheck(ctx, inv, site)
@@ -462,6 +463,7 @@ func oauthCheck(ctx context.Context, r *auth.Resolver, baseURL string) doctorChe
 // pinned to it, not a new read of the credentials file.
 func balanceCheck(ctx context.Context, inv *Invocation, site *auth.Site) (doctorCheck, []output.Warning, error) {
 	c := doctorCheck{ID: "api"}
+	// Hand-written, like make: the catalog it was built with.
 	cat, err := catalog.Load()
 	if err != nil {
 		return c, nil, err

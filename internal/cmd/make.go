@@ -179,6 +179,8 @@ func newMakeCommand() *cobra.Command {
 			return nil, nil, output.Errorf(output.CodeUsage, "the estimate is %d credits (%s), above --%s %d; nothing was sent",
 				plan.credits, plan.command(), flagMaxCredits, maxCredits)
 		}
+		// make is written for the creates it sends, their local files
+		// included, so it keeps the catalog it was built with.
 		cat, err := catalog.Load()
 		if err != nil {
 			return nil, nil, err

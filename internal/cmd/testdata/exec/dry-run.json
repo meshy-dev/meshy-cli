@@ -28,5 +28,12 @@
       "code": "unknown_value",
       "message": "--texture-model: \"meshy-6\" is not one of the known values (\"meshy-7\", \"meshy-n1\", \"meshy-6-lite\"); sending it anyway"
     }
-  ]
+  ],
+  "meta": {
+    "catalog": {
+      "source": "embedded",
+      "version": "$SPEC_VERSION",
+      "sha256": "$SPEC_SHA256"
+    }
+  }
 }

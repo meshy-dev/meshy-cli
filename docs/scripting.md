@@ -9,9 +9,9 @@ Never parse `pretty`: it is a view that drops fields.
 
 ## The envelope
 
-In `json`, a command prints one envelope with six fixed keys on stdout;
-`pretty` is a view of it for a person, and `--format ndjson` prints it on one
-line (`tasks stream` prints each task event on a line of its own, and the
+In `json`, a command prints one envelope on stdout, with six fixed keys and
+`meta`; `pretty` is a view of it for a person, and `--format ndjson` prints it
+on one line (`tasks stream` prints each task event on a line of its own, and the
 outcome last). Help prints plain text whatever `--format` says: `--help`,
 `meshy help …`, and a command group run alone (`meshy`, `meshy auth`), as
 does `--version`.
@@ -37,7 +37,15 @@ does `--version`.
     }
   },
   "error": null,
-  "warnings": []
+  "warnings": [],
+  "meta": {
+    "catalog": {
+      "source": "remote",
+      "version": "2.0.0",
+      "sha256": "…",
+      "url": "https://docs.meshy.ai/api/v2/openapi.json"
+    }
+  }
 }
 ```
 
@@ -63,6 +71,13 @@ does `--version`.
   `wait` that ends on FAILED is `ok: false`, with the task kept in `result`.
 - `warnings` are `{code, message}` objects, such as `unknown_value` when a flag
   value is not one the CLI knows (it is sent anyway; the API decides).
+- `meta.catalog` names the API reference the run's commands and flags were
+  built from: `source` is `remote`, the one the docs site publishes (`url`
+  says where from), or `embedded`, the one this release was built with;
+  `version` is its `info.version` and `sha256` its digest. The commands can
+  gain flags, and new commands can appear, between two runs of the same
+  release ([API commands](usage.md#api-commands)): set
+  `MESHY_CATALOG=embedded` when a script needs the same ones on every run.
 
 Errors are envelopes too:
 
@@ -83,7 +98,8 @@ Errors are envelopes too:
     "recovery": { "action": "reconcile", "automatic": false, "command": "meshy tasks list" },
     "hint": "…"
   },
-  "warnings": []
+  "warnings": [],
+  "meta": { "catalog": { … } }
 }
 ```
 

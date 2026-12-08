@@ -95,11 +95,16 @@ func runEnv(t *testing.T, env map[string]string, args ...string) run {
 }
 
 // golden compares stdout with testdata/exec/<name>.json, after replacing
-// what changes from run to run: the mock server's address and the config
-// directory.
+// what changes from run to run, or with each spec update: the mock server's
+// address, the config directory and the embedded spec's version and digest.
 func golden(t *testing.T, name string, r run, env map[string]string, srv string) {
 	t.Helper()
 	got := strings.ReplaceAll(r.stdout, srv, "http://api.test")
+	// The embedded spec's name changes with every spec update.
+	if cat, err := catalog.Load(); err == nil {
+		got = strings.ReplaceAll(got, cat.Spec.SHA256, "$SPEC_SHA256")
+		got = strings.ReplaceAll(got, jsonString(cat.Spec.Version), "$SPEC_VERSION")
+	}
 	if dir := env["MESHY_CONFIG_DIR"]; dir != "" {
 		got = strings.ReplaceAll(got, jsonString(dir), "$CONFIG")
 		got = strings.ReplaceAll(got, dir, "$CONFIG")

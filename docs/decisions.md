@@ -1985,3 +1985,96 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   key. For a host app's credential, `MESHY_API_KEY` too, which takes
   precedence over it. The code stays `server` and the exit code 1, as for
   any 403.
+
+## D-103 The API commands follow the spec the docs site publishes, without a release
+
+- The catalog was built from `spec/openapi.v2.json` when the binary was
+  built, so a parameter or operation the API added reached users only with
+  a CLI release. Now every run builds its catalog from the v2 spec the docs
+  site publishes (`https://docs.meshy.ai/api/v2/openapi.json`, or
+  `docs.meshy.cn` on the China site, as the run's profile or
+  `MESHY_REGION` decides; `MESHY_SPEC_URL` replaces it), with the overlay
+  and the builder the binary carries (`build.Runtime`). A spec is read by
+  the code that reads specs today, so no catalog format has to stay
+  readable by older binaries.
+- A run reads its site once, before anything uses it: the catalog is that
+  site's, and the run sends to that site (`meshy doctor` reports and
+  checks it too) with the credential of the same read of the credentials
+  file, so a login another process makes meanwhile, even while the run
+  fetches the spec, cannot give its commands one site and its requests
+  another. The site is read for `--profile` as the command's flags parse
+  it: the raw arguments are read first, and when the flags parse another
+  value (a flag's value was `--profile`), the site and the catalog of that
+  one are taken, from the cache, before a fetch or the help. A flag the
+  catalog does not have yet cannot be known to take a value: its value is
+  read as a flag when it starts with `-`. Given `--profile` that way, the
+  run may take another profile's site, fetch that site's spec and fail
+  with an unknown flag; written `--flag=value`, it is read right. This was
+  chosen over a way of choosing the site that does not depend on the
+  catalog, which would change what existing command lines mean.
+- The spec is cached under the configuration directory
+  (`catalog/<host>-<digest of the URL>.spec`: a header line with the URL,
+  digest, `info.version` and fetch time, then the bytes as fetched),
+  replaced whole; on Windows a read that fails while another run replaces
+  it is tried again. A run reads no network for it: a cache older than six
+  hours is refreshed by a detached child after a run that sent a request
+  to the API, or in which `meshy schema` listed or found commands; a run
+  that did neither (a local command, a dry run, a usage error) starts
+  none. It is tried at most every 15 minutes while it fails. A run that
+  meets a command or flag its catalog lacks (an unknown command, a group's
+  `--help` with one, an unknown flag of a generated command or a group,
+  `meshy schema` of one) fetches once, for up to 5 seconds, and runs again
+  on the new catalog when the spec changed (interrupted meanwhile, it ends
+  as interrupted); within a minute of the last fetch it does not
+  fetch, but runs again on a spec another run cached meanwhile. These
+  limits are kept per configuration directory and are a best effort: runs
+  that start at the same moment may each fetch once.
+- The embedded catalog is used when there is no cache, it does not match
+  its digest, or it does not build; also with `MESHY_CATALOG=embedded`,
+  for runs that must not change (contract tests, pinned agents). With any
+  other value of `MESHY_CATALOG` a command fails with a usage error
+  (`--help` and `--version` still print).
+- The spec decides commands and flags, never where requests go: its
+  `servers` are not read, only `/v2/` operations become commands, the URL
+  and every redirect (followed by the CLI, at most five) must be https
+  without credentials, a query or a fragment; an error names a redirect it
+  refused only without those, and not at all when its `Location` does not
+  parse. A spec over 8 MiB is refused, and `$ref` expansion is bounded.
+  A spec that lacks `tasks get`, `tasks list`, `tasks stream`,
+  `balance get`, `text-to-3d create` or `image-to-3d create` is taken for
+  a publish gone wrong and not used. `tasks stream` takes the parameters
+  its operation gains; any other operation that answers with a stream is
+  left out, since the CLI follows only that one.
+- The build at run time does not stop on what the build at release time
+  stops on, so a person can still decide later: an operation that does not
+  build keeps its built-in command, or is left out when it is new; an
+  overlay entry naming an operation or field the spec no longer has is
+  dropped; an optional parameter that would take a CLI flag's name is left
+  out (one named `help` stops the operation building, as at release time);
+  a new operation in a group of hand-written commands (`auth`, `operations`)
+  is left out, since the CLI would get two groups of one name; a create
+  the overlay says nothing of is taken to spend credits; and a spec
+  without the `x-meshy-*` extensions (the docs site before it publishes
+  them) lends each operation the scopes, paging and streaming of
+  the built-in command with its operationId. The release-time checks that
+  are about publishing (allowed extensions, issue keys in text) are not
+  run. `meshy catalog status` and `--debug` list each such note.
+- Every envelope names the spec its run used under `meta.catalog`
+  (`source` remote or embedded, `version`, `sha256`, and `url` when
+  remote). `meshy catalog status` shows the catalog in use, the cache, the
+  last refresh and its error, and the commands that differ from the
+  built-in ones; `meshy catalog refresh` fetches now.
+- A login asks for the scopes of the catalog of the site it signs in on
+  (`--region`, else the active profile's), so a new operation's scope is
+  granted by signing in again. When those come to more than the 512 bytes
+  the authorization server keeps, it asks for the built-in catalog's and
+  warns (`scopes_not_requested`) of the ones it left out.
+- Still bound to a release: the hand-written commands and what the overlay
+  adds (local files for media fields, billing, waiting and downloads,
+  Creative Lab). `make` and `doctor` send the creates and the balance read
+  they were written for, from the embedded catalog. The spec is not
+  signed; the docs site and https are trusted as the API reference is.
+- Reviewer check: `TestRuntimeRepoSpec` builds the committed spec at run
+  time into exactly the embedded catalog, and without its extensions into
+  the same commands; `internal/cmd/catalog_test.go` runs the CLI against a
+  mock docs site.

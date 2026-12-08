@@ -117,7 +117,7 @@ named after their path: the path after `/v2/` is the command, and the method
 is the verb. `POST` on a collection is `create`, `GET` is `get` or `list`,
 `DELETE` is `delete`. Flags are the request's field names in kebab-case
 (`texture_model` is `--texture-model`). `meshy schema` lists the API commands
-this build has; an endpoint it does not have yet is reached with `meshy api`
+this run has; an endpoint it does not have is reached with `meshy api`
 (below). Creative Lab, which is not part of API v2, has commands of its own.
 
 | Command | API |
@@ -182,6 +182,28 @@ gives each one's full description and JSON Schema. Values the CLI does not
 know yet are still sent: the API decides. A create sends only the flags you
 give, so the API's defaults apply to the rest; `--dry-run` prints the request
 and sends nothing.
+
+The commands and their flags come from the API reference the docs site
+publishes (`https://docs.meshy.ai/api/v2/openapi.json`, or `docs.meshy.cn` on
+the China site), so a flag or command the API added works without upgrading
+the CLI. The CLI keeps a copy under the configuration directory. Without a
+copy, or once it is six hours old, a command that sent a request to the API,
+or `meshy schema`, fetches one in the background, without delaying that
+command. A command, or a flag of an API command, that the copy lacks makes
+the CLI fetch the reference once (for up to 5 seconds, and not within a
+minute of the last fetch) before it says it does not know it. Give such a
+new flag a value that starts with `-` as `--flag=value`: until the copy has
+the flag, the CLI cannot tell that it takes one. When the
+reference cannot be fetched, the CLI uses its copy, and without one the
+reference this release was built with. The hand-written
+commands (`make`, `doctor`, Creative Lab, waiting and downloads) and what the
+CLI adds to the reference (billing, local files) come with a release.
+`meshy catalog status` says which reference the commands come from, when it
+was fetched and what differs from the built-in commands;
+`meshy catalog refresh` fetches it now. `MESHY_CATALOG=embedded` keeps to the
+built-in reference, for a script or an agent that must see the same commands
+on every run; every envelope names the reference its run used under
+`meta.catalog`.
 
 ### Create, wait and read
 
@@ -335,13 +357,15 @@ and the balance (free).
 | `MESHY_API_KEY` | unset: an API key, used ahead of any stored login |
 | `MESHY_REGION` | the stored login's site, else `global`; `cn` is the China site |
 | `MESHY_BASE_URL_V2` | `https://api.meshy.ai/openapi/v2` (`https://api.meshy.cn/openapi/v2` for `cn`) |
-| `MESHY_CONFIG_DIR` | `~/.config/meshy`: credentials, the operations journal, the update check |
+| `MESHY_CONFIG_DIR` | `~/.config/meshy`: credentials, the operations journal, the update check, the copy of the API reference |
 | `MESHY_CREDENTIALS_PATH` | `<MESHY_CONFIG_DIR>/credentials.v2.json` (`credentials.v2.dev.json` for a non-production API base); when set, used for every API base |
 | `MESHY_KEYRING` | unset: the OS key store; `file` keeps the key in a `0600` file |
 | `MESHY_CLI_NO_BROWSER` | unset; any value: `auth login` and `view` never open a browser |
 | `MESHY_CONNECT_TIMEOUT_MS` | `10000` |
 | `MESHY_READ_TIMEOUT_MS` | `120000`, for a whole request, the response body included |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | unset; when set, every request goes through the proxy, as 0.8 does, and this machine (`localhost`, `127.0.0.0/8`, `::1`) is always reached directly |
+| `MESHY_CATALOG` | unset: the API commands follow the reference the docs site publishes; `embedded` keeps to the one this release was built with |
+| `MESHY_SPEC_URL` | `https://docs.meshy.ai/api/v2/openapi.json` (`https://docs.meshy.cn/api/v2/openapi.json` for `cn`); an https URL |
 | `MESHY_CLI_NO_UPDATE_NOTIFIER` | unset; any value turns the update check off |
 | `DSH_MESHY_CREDENTIAL`, `DSH_MESHY_REGION`, `DSH_MESHY_SUBJECT` | set by a host app (see Log in) |
 

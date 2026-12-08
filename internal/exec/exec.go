@@ -41,6 +41,9 @@ type Executor struct {
 	// Base, when set, is where the v2 API base comes from, so that it and
 	// the credential come from one resolver; BaseURL(Getenv) otherwise.
 	Base func() (string, error)
+	// OnSend, when set, is called before each request goes to the API
+	// (send, and the stream of tasks stream).
+	OnSend func()
 
 	client *http.Client
 	// renewed maps the secret of a credential the API rejected with a 401

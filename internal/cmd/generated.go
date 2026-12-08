@@ -45,6 +45,7 @@ var newExecutor = func(inv *Invocation) *exec.Executor {
 		return s.BaseURL, nil
 	}
 	x.Credentials = storedCredentials{inv.Auth(), site}
+	x.OnSend = func() { inv.calledAPI.Store(true) }
 	return x
 }
 
@@ -108,6 +109,10 @@ func asCredential(c *auth.Credential) credential.Credential {
 	}
 }
 
+// generatedAnnotation marks a command generated from the catalog, with its
+// operationId.
+const generatedAnnotation = "meshy.operation"
+
 // apiCommands are the commands generated from the catalog, under their
 // group commands, and tasks wait. Of the commands whose response is a
 // stream, tasks stream follows its events; others would need code of their
@@ -144,6 +149,10 @@ func apiCommands(cat *catalog.Catalog) []*cobra.Command {
 		default:
 			cmd = apiCommand(c, &v2Tasks)
 		}
+		if cmd.Annotations == nil {
+			cmd.Annotations = map[string]string{}
+		}
+		cmd.Annotations[generatedAnnotation] = c.OperationID
 		group(c.Path[:len(c.Path)-1]).AddCommand(cmd)
 	}
 	// tasks wait reads tasks get until a final status; no API operation is
@@ -164,23 +173,7 @@ func apiCommand(c *catalog.Command, src *taskSource) *cobra.Command {
 		Args:  cobra.ExactArgs(len(c.Args)),
 	}
 
-	values := make([]*paramValue, len(c.Params))
-	for i := range c.Params {
-		p := &c.Params[i]
-		v := newParamValue(p.Schema)
-		values[i] = v
-		usage := firstSentence(p.Description)
-		if c.MediaKind(p.Field) != "" {
-			usage += " A local file path works too."
-		}
-		if p.Required {
-			usage += " (required)"
-		}
-		f := cmd.Flags().VarPF(v, p.Name, "", usage)
-		if v.kind == "bool" {
-			f.NoOptDefVal = "true"
-		}
-	}
+	values := addParamFlags(cmd, c)
 	dryRun := cmd.Flags().Bool(flagDryRun, false, "print the request that would be sent, and send nothing")
 	var operationID *string
 	var wait *bool
@@ -198,33 +191,9 @@ func apiCommand(c *catalog.Command, src *taskSource) *cobra.Command {
 	}
 
 	cmd.RunE = RunE(func(ctx context.Context, inv *Invocation, args []string) (any, []output.Warning, error) {
-		req := catalog.Request{Path: map[string]string{}, Query: map[string]any{}, Header: map[string]any{}, Body: map[string]any{}}
-		for i, a := range c.Args {
-			req.Path[a.Field] = args[i]
-		}
-		// A flag for a field inside an object goes after the object's own
-		// flag, so it wins.
-		for _, inside := range []bool{false, true} {
-			for i := range c.Params {
-				p := &c.Params[i]
-				if strings.Contains(p.Field, ".") != inside || !cmd.Flags().Changed(p.Name) {
-					continue
-				}
-				v, err := values[i].value(p.Schema)
-				if err != nil {
-					return nil, nil, output.Errorf(output.CodeUsage, "--%s: %v", p.Name, err)
-				}
-				switch p.In {
-				case catalog.InQuery:
-					req.Query[p.Field] = v
-				case catalog.InHeader:
-					req.Header[p.Field] = v
-				case catalog.InBody:
-					if err := req.SetBody(p.Field, v); err != nil {
-						return nil, nil, output.Errorf(output.CodeUsage, "--%s: %v", p.Name, err)
-					}
-				}
-			}
+		req, err := paramRequest(cmd, c, values, args)
+		if err != nil {
+			return nil, nil, err
 		}
 		o := exec.Options{DryRun: *dryRun, Reconcile: reconcileCommand(inv, src)}
 		if operationID != nil && cmd.Flags().Changed(flagOperationID) {
@@ -288,6 +257,63 @@ func apiCommand(c *catalog.Command, src *taskSource) *cobra.Command {
 		return createAndWait(ctx, inv, x, src, result, warnings, budget, saving)
 	})
 	return cmd
+}
+
+// addParamFlags defines a flag for each of c's parameters and returns what
+// collects each one's values, in c.Params order.
+func addParamFlags(cmd *cobra.Command, c *catalog.Command) []*paramValue {
+	values := make([]*paramValue, len(c.Params))
+	for i := range c.Params {
+		p := &c.Params[i]
+		v := newParamValue(p.Schema)
+		values[i] = v
+		usage := firstSentence(p.Description)
+		if c.MediaKind(p.Field) != "" {
+			usage += " A local file path works too."
+		}
+		if p.Required {
+			usage += " (required)"
+		}
+		f := cmd.Flags().VarPF(v, p.Name, "", usage)
+		if v.kind == "bool" {
+			f.NoOptDefVal = "true"
+		}
+	}
+	return values
+}
+
+// paramRequest is the request of c from its arguments and the parameter
+// flags given (values, from addParamFlags).
+func paramRequest(cmd *cobra.Command, c *catalog.Command, values []*paramValue, args []string) (catalog.Request, error) {
+	req := catalog.Request{Path: map[string]string{}, Query: map[string]any{}, Header: map[string]any{}, Body: map[string]any{}}
+	for i, a := range c.Args {
+		req.Path[a.Field] = args[i]
+	}
+	// A flag for a field inside an object goes after the object's own flag,
+	// so it wins.
+	for _, inside := range []bool{false, true} {
+		for i := range c.Params {
+			p := &c.Params[i]
+			if strings.Contains(p.Field, ".") != inside || !cmd.Flags().Changed(p.Name) {
+				continue
+			}
+			v, err := values[i].value(p.Schema)
+			if err != nil {
+				return req, output.Errorf(output.CodeUsage, "--%s: %v", p.Name, err)
+			}
+			switch p.In {
+			case catalog.InQuery:
+				req.Query[p.Field] = v
+			case catalog.InHeader:
+				req.Header[p.Field] = v
+			case catalog.InBody:
+				if err := req.SetBody(p.Field, v); err != nil {
+					return req, output.Errorf(output.CodeUsage, "--%s: %v", p.Name, err)
+				}
+			}
+		}
+	}
+	return req, nil
 }
 
 // apiHelp is the usage line and long help of an API command.

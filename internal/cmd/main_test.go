@@ -2,10 +2,15 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/meshy-dev/meshy-cli/internal/catalog/live"
+	"github.com/meshy-dev/meshy-cli/internal/config"
 )
 
 // testAsCLI, when set, makes the test binary act as something other than
@@ -18,6 +23,16 @@ const testAsCLI = "MESHY_TEST_AS_CLI"
 const testViewIdle = "MESHY_TEST_VIEW_IDLE"
 
 func TestMain(m *testing.M) {
+	// No test reaches the docs site, starts a background refresh, or reads
+	// or writes a spec cache outside the configuration directory it set.
+	live.Transport = func(func(string) string) http.RoundTripper { return offline{} }
+	startCatalogRefresh = func(string) error { return errors.New("no background refresh in tests") }
+	catalogDir = func(getenv func(string) string) (string, error) {
+		if dir := getenv(config.DirEnv); dir != "" {
+			return dir, nil
+		}
+		return "", errors.New("no MESHY_CONFIG_DIR in this test")
+	}
 	switch os.Getenv(testAsCLI) {
 	case "":
 		os.Exit(m.Run())
@@ -40,4 +55,11 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Minute)
 	}
 	os.Exit(99)
+}
+
+// offline is a transport that never answers: tests run without the network.
+type offline struct{}
+
+func (offline) RoundTrip(r *http.Request) (*http.Response, error) {
+	return nil, fmt.Errorf("%s: no network in tests", r.URL.Host)
 }
