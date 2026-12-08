@@ -106,6 +106,11 @@ meshy text-to-3d create --prompt "a cactus" --texture-model meshy-7 --format jso
   | jq -r .result.submission.task_id
 ```
 
+The API commands and their flags follow the API reference the docs site
+publishes, so a parameter or command the API adds works without upgrading;
+`MESHY_CATALOG=embedded` keeps a script to the ones this release was built
+with, and `meshy catalog status` says which reference a run uses.
+
 Exit codes are stable (`3` auth, `8` timed out, `10` submission unknown, …),
 and a create whose outcome is unknown is never sent again behind your back. The envelope, the
 create, wait and download rules and the exit codes are in
@@ -114,8 +119,8 @@ create, wait and download rules and the exit codes are in
 ## Documentation
 
 - [Using meshy-cli](https://github.com/meshy-dev/meshy-cli/blob/refactor/docs/usage.md):
-  logins, `make`, the commands, downloads, local helpers, environment
-  variables
+  logins, `make`, the commands and where they come from, downloads, local
+  helpers, environment variables
 - [Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/refactor/docs/scripting.md):
   the envelope, create and wait, downloads, exit codes
 - [Upgrading from 0.8](https://github.com/meshy-dev/meshy-cli/blob/refactor/docs/upgrading.md):
