@@ -103,6 +103,7 @@ const (
 const (
 	MediaImage = "image"
 	MediaModel = "model"
+	MediaVideo = "video"
 )
 
 // Media is a body field that refers to a media file by URL. On the command
@@ -111,7 +112,7 @@ type Media struct {
 	// Field is the body field's wire name. A field whose schema is an array
 	// takes one reference per item.
 	Field string `json:"field"`
-	// Kind is MediaImage or MediaModel.
+	// Kind is MediaImage, MediaModel or MediaVideo.
 	Kind string `json:"kind"`
 }
 

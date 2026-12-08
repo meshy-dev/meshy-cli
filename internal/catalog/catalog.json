@@ -3856,6 +3856,12 @@
       ],
       "billing": "may-charge",
       "hint": "Makes a clip from a video of a person moving. Costs 5 credits per second of video, rounded, refunded if the task fails. To play it on a biped rig, pass this task's id as --motion-task-id to animations create.",
+      "media": [
+        {
+          "field": "video_url",
+          "kind": "video"
+        }
+      ],
       "response": {
         "status": 202,
         "kind": "object",

@@ -296,7 +296,7 @@ func TestBuildRejects(t *testing.T) {
 		{name: "billing on a read", overlay: fixtureOverlay + "  getWidget:\n    billing: none\n", want: "billing is for creates (POST), not GET"},
 		{name: "media field not in the body", overlay: strings.Replace(fixtureOverlay, "{model_url: model}", "{model_url: model, metadata: image}", 1), want: "media field metadata is not a body field"},
 		{name: "media field not a string", overlay: strings.Replace(fixtureOverlay, "{model_url: model}", "{count: image}", 1), want: "media field count is neither a string nor a list of strings"},
-		{name: "unknown media kind", overlay: strings.Replace(fixtureOverlay, "{model_url: model}", "{model_url: video}", 1), want: `has kind "video"`},
+		{name: "unknown media kind", overlay: strings.Replace(fixtureOverlay, "{model_url: model}", "{model_url: audio}", 1), want: `has kind "audio"`},
 		{name: "unknown overlay key", overlay: fixtureOverlay + "aliases: {}\n", want: "field aliases not found"},
 		{name: "per-command flag key", overlay: strings.Replace(fixtureOverlay, "  - name: format\n", "  - name: format\n    on: [\"*.create\"]\n", 1), want: "field on not found"},
 	}

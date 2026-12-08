@@ -316,6 +316,26 @@ func TestDryRunNamesTheLocalFile(t *testing.T) {
 	}
 }
 
+// F5: a local video for video-to-motion is sent inline, as a local model
+// is, and a path with no file is refused before anything is sent.
+func TestLocalVideo(t *testing.T) {
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) { t.Error("request sent") })
+	clip := filepath.Join(t.TempDir(), "clip 1.mp4")
+	mp4 := []byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom")
+	os.WriteFile(clip, mp4, 0o644)
+	r := runEnv(t, a.env(t), "video-to-motion", "create", "--video-url", clip, "--dry-run", "--format", "json")
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.stdout)
+	}
+	if got, want := field(r.envelope(t), "result.request.body.video_url"), "data:video/mp4;base64,<"+strconv.Itoa(len(mp4))+" bytes of "+clip+">"; got != want {
+		t.Errorf("video_url = %v, want %s", got, want)
+	}
+	r = runEnv(t, a.env(t), "video-to-motion", "create", "--video-url", filepath.Join(t.TempDir(), "gone.mp4"), "--format", "json")
+	if r.code != 2 || !strings.Contains(r.stdout, "--video-url: no file") {
+		t.Errorf("a missing video: exit %d\n%s", r.code, r.stdout)
+	}
+}
+
 func TestDownloadCommand(t *testing.T) {
 	h := newFileHost(t)
 	task := h.task("SUCCEEDED", "image-to-3d", modelOutput)
