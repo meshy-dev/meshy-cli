@@ -598,7 +598,8 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 			// "no such task" to a caller that might create it again.
 			base, _ := x.BaseURL()
 			e.Message += fmt.Sprintf(" (task %s was created on %s and keeps running under the account this command started with)", id, base)
-			e.Hint = loginChangedHint(id, base, cmp.Or(inv.Globals.Profile, inv.storedProfile()), wait)
+			stored, kind := inv.storedProfile()
+			e.Hint = loginChangedHint(id, base, cmp.Or(inv.Globals.Profile, stored), kind, wait)
 			next = nil
 		}
 		if next != nil {
@@ -626,17 +627,22 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 // loginChangedHint is the hint for task id, created on base as the login
 // profile held when the run started, which another login has since removed
 // or replaced. wait, the command that waits for the task, names profile,
-// which no longer holds that login. The hint signs that account in on base
-// under a profile of its own, by the region of a production site (a login
-// without --region goes to the active profile's site) or with
-// MESHY_BASE_URL_V2 still pointing at another site, and waits with that
-// profile: <name> stands for it, so neither is a command to run as it is.
-// Signing it in under profile again would replace the login another
-// process stored there.
-func loginChangedHint(id, base, profile, wait string) string {
-	login := "meshy auth login --profile <name>"
+// which no longer holds that login. The hint says what another profile needs
+// to read the task: that account, on base, under a profile of its own, with
+// the kind of credential the run used (kind: the Creative Lab API refuses a
+// login's token). Its login example stores an API key or signs in by the
+// browser to match, by the region of a production site (a login without
+// --region goes to the active profile's site) or with MESHY_BASE_URL_V2
+// still pointing at another site; it waits with that profile. <name> stands
+// for it, so neither is a command to run as it is. Signing it in under
+// profile again would replace the login another process stored there.
+func loginChangedHint(id, base, profile string, kind auth.Kind, wait string) string {
+	with, login := "a sign-in through the browser", "meshy auth login --profile <name>"
+	if kind == auth.KindAPIKey {
+		with, login = "its API key", "meshy auth login --with-key <msy_...> --profile <name>"
+	}
 	if auth.IsNonProdBaseURL(base) {
-		login = "with " + auth.BaseURLEnv + " still set to it, " + login
+		login = "with " + auth.BaseURLEnv + " still set to that API base, " + login
 	} else {
 		login += " --region " + string(cmp.Or(auth.RegionOf(base), auth.RegionGlobal))
 	}
@@ -646,7 +652,8 @@ func loginChangedHint(id, base, profile, wait string) string {
 		wait = strings.TrimSuffix(wait, old) + " --profile <name>"
 	}
 	return fmt.Sprintf("Task %s belongs to the account this command started with, on %s, and profile '%s' no longer holds that login. "+
-		"Sign that account in there under a profile of its own (%s), then run: %s", id, base, profile, login, wait)
+		"To wait for it, sign that account in on that site, under a profile of its own, with the kind of credential this command used, %s (%s), then run: %s",
+		id, base, profile, with, login, wait)
 }
 
 // rerunsCreate reports whether e's recovery, after a create was accepted,

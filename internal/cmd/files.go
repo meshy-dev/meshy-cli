@@ -209,7 +209,8 @@ func nextWith(inv *Invocation, src *taskSource, id string, save *saveFiles) *nex
 // the run has resolved its credential.
 func credentialFlags(inv *Invocation) []string {
 	var flags []string
-	if p := cmp.Or(inv.Globals.Profile, inv.storedProfile()); p != "" {
+	stored, _ := inv.storedProfile()
+	if p := cmp.Or(inv.Globals.Profile, stored); p != "" {
 		flags = append(flags, "--profile", files.ShellWord(p))
 	}
 	if inv.Globals.APIKeyFile != "" {

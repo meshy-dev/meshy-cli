@@ -43,17 +43,18 @@ func (inv *Invocation) site() func() (*auth.Site, error) {
 }
 
 // storedProfile is the stored profile this run's credentials come from
-// (auth.Site.Profile): "" before the run resolved a credential, or when it
-// did not come from a stored profile.
-func (inv *Invocation) storedProfile() string {
+// (auth.Site.Profile) and the kind of credential it held (auth.Site.Kind):
+// "" before the run resolved a credential, or when it did not come from a
+// stored profile.
+func (inv *Invocation) storedProfile() (string, auth.Kind) {
 	if inv.runSite == nil {
-		return ""
+		return "", ""
 	}
 	s, err := inv.runSite()
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	return s.Profile()
+	return s.Profile(), s.Kind()
 }
 
 // configureResolver adjusts the resolver of a run; tests replace it.

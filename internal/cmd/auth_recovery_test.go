@@ -301,11 +301,13 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 	const baseMark = "<base>" // the run's API base, known once the server is up
 	sameWait := recoveryOf{exit: 3, hint: "Run: " + wait + "  (running the create again could create another task)", action: "wait", command: wait}
 	// The run's profile no longer holds the login: the hint signs that
-	// account in on the run's site under a profile of its own and waits
-	// with it, <name> standing for it.
+	// account in on the run's site, under a profile of its own and by the
+	// browser as the run's login was, and waits with it, <name> standing
+	// for it.
 	belongs := "Task " + taskID + " belongs to the account this command started with, on " + baseMark +
-		", and profile 'work' no longer holds that login. Sign that account in there under a profile of its own " +
-		"(with MESHY_BASE_URL_V2 still set to it, meshy auth login --profile <name>), then run: meshy tasks wait " + taskID + " --profile <name>"
+		", and profile 'work' no longer holds that login. To wait for it, sign that account in on that site, under a profile of its own, " +
+		"with the kind of credential this command used, a sign-in through the browser " +
+		"(with MESHY_BASE_URL_V2 still set to that API base, meshy auth login --profile <name>), then run: meshy tasks wait " + taskID + " --profile <name>"
 	cases := map[string]struct {
 		was, user string // the user id of the run's login and of the new one
 		// otherActive also makes another profile active; active runs
