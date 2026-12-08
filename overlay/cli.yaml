@@ -73,7 +73,7 @@ response_scopes:
 #     --help and meshy schema. It names no type, value list or limit; the
 #     flag descriptions from the spec carry those.
 #   media: body fields that refer to a media file, with what the file holds
-#     (image or model). Besides a URL or a data URI, such a flag takes a
+#     (image, model or video). Besides a URL or a data URI, such a flag takes a
 #     local file path, which the CLI sends inline as a data URI.
 #   exclusive: groups of fields of which a request may send at most one. Only
 #     groups the API reference says it refuses whatever else the request
@@ -239,3 +239,4 @@ operations:
       Makes a clip from a video of a person moving. Costs 5 credits per second
       of video, rounded, refunded if the task fails. To play it on a biped rig,
       pass this task's id as --motion-task-id to animations create.
+    media: {video_url: video}

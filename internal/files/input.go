@@ -18,9 +18,10 @@ import (
 
 // MaxInlineBytes bounds a local file the CLI reads to send inline. It is
 // not an API limit: the API's own limits, in each media flag's description,
-// are all below it, and the API enforces them. It only keeps the CLI from
+// are all at or below it (the largest, a video for video-to-motion, is
+// 200,000,000 bytes), and the API enforces them. It only keeps the CLI from
 // reading a file far larger than any request the API takes.
-const MaxInlineBytes = 128 << 20
+const MaxInlineBytes = 200 << 20
 
 var urlScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 
@@ -129,11 +130,29 @@ var modelTypes = map[string]string{
 	"usdz": "model/vnd.usdz+zip",
 }
 
+// videoTypes are the media types of video files the CLI names by their
+// extension when their content does not say: a QuickTime file, mostly.
+var videoTypes = map[string]string{
+	"mp4": "video/mp4",
+	"mov": "video/quicktime",
+	"avi": "video/x-msvideo",
+}
+
 // mediaType is the type a data URI of the file declares. An image is known
 // by its content, and one the CLI cannot recognize is refused, since it
-// could only be sent with a type that is not an image. Any model file is
-// sent; the API says which formats it takes inline.
+// could only be sent with a type that is not an image. Any model or video
+// file is sent; the API says which formats it takes inline, and takes a
+// video it is not told the type of as application/octet-stream.
 func mediaType(kind, path string, head []byte) (string, error) {
+	if kind == catalog.MediaVideo {
+		if t := http.DetectContentType(head); strings.HasPrefix(t, "video/") {
+			return t, nil
+		}
+		if t, ok := videoTypes[extOf(path)]; ok {
+			return t, nil
+		}
+		return "application/octet-stream", nil
+	}
 	if kind == catalog.MediaImage {
 		t := http.DetectContentType(head)
 		if !strings.HasPrefix(t, "image/") {

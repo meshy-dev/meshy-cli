@@ -47,8 +47,9 @@ var mediaCommand = &catalog.Command{
 		{Name: "image-url", Field: "image_url", In: catalog.InBody},
 		{Name: "image-urls", Field: "image_urls", In: catalog.InBody},
 		{Name: "model-url", Field: "model_url", In: catalog.InBody},
+		{Name: "video-url", Field: "video_url", In: catalog.InBody},
 	},
-	Media: []catalog.Media{{Field: "image_url", Kind: catalog.MediaImage}, {Field: "image_urls", Kind: catalog.MediaImage}, {Field: "model_url", Kind: catalog.MediaModel}},
+	Media: []catalog.Media{{Field: "image_url", Kind: catalog.MediaImage}, {Field: "image_urls", Kind: catalog.MediaImage}, {Field: "model_url", Kind: catalog.MediaModel}, {Field: "video_url", Kind: catalog.MediaVideo}},
 }
 
 func TestInlineMedia(t *testing.T) {
@@ -57,6 +58,13 @@ func TestInlineMedia(t *testing.T) {
 	glb := append([]byte("glTF"), 2, 0, 0, 0)
 	glbPath := write(t, "car.glb", glb)
 	objPath := write(t, "car.obj", []byte("v 0 0 0\n"))
+	// An MP4 starts with an ftyp box naming an mp4 brand; a QuickTime file's
+	// names qt, which its content alone does not tell as a video.
+	mp4 := []byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom")
+	mp4Path := write(t, "clip", mp4)
+	mov := []byte("\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00qt  ")
+	movPath := write(t, "clip.mov", mov)
+	mkvPath := write(t, "clip.mkv", []byte("some video"))
 
 	cases := map[string]struct {
 		body map[string]any
@@ -70,6 +78,12 @@ func TestInlineMedia(t *testing.T) {
 			map[string]any{"model_url": "data:model/gltf-binary;base64," + base64.StdEncoding.EncodeToString(glb)}},
 		"another model by its extension; the API decides": {map[string]any{"model_url": objPath},
 			map[string]any{"model_url": "data:model/obj;base64," + base64.StdEncoding.EncodeToString([]byte("v 0 0 0\n"))}},
+		"an MP4 known by its content": {map[string]any{"video_url": mp4Path},
+			map[string]any{"video_url": "data:video/mp4;base64," + base64.StdEncoding.EncodeToString(mp4)}},
+		"a QuickTime file by its extension": {map[string]any{"video_url": movPath},
+			map[string]any{"video_url": "data:video/quicktime;base64," + base64.StdEncoding.EncodeToString(mov)}},
+		"a video the CLI cannot name, as the API takes one": {map[string]any{"video_url": mkvPath},
+			map[string]any{"video_url": "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString([]byte("some video"))}},
 		"URLs and data URIs as typed": {map[string]any{"image_url": "HTTPS://h.test/a.png?x=1", "model_url": "data:model/gltf-binary;base64,Z2xURg=="},
 			map[string]any{"image_url": "HTTPS://h.test/a.png?x=1", "model_url": "data:model/gltf-binary;base64,Z2xURg=="}},
 		"a value that is not a string": {map[string]any{"image_url": 7.0},
@@ -100,6 +114,28 @@ func TestInlineMediaDryRunNamesTheFile(t *testing.T) {
 	}
 }
 
+// The API takes a video of up to 200,000,000 bytes inline; the CLI reads
+// one that size rather than refusing it as too large.
+func TestInlineMediaTakesAVideoTheAPITakes(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "long.mp4")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Write([]byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"))
+	if err := f.Truncate(200_000_000); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	body := map[string]any{"video_url": p}
+	if err := InlineMedia(mediaCommand, body, true); err != nil {
+		t.Fatal(err)
+	}
+	if want := "data:video/mp4;base64,<200000000 bytes of " + p + ">"; body["video_url"] != want {
+		t.Errorf("video_url = %q, want %q", body["video_url"], want)
+	}
+}
+
 func TestInlineMediaRefuses(t *testing.T) {
 	dir := t.TempDir()
 	text := write(t, "notes.png", []byte("not an image at all"))
@@ -108,7 +144,8 @@ func TestInlineMediaRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Truncate(MaxInlineBytes + 1); err != nil {
+	// 200 MiB and one byte: one byte more than the CLI reads.
+	if err := f.Truncate(209_715_201); err != nil {
 		t.Fatal(err)
 	}
 	f.Close()
@@ -122,7 +159,7 @@ func TestInlineMediaRefuses(t *testing.T) {
 		"a URL scheme the API does not fetch":    {map[string]any{"image_url": "ftp://h.test/a.png"}, "a ftp: URL cannot be sent"},
 		"a directory":                            {map[string]any{"model_url": dir}, "is not a regular file"},
 		"an image field given something else":    {map[string]any{"image_url": text}, "is not an image the CLI recognizes"},
-		"a file larger than any inline request":  {map[string]any{"model_url": big}, "more than the CLI sends inline"},
+		"a file larger than any inline request":  {map[string]any{"model_url": big}, "more than the CLI sends inline (209715200)"},
 		"the item of a list, named by its place": {map[string]any{"image_urls": []any{"https://h.test/a.png", text}}, "--image-urls (item 2):"},
 	}
 	for name, c := range cases {

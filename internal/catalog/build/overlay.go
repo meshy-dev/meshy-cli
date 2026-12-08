@@ -54,7 +54,7 @@ type operationOverlay struct {
 	// the rest of the overlay, it names no type, value list or limit.
 	Hint string `yaml:"hint"`
 	// Media maps body fields that refer to a media file to what the file
-	// holds: catalog.MediaImage or catalog.MediaModel.
+	// holds: catalog.MediaImage, catalog.MediaModel or catalog.MediaVideo.
 	Media map[string]string `yaml:"media"`
 }
 
@@ -189,8 +189,8 @@ func applyMedia(c *catalog.Command, media map[string]string) []string {
 			problems = append(problems, fmt.Sprintf("overlay %s: media field %s is not a body field of %s", c.OperationID, field, c.Name()))
 		case !stringOrStrings(p.Schema):
 			problems = append(problems, fmt.Sprintf("overlay %s: media field %s is neither a string nor a list of strings", c.OperationID, field))
-		case kind != catalog.MediaImage && kind != catalog.MediaModel:
-			problems = append(problems, fmt.Sprintf("overlay %s: media field %s has kind %q, not %s or %s", c.OperationID, field, kind, catalog.MediaImage, catalog.MediaModel))
+		case kind != catalog.MediaImage && kind != catalog.MediaModel && kind != catalog.MediaVideo:
+			problems = append(problems, fmt.Sprintf("overlay %s: media field %s has kind %q, not %s, %s or %s", c.OperationID, field, kind, catalog.MediaImage, catalog.MediaModel, catalog.MediaVideo))
 		default:
 			c.Media = append(c.Media, catalog.Media{Field: field, Kind: kind})
 		}
