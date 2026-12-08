@@ -132,21 +132,27 @@ when there is one; `error.hint` says the same for a person.
   record, not a server-side idempotency key.
 - **Once the API has accepted a task**, its id is in
   `result.submission.task_id` (of a create or `make`), whatever fails
-  afterwards: a failure after the create never reads as "no task was
-  created". That id is the field to rely on. For what to do next, follow
+  afterwards: a failure after the create never reads as "no task was created".
+  That id is the field to rely on. For what to do next, follow
   `error.recovery` when it is there (its `action`, and its `command` when it
   has one), otherwise `error.hint` when there is one; a task that ended
-  `FAILED` or `CANCELED` has neither. A recovery that
-  would otherwise retry the create waits for the task instead
-  (`retryable: false`). The other fields depend on where the command stopped,
-  and may be missing or `null`. `result.next`, for one, is there only while
-  the task may still be running, and not even then when the stored login was
+  `FAILED` or `CANCELED` has neither. A recovery that would otherwise retry
+  the create waits for the task instead (`retryable: false`). Every command
+  the CLI prints to pick a task up (`result.next`, a `wait` or `list`
+  recovery, saving its files again) names the stored profile the run used with
+  `--profile`, also when it was the active one, since another may be active by
+  the time it runs. The other fields depend on where the command stopped, and
+  may be missing or `null`. `result.next`, for one, is there only while the
+  task may still be running, and not even then when the stored login was
   removed or replaced while the command ran and another run may not use the
   same account, profile and API base (its commands could read the task as
-  another account; the hint says which account and API base the task belongs
-  to). If the journal cannot be updated after the API accepted the
-  task, the error is `local_io`, and its hint has the
-  `meshy operations resolve` command to run once the journal is writable.
+  another account). The hint then names the account and API base the task
+  belongs to: sign that account in there under a profile of its own, with the
+  kind of credential the command used (an API key or a sign-in), and wait with
+  that profile; its command carries `<name>` for the profile, so it does not
+  run as it is. If the journal cannot be updated after the API accepted the
+  task, the error is `local_io`, and its hint has the `meshy operations
+  resolve` command to run once the journal is writable.
 - **`tasks wait --timeout N`** polls with a deadline (default 600 seconds;
   `0` reads once) that also bounds each read: a response after the deadline is
   a timeout (exit 8), never a late success. Between reads it waits as long as

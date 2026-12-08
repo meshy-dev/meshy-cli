@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -29,6 +30,31 @@ func (inv *Invocation) Auth() *auth.Resolver {
 		configureResolver(inv.auth)
 	}
 	return inv.auth
+}
+
+// site is the API base of this run and the read of the credentials file
+// that chose it (auth.Site), made on the first call. The executors
+// newExecutor builds for the run share it.
+func (inv *Invocation) site() func() (*auth.Site, error) {
+	if inv.runSite == nil {
+		inv.runSite = sync.OnceValues(inv.Auth().Site)
+	}
+	return inv.runSite
+}
+
+// storedProfile is the stored profile this run's credentials come from
+// (auth.Site.Profile) and the kind of credential it held (auth.Site.Kind):
+// "" before the run resolved a credential, or when it did not come from a
+// stored profile.
+func (inv *Invocation) storedProfile() (string, auth.Kind) {
+	if inv.runSite == nil {
+		return "", ""
+	}
+	s, err := inv.runSite()
+	if err != nil {
+		return "", ""
+	}
+	return s.Profile(), s.Kind()
 }
 
 // configureResolver adjusts the resolver of a run; tests replace it.
