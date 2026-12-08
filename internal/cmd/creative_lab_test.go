@@ -444,17 +444,16 @@ func TestCreativeLabRecoveryKeepsTheCredential(t *testing.T) {
 }
 
 // The Creative Lab API refuses a login's token (403 scope_not_granted: only
-// the v2 API honors its permissions). The error says to use an API key on
-// the same site, with a use_api_key recovery: in MESHY_API_KEY, without
-// --profile (refused next to it), or saved under a profile of its own and
-// passed instead; for a host app's token, MESHY_API_KEY, which a saved key
-// would not override. Other 403s keep their plain error.
+// the v2 API honors its permissions). The error says to run the command
+// again with an API key in MESHY_API_KEY on the same site, without --profile
+// (refused next to it), with a use_api_key recovery; for a host app's
+// token, MESHY_API_KEY, which takes precedence over it. Other 403s keep
+// their plain error.
 func TestCreativeLabRefusesALoginAndSaysToUseAKey(t *testing.T) {
 	const (
 		refused = `{"message":"This credential is limited to some permissions, which only API v2 (/openapi/v2) honors","code":"scope_not_granted"}`
 		banned  = `{"message":"Account is banned"}`
-		site    = "The Creative Lab API takes an API key, not a sign-in. With MESHY_BASE_URL_V2 still set to this API base, either run the command again with MESHY_API_KEY=<msy_...> set"
-		saved   = "; or save the key under a profile of its own (meshy auth login --with-key <msy_...> --profile <name>) and run the command with --profile <name>"
+		site    = "The Creative Lab API takes an API key, not a sign-in: run the command again with MESHY_API_KEY=<msy_...> set, keeping MESHY_BASE_URL_V2 set to this API base"
 		hostKey = "The Creative Lab API takes an API key, not a sign-in: run the command again with MESHY_API_KEY=<msy_...> set, which takes precedence over the host app's credential."
 	)
 	login := func(e authEnv) { oauthLogin(t.Context(), t, e, "default", "login-1", "user-1") }
@@ -465,10 +464,10 @@ func TestCreativeLabRefusesALoginAndSaysToUseAKey(t *testing.T) {
 		body string // the 403's body; "" is refused
 		hint string
 	}{
-		"a stored login":                 {env: login, args: create, hint: site + saved + "."},
-		"a stored login under --profile": {env: login, args: append(slices.Clone(create), "--profile", "default"), hint: site + ", without --profile" + saved + " instead of --profile default."},
-		"a stored login, a stage's get":  {env: login, args: []string{"creative-lab", "figure", "prototype", "get", clTaskID}, hint: site + saved + "."},
-		"a stored login, a stage's wait": {env: login, args: []string{"creative-lab", "figure", "prototype", "wait", clTaskID}, hint: site + saved + "."},
+		"a stored login":                 {env: login, args: create, hint: site + "."},
+		"a stored login under --profile": {env: login, args: append(slices.Clone(create), "--profile", "default"), hint: site + ", without --profile."},
+		"a stored login, a stage's get":  {env: login, args: []string{"creative-lab", "figure", "prototype", "get", clTaskID}, hint: site + "."},
+		"a stored login, a stage's wait": {env: login, args: []string{"creative-lab", "figure", "prototype", "wait", clTaskID}, hint: site + "."},
 		"a host app's login":             {env: func(e authEnv) { e["DSH_MESHY_CREDENTIAL"] = "aaa.bbb.ccc" }, args: create, hint: hostKey},
 		"a stored login, another 403":    {env: login, args: create, body: banned},
 		"an API key":                     {env: func(e authEnv) { e["MESHY_API_KEY"] = "msy_test_key" }, args: create},
@@ -510,9 +509,9 @@ func TestCreativeLabRefusesALoginAndSaysToUseAKey(t *testing.T) {
 	}
 }
 
-// Either way the Creative Lab refusal of a login names works on the same
-// site: the key in MESHY_API_KEY with the command run without --profile,
-// or the key saved under a profile of its own and passed instead.
+// The Creative Lab refusal of a login works as written on the same site:
+// the key in MESHY_API_KEY, the command run without --profile. The stored
+// login and the active profile stay as they were.
 func TestCreativeLabKeyHintWorksAsWritten(t *testing.T) {
 	const key = "msy_creative_lab_key"
 	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
@@ -536,14 +535,7 @@ func TestCreativeLabKeyHintWorksAsWritten(t *testing.T) {
 	if r, env := withKey.run(t, get...); r.code != 0 {
 		t.Errorf("MESHY_API_KEY, without --profile: exit %d, error %v", r.code, field(env, "error"))
 	}
-	if r, env := e.run(t, "auth", "login", "--with-key", key, "--profile", "clkey"); r.code != 0 {
-		t.Fatalf("auth login --with-key --profile clkey: exit %d, error %v", r.code, field(env, "error"))
-	}
-	if r, env := e.run(t, append(slices.Clone(get), "--profile", "clkey")...); r.code != 0 {
-		t.Errorf("--profile clkey: exit %d, error %v", r.code, field(env, "error"))
-	}
-	// The login is still there, under its own profile.
-	if r, env := e.run(t, "auth", "status", "--profile", "work"); r.code != 0 || field(env, "result.kind") != "oauth" {
-		t.Errorf("auth status --profile work: exit %d, result %v", r.code, field(env, "result"))
+	if r, env := e.run(t, "auth", "status"); r.code != 0 || field(env, "result.profile") != "work" || field(env, "result.kind") != "oauth" {
+		t.Errorf("auth status: exit %d, result %v; want the login, still active", r.code, field(env, "result"))
 	}
 }

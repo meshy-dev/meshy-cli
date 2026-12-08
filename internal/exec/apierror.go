@@ -125,35 +125,32 @@ func (x *Executor) ResponseError(c Call, resp *Response, cred credential.Credent
 }
 
 // creativeLabKeyHint is what a Creative Lab refusal of a login (cred) tells
-// the caller: run the command again with an API key, on the same site base
-// ("" when not known). MESHY_API_KEY wins over every other credential, but
-// --profile next to it is refused, and without --profile the site follows
-// the active profile unless MESHY_REGION or MESHY_BASE_URL_V2 says; a key
-// saved without --profile would replace the login in the default profile,
-// and auth login --with-key goes to the active profile's site without
-// --region. A host app's credential takes no --profile and keeps its site.
+// the caller: run the command again with an API key in MESHY_API_KEY, on
+// the same site base ("" when not known). MESHY_API_KEY wins over every
+// other credential, but --profile next to it is refused, and without
+// --profile the site follows the active profile unless MESHY_REGION or
+// MESHY_BASE_URL_V2 says. It holds for that run alone: a key saved under a
+// profile (auth login --with-key) would also make that profile the active
+// one, which commands run without --profile would then use. A host app's
+// credential takes no --profile and keeps its site.
 func creativeLabKeyHint(cred credential.Credential, base, profile string) string {
-	const lead = "The Creative Lab API takes an API key, not a sign-in"
+	const lead = "The Creative Lab API takes an API key, not a sign-in: run the command again with " + credential.APIKeyEnv + "=<msy_...>"
 	switch {
 	case cred.Source == credential.SourceHost:
-		return lead + ": run the command again with " + credential.APIKeyEnv + "=<msy_...> set, which takes precedence over the host app's credential."
+		return lead + " set, which takes precedence over the host app's credential."
 	case base == "":
-		return lead + ": run the command again with one on the same site, in " + credential.APIKeyEnv +
-			" or saved under a profile of its own with meshy auth login --with-key."
+		return lead + " set, on the same site."
 	}
-	env, login, either := credential.APIKeyEnv+"=<msy_...>", "meshy auth login --with-key <msy_...> --profile <name>", ". Either"
+	hint := lead + " set"
 	if region := regionOf(base); region != "" {
-		env += " and " + RegionEnv + "=" + region
-		login += " --region " + region
+		hint = lead + " and " + RegionEnv + "=" + region + " set"
 	} else {
-		either = ". With " + BaseURLEnv + " still set to this API base, either"
+		hint += ", keeping " + BaseURLEnv + " set to this API base"
 	}
-	without, instead := "", ""
 	if profile != "" {
-		without, instead = ", without --profile", " instead of --profile "+profile
+		hint += ", without --profile"
 	}
-	return lead + either + " run the command again with " + env + " set" + without +
-		"; or save the key under a profile of its own (" + login + ") and run the command with --profile <name>" + instead + "."
+	return hint + "."
 }
 
 // regionOf is the region whose site base is, or "" for another API base.

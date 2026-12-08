@@ -361,8 +361,9 @@ var ErrRefreshNotStored = errors.New("the result of a refresh could not be store
 // ErrLegacyNotRemoved is in the chain of the error for a refresh whose
 // result was written to the v2 credentials file, moving the login there from
 // the file a release before 0.8 wrote, when that file could not be deleted
-// afterwards. Nothing has to be signed in again for it: the old file is
-// deleted by hand.
+// afterwards. The old file is deleted by hand; the login needs nothing else,
+// unless what was written is its mark as needing a new login (invalid_grant),
+// which a login then replaces.
 var ErrLegacyNotRemoved = errors.New("the credentials file of a release before 0.8 could not be deleted")
 
 // legacyLeftHint is the hint of a pre-0.8 credentials file left behind next

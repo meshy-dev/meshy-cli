@@ -1972,11 +1972,12 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
 - That refusal (a 403 with code `scope_not_granted` from a `/creative-lab/`
   path to an OAuth credential) now has the `use_api_key` recovery and a
   hint; other 403s there (a banned account, a moderated image) keep their
-  plain error. The hint keeps to the run's site: `MESHY_API_KEY` with
-  `MESHY_REGION` set to the site's region, the command run without
-  `--profile` (which `MESHY_API_KEY` refuses), or a key saved under a
-  profile of its own with `--region` and passed instead (a key saved
-  without `--profile` would replace the login in the default profile); on
-  another API base, `MESHY_BASE_URL_V2` stays set. For a host app's
-  credential, `MESHY_API_KEY`, which a saved key would not override. The
-  code stays `server` and the exit code 1, as for any 403.
+  plain error. The hint says to run the command again with `MESHY_API_KEY`,
+  on the run's site: with `MESHY_REGION` set to the site's region, or on
+  another API base with `MESHY_BASE_URL_V2` still set, and without
+  `--profile`, which `MESHY_API_KEY` refuses. It names no saved key: `meshy
+  auth login --with-key` would also make that profile the active one, and
+  the login's other commands run without `--profile` would then use the
+  key. For a host app's credential, `MESHY_API_KEY` too, which takes
+  precedence over it. The code stays `server` and the exit code 1, as for
+  any 403.
