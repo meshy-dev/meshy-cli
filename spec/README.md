@@ -26,14 +26,17 @@ Refresh the copy before a release, so the fallback is the spec of the day.
 Never edit `openapi.v2.json` by hand.
 
 ```sh
-curl -fsSL https://docs.meshy.ai/api/v2/openapi.json -o spec/openapi.v2.json
-jq -n --arg v "$(jq -r .info.version spec/openapi.v2.json)" \
-  --arg h "$(shasum -a 256 spec/openapi.v2.json | cut -d' ' -f1)" \
-  '{sha256: $h, sources: {published: "https://docs.meshy.ai/api/v2/openapi.json"}, version: $v}' \
-  > spec/lock.json
-go generate ./internal/catalog
-go test ./...
+curl -fsSL https://docs.meshy.ai/api/v2/openapi.json -o spec/openapi.v2.json &&
+  jq -n --arg v "$(jq -r .info.version spec/openapi.v2.json)" \
+    --arg h "$(shasum -a 256 spec/openapi.v2.json | cut -d' ' -f1)" \
+    '{sha256: $h, sources: {published: "https://docs.meshy.ai/api/v2/openapi.json"}, version: $v}' \
+    > spec/lock.json &&
+  go generate ./internal/catalog &&
+  go test ./...
 ```
+
+Each step runs only when the one before it worked. After a failed download,
+`git checkout spec/` puts the committed copy back.
 
 `go generate` refuses the spec when a create has no `billing` in
 `overlay/cli.yaml`: add one for each new create, with a hint taken from the

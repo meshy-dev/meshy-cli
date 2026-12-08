@@ -963,7 +963,7 @@
         ]
       ],
       "billing": "may-charge",
-      "hint": "Reshapes an untextured model, all over or around --selection-face-indices: pass the model's task id as --input-task-id. A model file that is not watertight needs print repair create first; then pass that task's id. The result is a new mesh whose faces are numbered anew, so pick faces again before editing it once more.",
+      "hint": "Reshapes an untextured model, all over or around --selection-face-indices: pass the model's task id as --input-task-id. A model file that is not watertight needs print repair create first; then pass that task's id. The result is a new mesh whose faces are numbered anew, so pick faces again before editing it once more. Costs 20 credits, refunded if the task fails.",
       "media": [
         {
           "field": "model_url",
@@ -3855,7 +3855,7 @@
         }
       ],
       "billing": "may-charge",
-      "hint": "Makes a clip from a video of a person moving, charged by the video's length. To play it on a rigged character, pass this task's id as --motion-task-id to animations create.",
+      "hint": "Makes a clip from a video of a person moving. Costs 5 credits per second of video, rounded, refunded if the task fails. To play it on a biped rig, pass this task's id as --motion-task-id to animations create.",
       "response": {
         "status": 202,
         "kind": "object",

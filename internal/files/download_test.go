@@ -350,8 +350,8 @@ func TestDownloadOneFile(t *testing.T) {
 		"an image converted as the path asks": {oneImage, "picture.jpg", nil, "picture.jpg", "image_converted", []byte{0xff, 0xd8}},
 		"a format the CLI does not convert":   {oneImage, "picture.webp", nil, "picture.png", "extension_corrected", []byte("\x89PNG")},
 		"an OBJ asked for alone":              {imageTo3DTextured, "car.obj", []string{"model_urls.obj"}, "car.obj", "needs_left_out", []byte("mtllib")},
-		"the model, not the low-poly one":     {withLowPoly, "car.glb", nil, "car.glb", "", []byte("glTF")},
-		"the low-poly model asked for by key": {withLowPoly, "low.fbx", []string{"low_poly.model_urls.fbx"}, "low.fbx", "", []byte("Kaydara")},
+		"the model, not the low-poly one":     {withLowPoly, "car.glb", nil, "car.glb", "", glbBody},
+		"the low-poly model asked for by key": {withLowPoly, "low.fbx", []string{"low_poly.model_urls.fbx"}, "low.fbx", "", []byte("Kaydara FBX Binary low")},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
