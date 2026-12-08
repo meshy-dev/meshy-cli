@@ -471,6 +471,39 @@ func TestBackgroundRefresh(t *testing.T) {
 	}
 }
 
+// catalog status names the cached spec as one read of the cache finds it:
+// when another run replaced the cache after this run loaded its catalog
+// from it, the version, digest and fetch time are all the new copy's.
+func TestCatalogStatusNamesOneCopyOfTheCache(t *testing.T) {
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, nextSpec(t))
+	env := catalogEnv(t, a, s)
+	getenv := func(k string) string { return env[k] }
+	o := loadRunCatalog(Options{Getenv: getenv}).opts
+	o.Now = func() time.Time { return time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC) }
+	if _, err := live.Refresh(t.Context(), o, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	rc := loadRunCatalog(Options{Getenv: getenv})
+	// Another run caches the committed spec an hour later.
+	s.set(specJSON(t, specDoc(t)), http.StatusOK)
+	o.Now = func() time.Time { return time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC) }
+	out, err := live.Refresh(t.Context(), o, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout bytes.Buffer
+	code := executeCatalog(t.Context(), Options{Args: []string{"catalog", "status", "--format", "json"}, Stdout: &stdout, Stderr: io.Discard, Getenv: getenv}, rc, false)
+	res := run{code, stdout.String(), ""}.envelope(t)["result"].(map[string]any)
+	spec, _ := res["spec"].(map[string]any)
+	cached, _ := res["cached"].(map[string]any)
+	if spec["version"] != "v-next" || cached["version"] != out.After.Version || cached["sha256"] != out.After.SHA256 ||
+		cached["fetched_at"] != "2026-12-01T10:00:00Z" {
+		t.Fatalf("status = %v; want the run's v-next and the cached %s of 10:00", res, out.After.Version)
+	}
+}
+
 // catalog status names the cached spec from its cache file alone, without
 // building it: one this CLI cannot build, cached by a CLI that requires
 // fewer commands, included.
@@ -503,15 +536,25 @@ func TestABackgroundRefreshThatDidNotStart(t *testing.T) {
 	a := newAPI(t, acceptAll)
 	s := newSpecServer(t, nextSpec(t))
 	env := catalogEnv(t, a, s)
+	o := loadRunCatalog(Options{Getenv: func(k string) string { return env[k] }}).opts
 	tries := 0
 	orig := startCatalogRefresh
 	t.Cleanup(func() { startCatalogRefresh = orig })
-	startCatalogRefresh = func(string) error { tries++; return errors.New("meshy-beta is not the meshy binary") }
+	startCatalogRefresh = func(string) error {
+		tries++
+		if live.ReadState(o).StartedAt.IsZero() {
+			t.Error("the refresh was started before it was marked started")
+		}
+		return errors.New("meshy-beta is not the meshy binary")
+	}
 
 	runEnv(t, env, "schema", "--format", "json")
 	r := runEnv(t, env, "catalog", "status", "--format", "json")
 	res := r.envelope(t)["result"].(map[string]any)
-	if tries != 1 || res["last_error"] != "the background refresh did not start: meshy-beta is not the meshy binary" || res["refresh_due"] != false {
+	// No refresh ended: last_tried stays empty, and an unknown command may
+	// still fetch at once.
+	if tries != 1 || res["last_error"] != "the background refresh did not start: meshy-beta is not the meshy binary" ||
+		res["refresh_due"] != false || res["last_tried"] != nil {
 		t.Fatalf("%d tries, status = %v", tries, res)
 	}
 	runEnv(t, env, "schema", "--format", "json")
