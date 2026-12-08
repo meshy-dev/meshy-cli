@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -437,5 +438,34 @@ func TestDue(t *testing.T) {
 	now = now.Add(-48 * time.Hour)
 	if !Due(o) {
 		t.Fatal("cache dated ahead of the clock: not due")
+	}
+}
+
+// A cache another run is replacing cannot be opened for a moment on
+// Windows: the read is tried again, and the run still uses the cached spec
+// rather than taking the cache for damaged. A missing file is not retried.
+func TestAReadDuringAReplace(t *testing.T) {
+	s := newSpecServer(t, withParam(t))
+	o := options(t, s.url())
+	if _, err := Refresh(t.Context(), o, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	origRetry, origRead := retryRead, osReadFile
+	t.Cleanup(func() { retryRead, osReadFile = origRetry, origRead })
+	retryRead = true
+	calls := 0
+	osReadFile = func(name string) ([]byte, error) {
+		calls++
+		if strings.HasSuffix(name, ".spec") && calls <= 2 {
+			return nil, &fs.PathError{Op: "open", Path: name, Err: errors.New("the process cannot access the file because it is being used by another process")}
+		}
+		return origRead(name)
+	}
+	if r := Load(o); r.Info.Source != SourceRemote || r.Info.Version != "v-next" || calls != 3 {
+		t.Fatalf("%d reads, %+v", calls, r.Info)
+	}
+	calls = 0
+	if _, err := readFile(filepath.Join(o.Dir, "no-such-file")); !errors.Is(err, fs.ErrNotExist) || calls != 1 {
+		t.Fatalf("%d reads, err %v", calls, err)
 	}
 }

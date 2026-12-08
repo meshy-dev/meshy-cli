@@ -31,11 +31,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -247,7 +249,7 @@ type State struct {
 // ReadState is the refresh state of o.URL; zero when there is none.
 func ReadState(o Options) State {
 	var s State
-	if b, err := os.ReadFile(statePath(o.Dir, o.URL)); err == nil {
+	if b, err := readFile(statePath(o.Dir, o.URL)); err == nil {
 		_ = json.Unmarshal(b, &s) // a damaged file reads as never tried
 	}
 	return s
@@ -494,7 +496,7 @@ func statePath(dir, rawURL string) string {
 }
 
 func readCache(dir, rawURL string) (*entry, error) {
-	b, err := os.ReadFile(CachePath(dir, rawURL))
+	b, err := readFile(CachePath(dir, rawURL))
 	if err != nil {
 		return nil, err
 	}
@@ -530,6 +532,26 @@ func writeState(o Options, s State) error {
 		return err
 	}
 	return replace(statePath(o.Dir, o.URL), b)
+}
+
+// retryRead says whether a read that fails is tried again; tests set it.
+var retryRead = runtime.GOOS == "windows"
+
+// osReadFile is os.ReadFile; tests replace it.
+var osReadFile = os.ReadFile
+
+// readFile reads a cache or state file. On Windows a file another run is
+// replacing (replace's rename) cannot be opened for a moment, so a failed
+// read is tried a few times, as replace tries its rename, rather than taken
+// for a damaged cache.
+func readFile(name string) ([]byte, error) {
+	for try := 0; ; try++ {
+		b, err := osReadFile(name)
+		if err == nil || !retryRead || errors.Is(err, fs.ErrNotExist) || try == 9 {
+			return b, err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // replace writes file whole through a temporary file in its directory. The
