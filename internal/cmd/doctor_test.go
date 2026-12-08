@@ -572,11 +572,16 @@ func TestDoctorReplacedLoginHasNoFix(t *testing.T) {
 // 0.8, which otherwise offers a login to move it, says to fix the write
 // first and has no fix, and the oauth check of a site without a device
 // login puts saving an API key after it too. A refresh that was written,
-// though the pre-0.8 file could not be deleted after it, and a request that
-// fails otherwise leave the report as it is.
+// though the pre-0.8 file could not be deleted after it, offers no login
+// either (it would not delete that file): the error and the key_store check
+// say the login is stored and the old file is deleted by hand. A request
+// that fails otherwise leaves the report as it is.
 func TestDoctorOffersNoLoginBeforeTheFileCanBeWritten(t *testing.T) {
 	const (
 		fileMark  = "<file>" // the encrypted credentials file, known once the directory is
+		oldMark   = "<old>"  // the pre-0.8 file
+		left      = "Delete " + oldMark + " by hand: it may still hold the login in plain text, and the CLI no longer reads it once " + fileMark + " exists. "
+		moved     = `the stored login "work" is now in ` + fileMark + ", but the credentials file a release before 0.8 wrote could not be deleted (see api): delete it by hand, since it may still hold the login in plain text"
 		plain     = `the stored login "work" is in plain text, in the credentials file a release before 0.8 wrote; `
 		prodLogin = "Run: meshy auth login --profile work --region global  (or export MESHY_API_KEY)"
 		siteLogin = "With MESHY_BASE_URL_V2 pointing at the site this login came from, run: meshy auth login --profile work  (or export MESHY_API_KEY)"
@@ -596,6 +601,7 @@ func TestDoctorOffersNoLoginBeforeTheFileCanBeWritten(t *testing.T) {
 		profiles  func(srv *oauthtest.Server) string
 		exit      int
 		hint      string // error.hint, checked when set
+		message   string // in error.message, checked when set
 		keyStore  string
 		fix       string // key_store's
 		oauth     string // oauth's detail, checked when set
@@ -628,11 +634,20 @@ func TestDoctorOffersNoLoginBeforeTheFileCanBeWritten(t *testing.T) {
 		"production: refreshed and stored, but the pre-0.8 file cannot be deleted": {
 			production: true, locked: true,
 			profiles: func(srv *oauthtest.Server) string { l := srv.Issue(); return work(l.AccessToken, l.RefreshToken, 1) },
-			// The error, as before, still fails the run.
+			// The error still fails the run, once: the next one reads the
+			// file that holds the login.
 			exit:      11,
-			keyStore:  plain + "sign in again to move it, encrypted, to " + fileMark,
-			fix:       "meshy auth login --profile work --region global",
+			hint:      strings.TrimSpace(left),
+			message:   "the login stored as profile 'work' was refreshed and its new tokens stored in " + fileMark + ", but deleting " + oldMark,
+			keyStore:  moved,
 			refreshes: 1,
+		},
+		"another site: the refresh token is refused and the mark stored, but the pre-0.8 file cannot be deleted": {
+			locked:   true,
+			profiles: func(srv *oauthtest.Server) string { return work(srv.Mint("at_unknown"), "rt_unknown", 1) },
+			exit:     11, hint: left + "Then sign in again. " + siteLogin, keyStore: moved, refreshes: 1,
+			message: "the server refused the refresh token of the login stored as profile 'work' (invalid_grant); it is marked in " + fileMark +
+				" as needing a new login, but deleting " + oldMark,
 		},
 		"production: the balance read fails otherwise": {
 			production: true,
@@ -682,9 +697,14 @@ func TestDoctorOffersNoLoginBeforeTheFileCanBeWritten(t *testing.T) {
 			}
 			cs := checks(t, env)
 			if c.hint != "" {
-				hint := strings.ReplaceAll(c.hint, fileMark, file)
+				hint := strings.NewReplacer(fileMark, file, oldMark, filepath.Join(dir, legacy)).Replace(c.hint)
 				checkRecovery(t, r, env, recoveryOf{exit: c.exit, hint: hint})
 				expect(t, cs, "api", "fail", hint)
+			}
+			if want := strings.NewReplacer(fileMark, file, oldMark, filepath.Join(dir, legacy)).Replace(c.message); c.message != "" {
+				if msg, _ := field(env, "error.message").(string); !strings.Contains(msg, want) {
+					t.Errorf("error.message %q, want it to say %q", msg, want)
+				}
 			}
 			ks := cs["key_store"]
 			if want := strings.ReplaceAll(c.keyStore, fileMark, file); ks["status"] != "warn" || ks["detail"] != want {
@@ -703,6 +723,19 @@ func TestDoctorOffersNoLoginBeforeTheFileCanBeWritten(t *testing.T) {
 			}
 			if refreshes, _, _, _, calls := srv.Counts(); refreshes != c.refreshes || calls != 0 {
 				t.Errorf("%d refreshes, %d API calls; want %d, none", refreshes, calls, c.refreshes)
+			}
+			if c.keyStore == moved && c.production {
+				// The next run reads the v2 file: the login opens, nothing is
+				// refreshed again, and the request goes out (to the proxy,
+				// which answers nothing).
+				r, env := doctor(t, e, "--check-api")
+				cs := checks(t, env)
+				if r.code != output.ExitNetwork || cs["key_store"]["status"] != "ok" {
+					t.Errorf("the next run: exit %d, key_store %v; want %d and ok", r.code, cs["key_store"], output.ExitNetwork)
+				}
+				if refreshes, _, _, _, _ := srv.Counts(); refreshes != c.refreshes {
+					t.Errorf("the next run refreshed again: %d refreshes", refreshes)
+				}
 			}
 		})
 	}

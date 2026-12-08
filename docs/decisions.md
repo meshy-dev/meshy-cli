@@ -1943,3 +1943,41 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   changed: the profile the run used is known without reading the
   credentials file again, and a command that names it stays right however
   the active profile changes after it was printed.
+
+## D-101 A refresh that moved the login but left the pre-0.8 file says so
+
+- The first write of a default v2 credentials file starts from the
+  pre-0.8 file and then deletes it. When a token refresh made that write
+  and only the delete failed (on macOS, a file locked with `chflags uchg`),
+  the error said the new tokens could not be stored and that the login
+  would have to be signed in again, and `doctor`'s `key_store` check still
+  offered a login to move it. The tokens were stored, and a login would
+  not delete the old file: it writes the v2 file, which now exists.
+- The error now says the tokens (or, for `invalid_grant`, the mark that the
+  login needs a new one) are stored in the v2 file, and its hint says to
+  delete the pre-0.8 file by hand, since it may still hold the login in
+  plain text and the CLI no longer reads it. It keeps `local_io`, exit 11
+  and no recovery: the run that met it stops once, and the next one reads
+  the v2 file. `auth.ErrLegacyNotRemoved` is in its chain, and `doctor`
+  then reports the login as moved, with the old file to delete and no fix.
+- A login or logout that met the same delete failure is unchanged: its
+  error names the file it could not delete and claims nothing else.
+
+## D-102 Creative Lab's 403 to a login says to use an API key
+
+- The Creative Lab API has no v2 and refuses a login's token with a 403
+  `scope_not_granted` ("only API v2 honors" its permissions). That was a
+  plain `server` error with no recovery, though only an API key works
+  there.
+- That refusal (a 403 with code `scope_not_granted` from a `/creative-lab/`
+  path to an OAuth credential) now has the `use_api_key` recovery and a
+  hint; other 403s there (a banned account, a moderated image) keep their
+  plain error. The hint says to run the command again with `MESHY_API_KEY`,
+  on the run's site: with `MESHY_REGION` set to the site's region, or on
+  another API base with `MESHY_BASE_URL_V2` still set, and without
+  `--profile`, which `MESHY_API_KEY` refuses. It names no saved key: `meshy
+  auth login --with-key` would also make that profile the active one, and
+  the login's other commands run without `--profile` would then use the
+  key. For a host app's credential, `MESHY_API_KEY` too, which takes
+  precedence over it. The code stays `server` and the exit code 1, as for
+  any 403.

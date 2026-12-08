@@ -262,7 +262,7 @@ func fetchTask(x *exec.Executor, cred credential.Credential, src *taskSource, id
 		}
 		hint, _ := exec.RetryAfter(resp.Header)
 		if resp.Status < 200 || resp.Status > 299 {
-			return nil, hint, exec.ResponseError(call, resp, cred, exec.SpecRoute)
+			return nil, hint, x.ResponseError(call, resp, cred, exec.SpecRoute)
 		}
 		return resp.Body, hint, nil
 	}

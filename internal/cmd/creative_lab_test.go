@@ -442,3 +442,100 @@ func TestCreativeLabRecoveryKeepsTheCredential(t *testing.T) {
 		t.Errorf("%q: exit %d\n%s", words, r.code, r.stdout)
 	}
 }
+
+// The Creative Lab API refuses a login's token (403 scope_not_granted: only
+// the v2 API honors its permissions). The error says to run the command
+// again with an API key in MESHY_API_KEY on the same site, without --profile
+// (refused next to it), with a use_api_key recovery; for a host app's
+// token, MESHY_API_KEY, which takes precedence over it. Other 403s keep
+// their plain error.
+func TestCreativeLabRefusesALoginAndSaysToUseAKey(t *testing.T) {
+	const (
+		refused = `{"message":"This credential is limited to some permissions, which only API v2 (/openapi/v2) honors","code":"scope_not_granted"}`
+		banned  = `{"message":"Account is banned"}`
+		site    = "The Creative Lab API takes an API key, not a sign-in: run the command again with MESHY_API_KEY=<msy_...> set, keeping MESHY_BASE_URL_V2 set to this API base"
+		hostKey = "The Creative Lab API takes an API key, not a sign-in: run the command again with MESHY_API_KEY=<msy_...> set, which takes precedence over the host app's credential."
+	)
+	login := func(e authEnv) { oauthLogin(t.Context(), t, e, "default", "login-1", "user-1") }
+	create := []string{"creative-lab", "figure", "prototype", "create", "--image-url", "https://example.com/a.png"}
+	for name, c := range map[string]struct {
+		env  func(e authEnv)
+		args []string
+		body string // the 403's body; "" is refused
+		hint string
+	}{
+		"a stored login":                 {env: login, args: create, hint: site + "."},
+		"a stored login under --profile": {env: login, args: append(slices.Clone(create), "--profile", "default"), hint: site + ", without --profile."},
+		"a stored login, a stage's get":  {env: login, args: []string{"creative-lab", "figure", "prototype", "get", clTaskID}, hint: site + "."},
+		"a stored login, a stage's wait": {env: login, args: []string{"creative-lab", "figure", "prototype", "wait", clTaskID}, hint: site + "."},
+		"a host app's login":             {env: func(e authEnv) { e["DSH_MESHY_CREDENTIAL"] = "aaa.bbb.ccc" }, args: create, hint: hostKey},
+		"a stored login, another 403":    {env: login, args: create, body: banned},
+		"an API key":                     {env: func(e authEnv) { e["MESHY_API_KEY"] = "msy_test_key" }, args: create},
+		"a stored login, a v2 403":       {env: login, args: []string{"tasks", "get", taskID}},
+		"a stored login, a v2 scope_not_granted": {env: login, args: []string{"tasks", "get", taskID},
+			body: `{"type":"forbidden","code":"scope_not_granted","message":"This credential lacks a permission","required_scopes":["task:read"]}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				switch {
+				case c.body != "":
+					io.WriteString(w, c.body)
+				case strings.HasPrefix(r.URL.Path, "/openapi/v2/"):
+					io.WriteString(w, `{"type":"forbidden","code":"plan_upgrade_required","message":"upgrade your plan"}`)
+				default:
+					io.WriteString(w, refused)
+				}
+			})
+			e := newAuthEnv(t)
+			e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
+			c.env(e)
+			r, env := e.run(t, c.args...)
+			if r.code != 1 || field(env, "error.code") != "server" || field(env, "error.http_status") != 403.0 {
+				t.Fatalf("exit %d, error %v; want 1, server, 403", r.code, field(env, "error"))
+			}
+			if c.hint == "" {
+				if rec, hint := field(env, "error.recovery"), field(env, "error.hint"); rec != nil || hint != nil {
+					t.Errorf("recovery %v, hint %v; want neither", rec, hint)
+				}
+				return
+			}
+			checkRecovery(t, r, env, recoveryOf{exit: 1, hint: c.hint, action: "use_api_key"})
+			if hint, _ := field(env, "error.hint").(string); hint != c.hint {
+				t.Errorf("error.hint\n got %q\nwant %q", hint, c.hint)
+			}
+		})
+	}
+}
+
+// The Creative Lab refusal of a login works as written on the same site:
+// the key in MESHY_API_KEY, the command run without --profile. The stored
+// login and the active profile stay as they were.
+func TestCreativeLabKeyHintWorksAsWritten(t *testing.T) {
+	const key = "msy_creative_lab_key"
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("Authorization") != "Bearer "+key {
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `{"message":"This credential is limited to some permissions, which only API v2 (/openapi/v2) honors","code":"scope_not_granted"}`)
+			return
+		}
+		io.WriteString(w, `{"id":"`+clTaskID+`","status":"PENDING","progress":0}`)
+	})
+	e := newAuthEnv(t)
+	e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
+	oauthLogin(t.Context(), t, e, "work", "login-1", "user-1")
+	get := []string{"creative-lab", "figure", "prototype", "get", clTaskID}
+	if r, env := e.run(t, append(slices.Clone(get), "--profile", "work")...); r.code != 1 || field(env, "error.recovery.action") != "use_api_key" {
+		t.Fatalf("with the login: exit %d, error %v", r.code, field(env, "error"))
+	}
+	withKey := maps.Clone(e)
+	withKey["MESHY_API_KEY"] = key
+	if r, env := withKey.run(t, get...); r.code != 0 {
+		t.Errorf("MESHY_API_KEY, without --profile: exit %d, error %v", r.code, field(env, "error"))
+	}
+	if r, env := e.run(t, "auth", "status"); r.code != 0 || field(env, "result.profile") != "work" || field(env, "result.kind") != "oauth" {
+		t.Errorf("auth status: exit %d, result %v; want the login, still active", r.code, field(env, "result"))
+	}
+}
