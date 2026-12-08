@@ -51,8 +51,10 @@ does `--version`.
   in `result.task` as it came: its status is the API's (a print analysis can
   come back `SUCCEEDED`), and a text-to-3d create can answer with only
   `{"result": "<id>"}`. With `--wait`, `result.task` is the task as the wait
-  last read it; a replay of a recorded `--operation-id` sends nothing and has
-  `result.task: null`. Take a created task's id from
+  last read it. A replay of a recorded `--operation-id` never sends the create
+  again: without `--wait` it sends nothing and has `result.task: null`; with
+  `--wait` it waits for the recorded task as any `--wait` does, and
+  `result.task` is the task it read. Take a created task's id from
   `result.submission.task_id`.
 - A list is `{"data": [...], "has_more": ...}` in `result`; page on with
   `--page-num` while `has_more` is `true`.

@@ -163,8 +163,10 @@ has no v2), so these follow:
   response as it was sent: the new task, with the status the API gave it
   (usually `PENDING`; a print analysis the API has already made for that model
   can come back `SUCCEEDED`), or, from a text-to-3d create, possibly only
-  `{"result": "<id>"}`. With `--wait` it is the task as the wait last read it,
-  and a replay of a recorded `--operation-id` has none. Read the id from
+  `{"result": "<id>"}`. With `--wait` it is the task as the wait last read it.
+  A replay of a recorded `--operation-id` never sends the create again:
+  without `--wait` it has no `result.task`; with `--wait` it waits for the
+  recorded task and `result.task` is the task it read. Read the id from
   `result.submission.task_id`, which every accepted create has.
 - **One task object.** A task the CLI reads (`tasks get`, `wait`) is the v2
   task as the API sends it:
