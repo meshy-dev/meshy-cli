@@ -47,10 +47,12 @@ does `--version`.
   `status`, `progress`, `input` and `output`, where the type's results live
   (`output.model_urls`, `output.thumbnail_url`, …). Its fields are in the
   [API reference](https://docs.meshy.ai/en/api/) and in
-  `meshy schema tasks get`. A create's `result.task` is the API's response as
-  it came: its status is the API's (a print analysis can come back
-  `SUCCEEDED`), and a text-to-3d create can answer with only
-  `{"result": "<id>"}`. Take a created task's id from
+  `meshy schema tasks get`. A create without `--wait` puts the API's response
+  in `result.task` as it came: its status is the API's (a print analysis can
+  come back `SUCCEEDED`), and a text-to-3d create can answer with only
+  `{"result": "<id>"}`. With `--wait`, `result.task` is the task as the wait
+  last read it; a replay of a recorded `--operation-id` sends nothing and has
+  `result.task: null`. Take a created task's id from
   `result.submission.task_id`.
 - A list is `{"data": [...], "has_more": ...}` in `result`; page on with
   `--page-num` while `has_more` is `true`.
@@ -169,9 +171,9 @@ when there is one; `error.hint` says the same for a person.
 in `result.downloads`:
 
 - `state`: `completed`, `partial` (some files were saved before a failure),
-  `failed` (none was) or `not_ready` (only from `tasks get -o`, a read that
-  succeeds whatever the task's status: the task has not succeeded, so has no
-  files yet). `meshy download` (or a Creative Lab stage's `download`) of a
+  `failed` (none was) or `not_ready` (only from `tasks get -o` or a Creative
+  Lab stage's `get -o`, reads that succeed whatever the task's status: the
+  task has not succeeded, so has no files yet). `meshy download` (or a Creative Lab stage's `download`) of a
   task still running exits 8 (`timed_out`) with an `error.recovery` that waits
   for it, and of a task that `FAILED` or was `CANCELED`, exits 1
   (`task_failed`); neither has `result.downloads`.

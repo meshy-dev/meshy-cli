@@ -151,11 +151,12 @@ revoke it in your Meshy account.
 0.8 calls API v1 (text-to-3d excepted). 1.0 calls v2 (and Creative Lab, which
 has no v2), so these follow:
 
-- **A create returns the task.** `result.task` is the API's response as it
-  was sent: the new task, with the status the API gave it (usually `PENDING`;
-  a print analysis the API has already made for that model can come back
-  `SUCCEEDED`). A text-to-3d
-  create can still answer with only `{"result": "<id>"}`. Read the id from
+- **A create returns the task.** Without `--wait`, `result.task` is the API's
+  response as it was sent: the new task, with the status the API gave it
+  (usually `PENDING`; a print analysis the API has already made for that model
+  can come back `SUCCEEDED`), or, from a text-to-3d create, possibly only
+  `{"result": "<id>"}`. With `--wait` it is the task as the wait last read it,
+  and a replay of a recorded `--operation-id` has none. Read the id from
   `result.submission.task_id`, which every accepted create has.
 - **One task object.** A task the CLI reads (`tasks get`, `wait`) is the v2
   task as the API sends it:
