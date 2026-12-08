@@ -291,6 +291,20 @@ func TestWaitAnswerAtOrAfterTheDeadlineIsATimeout(t *testing.T) {
 	}
 }
 
+// A Ctrl-C that came while a late answer was on its way is an
+// interruption, as it is for a request that fails, not a timeout.
+func TestWaitInterruptedBeforeALateAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(32*time.Second, cancel)
+		s := newFake(step{status: "SUCCEEDED", slow: 35 * time.Second})
+		res, err := Wait(ctx, s.fetch, WaitOptions{Timeout: 30 * time.Second})
+		if err != nil || !res.Interrupted || res.TimedOut || res.Task != nil {
+			t.Errorf("Wait = %+v, %v; want interrupted with no task", res, err)
+		}
+	})
+}
+
 func TestWaitSingleQuery(t *testing.T) {
 	cases := map[string]struct {
 		answer   step
