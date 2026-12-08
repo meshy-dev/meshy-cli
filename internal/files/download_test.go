@@ -333,6 +333,8 @@ func TestDownloadOneFile(t *testing.T) {
 	h.set("/o/rigged.glb", served{body: glbBody})
 	h.set("/o/rigged.fbx", served{body: []byte("Kaydara FBX Binary")})
 	h.set("/u/image_0", served{contentType: "image/png", body: pngBytes(t)})
+	h.set("/o/low.glb", served{body: []byte("glTF low")})
+	h.set("/o/low.fbx", served{body: []byte("Kaydara FBX Binary low")})
 	oneImage := `{"id":"t7","type":"text-to-image","output":{"image_urls":["https://f.test/u/image_0"]}}`
 
 	cases := map[string]struct {
@@ -348,6 +350,8 @@ func TestDownloadOneFile(t *testing.T) {
 		"an image converted as the path asks": {oneImage, "picture.jpg", nil, "picture.jpg", "image_converted", []byte{0xff, 0xd8}},
 		"a format the CLI does not convert":   {oneImage, "picture.webp", nil, "picture.png", "extension_corrected", []byte("\x89PNG")},
 		"an OBJ asked for alone":              {imageTo3DTextured, "car.obj", []string{"model_urls.obj"}, "car.obj", "needs_left_out", []byte("mtllib")},
+		"the model, not the low-poly one":     {withLowPoly, "car.glb", nil, "car.glb", "", []byte("glTF")},
+		"the low-poly model asked for by key": {withLowPoly, "low.fbx", []string{"low_poly.model_urls.fbx"}, "low.fbx", "", []byte("Kaydara")},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -387,6 +391,10 @@ func TestDownloadOneFile(t *testing.T) {
 		if codeOf(err) != output.CodeUsage {
 			t.Errorf("-o %s %v all=%v: %v, want a usage error", c.output, c.keys, c.all, err)
 		}
+	}
+	// Only the low-poly model came as FBX: a path does not pick it.
+	if _, _, err := Download(t.Context(), Request{Task: h.task(withLowPoly), Output: filepath.Join(outDir(t), "car.fbx")}); codeOf(err) != output.CodeUsage {
+		t.Errorf("-o car.fbx on a task whose FBX is the low-poly model's: %v, want a usage error", err)
 	}
 }
 

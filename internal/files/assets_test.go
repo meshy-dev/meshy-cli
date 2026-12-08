@@ -30,6 +30,15 @@ const (
 	images          = `{"id":"t7","type":"image-to-image","status":"SUCCEEDED","output":{"image_urls":["https://f.test/u/image_0","https://f.test/u/image_1"]}}`
 	analyze         = `{"id":"t8","type":"print-analyze","status":"SUCCEEDED","output":{"printability":{"status":"ok","issue_count":0}}}`
 	running         = `{"id":"t9","type":"rig","status":"IN_PROGRESS","output":null}`
+	withLowPoly     = `{"id":"t10","type":"text-to-3d","status":"SUCCEEDED","output":{
+		"model_urls":{"glb":"https://f.test/o/model.glb"},"thumbnail_url":"https://f.test/o/preview.png",
+		"texture_urls":[{"base_color":"https://f.test/o/texture_0.png"}],
+		"low_poly":{"id":"lp","status":"SUCCEEDED","model_urls":{"glb":"https://f.test/o/low.glb","fbx":"https://f.test/o/low.fbx"},
+			"thumbnail_url":"https://f.test/o/low.png","task_error":null}}}`
+	lowPolyFailed = `{"id":"t11","type":"image-to-3d","status":"SUCCEEDED","output":{
+		"model_urls":{"glb":"https://f.test/o/model.glb"},
+		"low_poly":{"id":null,"status":"FAILED","model_urls":null,"thumbnail_url":null,
+			"task_error":{"message":"m","doc_url":"https://docs.meshy.ai/errors/x"}}}}`
 )
 
 type assetRow struct{ key, kind, format, name string }
@@ -81,7 +90,18 @@ func TestAssets(t *testing.T) {
 		"motion in its declared format":     {motion, []assetRow{{"motion_url", "motion", "bvh", "motion.bvh"}}},
 		"images whose format the host says": {images, []assetRow{{"image_urls.0", "image", "", "image_0"}, {"image_urls.1", "image", "", "image_1"}}},
 		"a verdict, no files":               {analyze, nil},
-		"a task still running":              {running, nil},
+		"a low-poly model beside the result": {withLowPoly, []assetRow{
+			{"low_poly.model_urls.fbx", "model", "fbx", "model.low_poly.fbx"},
+			{"low_poly.model_urls.glb", "model", "glb", "model.low_poly.glb"},
+			{"low_poly.thumbnail_url", "thumbnail", "png", "thumbnail.low_poly.png"},
+			{"model_urls.glb", "model", "glb", "model.glb"},
+			{"texture_urls.0.base_color", "texture", "png", "texture_0.png"},
+			{"thumbnail_url", "thumbnail", "png", "thumbnail.png"},
+		}},
+		"a low-poly model that failed: its error's link is not a file": {lowPolyFailed, []assetRow{
+			{"model_urls.glb", "model", "glb", "model.glb"},
+		}},
+		"a task still running": {running, nil},
 		"an output field the CLI does not know": {`{"id":"t","output":{"preview_gif_url":"https://f.test/p.gif","frames":["https://f.test/0.png"]}}`, []assetRow{
 			{"frames.0", "file", "", "frames_0"},
 			{"preview_gif_url", "file", "", "preview_gif"},
@@ -150,6 +170,9 @@ func TestDefaultSelection(t *testing.T) {
 		"an animation in GLB, with its post-processed files": {animate,
 			[]string{"animation_glb_url", "processed_animation_fps_fbx_url", "processed_usdz_url"},
 			[]Skip{{"animation_fbx_url", SkipAlternateFormat}}},
+		"the low-poly model, without the textures the GLB carries": {withLowPoly,
+			[]string{"low_poly.model_urls.fbx", "low_poly.model_urls.glb", "model_urls.glb", "thumbnail_url"},
+			[]Skip{{"low_poly.thumbnail_url", SkipExtraThumbnail}, {"texture_urls.0.base_color", SkipEmbeddedTextures}}},
 		"textures alone are kept": {`{"id":"t","output":{"texture_urls":[{"base_color":"https://f.test/t.png"}]}}`,
 			[]string{"texture_urls.0.base_color"}, nil},
 	}
@@ -229,8 +252,17 @@ func TestEverySpecFileHasARule(t *testing.T) {
 				return []any{v}
 			}
 		}
+		// A map of links keyed by format, such as the low-poly model's
+		// model_urls.
+		if more, ok := s["additionalProperties"].(map[string]any); ok {
+			if v := example(more, append(slices.Clone(at), "glb")); v != nil {
+				return map[string]any{"glb": v}
+			}
+		}
 		if s["format"] == "uri" {
-			if len(at) > 1 && at[0] == "output" {
+			// A link under a task_error is the error's documentation, not
+			// a file.
+			if len(at) > 1 && at[0] == "output" && !slices.Contains(at, "task_error") {
 				want[strings.Join(at[1:], ".")] = true
 			}
 			return "https://f.test/" + strings.Join(at, "/")
