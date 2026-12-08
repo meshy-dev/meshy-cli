@@ -168,13 +168,6 @@ jobs:
       - name: npm install -g meshy-cli@next
         run: npm install -g meshy-cli@next
 
-      - name: Both commands run the binary of this version
-        run: |
-          got="$(meshy --version)"
-          test "$got" = "$VERSION"
-          got="$(meshy-cli --version)"
-          test "$got" = "$VERSION"
-
       - name: npm installed this platform's package and no other
         run: |
           node -e '
@@ -184,6 +177,20 @@ jobs:
             const want = "cli-" + process.platform + "-" + process.arch;
             if (got !== want) { console.error(`::error::installed ${got}, want ${want}`); process.exit(1); }
           ' "$(npm root -g)"
+
+      # The commit's scripts/check-install.sh, checked out beside packages/
+      # (a checkout at the workspace root would clean it away).
+      - uses: actions/checkout@v7
+        with:
+          path: source
+          sparse-checkout: scripts/check-install.sh
+          sparse-checkout-cone-mode: false
+
+      # It also checks that both commands run the binary of this version.
+      # install-check.yml runs the same script on a published version, with
+      # the refresh from the docs site this run leaves out.
+      - name: Commands that need no login, and creates as dry runs
+        run: bash source/scripts/check-install.sh "$VERSION"
 
       - name: Exit codes and the JSON envelope come through
         env:
