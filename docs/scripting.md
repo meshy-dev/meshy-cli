@@ -129,9 +129,10 @@ when there is one; `error.hint` says the same for a person.
   (`retryable: false`). The other fields depend on where the command stopped,
   and may be missing or `null`. `result.next`, for one, is there only while
   the task may still be running, and not even then when the stored login was
-  removed or replaced while the command ran (its commands could read the task
-  as another account; the hint says which account and API base the task
-  belongs to). If the journal cannot be updated after the API accepted the
+  removed or replaced while the command ran and another run may not use the
+  same account, profile and API base (its commands could read the task as
+  another account; the hint says which account and API base the task belongs
+  to). If the journal cannot be updated after the API accepted the
   task, the error is `local_io`, and its hint has the
   `meshy operations resolve` command to run once the journal is writable.
 - **`tasks wait --timeout N`** polls with a deadline (default 600 seconds;
