@@ -312,6 +312,8 @@ func (inv *Invocation) refreshLater() {
 	_ = live.MarkStarted(rc.opts)
 	if err := startCatalogRefresh(rc.opts.URL); err != nil {
 		inv.Log.Debug("catalog refresh not started", "error", err)
+		// catalog status shows it as the last refresh's error.
+		_ = live.MarkNotStarted(rc.opts, err)
 	}
 }
 
@@ -364,10 +366,10 @@ type catalogStatusResult struct {
 	// URL is where the spec is fetched from; CacheFile where it is kept.
 	URL       string `json:"url,omitempty"`
 	CacheFile string `json:"cache_file,omitempty"`
-	// Cached is the cached spec, whether or not it is in use.
+	// Cached is the cached spec, whether or not it is in use or builds.
 	Cached *catalogSpec `json:"cached"`
 	// LastTried is when a refresh last ended, and LastError why it
-	// failed.
+	// failed, or why the last background refresh did not start.
 	LastTried  *time.Time `json:"last_tried"`
 	LastError  string     `json:"last_error,omitempty"`
 	RefreshDue bool       `json:"refresh_due"`
@@ -411,13 +413,9 @@ func newCatalogStatusCommand() *cobra.Command {
 			}
 			if rc.opts.Dir != "" && rc.opts.URL != "" {
 				out.CacheFile = live.CachePath(rc.opts.Dir, rc.opts.URL)
-				if at := live.FetchedAt(rc.opts); !at.IsZero() {
-					if cached := live.Load(live.Options{Getenv: rc.opts.Getenv, Dir: rc.opts.Dir, URL: rc.opts.URL, Overlay: rc.opts.Overlay,
-						Base: rc.opts.Base, Require: rc.opts.Require}); cached.Info.Source == live.SourceRemote {
-						out.Cached = &catalogSpec{Version: cached.Info.Version, SHA256: cached.Info.SHA256, FetchedAt: &at}
-					} else {
-						out.Cached = &catalogSpec{FetchedAt: &at}
-					}
+				if cached, ok := live.Cached(rc.opts); ok {
+					s := specOf(cached)
+					out.Cached = &s
 				}
 				st := live.ReadState(rc.opts)
 				if !st.CheckedAt.IsZero() {
