@@ -19,6 +19,11 @@ var allowedExtensions = []string{"x-meshy-scopes", "x-meshy-pagination", "x-mesh
 // for users and agents and never names one.
 var ticketID = regexp.MustCompile(`\b[A-Z]{2,5}-[0-9]+\b`)
 
+// notIssueKeys are the words of the API reference that have the shape of an
+// issue key and are not one, each named outright: a video format. A key
+// elsewhere in the same text still fails the build.
+var notIssueKeys = []string{"MPEG-4"}
+
 var httpMethods = []string{"get", "put", "post", "delete", "patch", "head", "options", "trace"}
 
 // lockFile is spec/lock.json: the spec's version and digest, and where it
@@ -90,8 +95,11 @@ func checkSpec(specBytes, lockBytes []byte) (*spec, *lockFile, []string) {
 			problems = append(problems, fmt.Sprintf("spec %s: extension %s is not allowed", at, key))
 		}
 		if str, ok := val.(string); ok {
-			if m := ticketID.FindString(str); m != "" {
-				problems = append(problems, fmt.Sprintf("spec %s: text names %q, which looks like an issue key", at, m))
+			for _, m := range ticketID.FindAllString(str, -1) {
+				if !slices.Contains(notIssueKeys, m) {
+					problems = append(problems, fmt.Sprintf("spec %s: text names %q, which looks like an issue key", at, m))
+					break
+				}
 			}
 		}
 	})

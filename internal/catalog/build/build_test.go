@@ -253,6 +253,8 @@ func TestBuildRejects(t *testing.T) {
 		}, want: "info.version"},
 		{name: "extension", spec: func(s obj) { create(s)["x-meshy-gate"] = "g" }, want: "extension x-meshy-gate is not allowed"},
 		{name: "issue key in text", spec: func(s obj) { create(s)["description"] = "See ABC-123." }, want: `"ABC-123"`},
+		{name: "issue key beside a video format", spec: func(s obj) { create(s)["description"] = "Takes MPEG-4 video. See ABC-123." }, want: `"ABC-123"`},
+		{name: "issue key that starts like a video format", spec: func(s obj) { create(s)["description"] = "See MPEG-42." }, want: `"MPEG-42"`},
 		{name: "path outside v2", spec: func(s obj) { paths(s)["/v1/widgets"] = obj{} }, want: "not under /v2/"},
 		{name: "duplicate operationId", spec: func(s obj) {
 			paths(s)["/v2/account"].(obj)["get"].(obj)["operationId"] = "createWidget"
@@ -320,6 +322,17 @@ func TestBuildRejects(t *testing.T) {
 	}
 }
 
+// TestBuildAcceptsVideoFormat builds a spec whose text names MPEG-4, which
+// has the shape of an issue key and is a video format.
+func TestBuildAcceptsVideoFormat(t *testing.T) {
+	s := fixture()
+	createProps(s)["count"].(obj)["description"] = "Frames of an MPEG-4 video."
+	cat := build(t, inputs(t, s, fixtureOverlay))
+	if got := cat.Find([]string{"widgets", "create"}).Param("count").Description; got != "Frames of an MPEG-4 video." {
+		t.Fatalf("count description = %q", got)
+	}
+}
+
 // TestRepoSpec builds the committed spec and overlay and checks the command
 // set the CLI ships.
 func TestRepoSpec(t *testing.T) {
@@ -337,13 +350,13 @@ func TestRepoSpec(t *testing.T) {
 	cat := build(t, in)
 	want := []string{
 		"animations create", "animations library list", "balance get", "convert create",
-		"image-to-3d create", "image-to-image create", "multi-image-to-3d create",
+		"image-to-3d create", "image-to-image create", "model-edit create", "multi-image-to-3d create",
 		"print analyze create", "print multi-color create", "print repair create", "print split create",
 		"relief create", "remesh create", "resize create", "retexture create",
 		"rigging check create", "rigging create",
 		"tasks delete", "tasks get", "tasks list", "tasks stream",
 		"text-to-3d create", "text-to-image create", "text-to-motion create",
-		"usage tasks list", "uv-unwrap create",
+		"usage tasks list", "uv-unwrap create", "video-to-motion create",
 	}
 	if got := names(cat); !slices.Equal(got, want) {
 		t.Fatalf("commands =\n%q\nwant\n%q", got, want)
