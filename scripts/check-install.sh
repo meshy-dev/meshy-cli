@@ -125,8 +125,12 @@ check "catalog status for the China site" 0 \
 
 if [ "$remote" = true ]; then
   fresh
+  # The catalog is remote even when one command could not be built from the
+  # fetched reference and kept its built-in definition (a builtin_kept note),
+  # so the create checked below must not be one of those.
   check "catalog refresh from the docs site" 0 \
-    'e.ok === true && e.result.in_use === "remote" && e.result.extensions === true' \
+    'e.ok === true && e.result.in_use === "remote" && e.result.extensions === true
+     && !(e.result.notes || []).some(n => n.kind === "builtin_kept" && n.command === "text-to-3d.create")' \
     meshy catalog refresh --format json
   check "catalog status after the refresh" 0 \
     'e.ok === true && e.result.source === "remote"
