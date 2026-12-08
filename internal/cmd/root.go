@@ -169,10 +169,13 @@ func RunE(action Action) func(*cobra.Command, []string) error {
 				return err
 			}
 		}
-		// API requests to Meshy add "; agent <api_agent>" inside the
-		// parentheses of user_agent (D-107).
-		inv.Log.Debug("run", "command", inv.Command, "version", version.Version,
-			"user_agent", version.UserAgent(inv.Getenv), "api_agent", agent.Detect(inv.Getenv).Token(), "format", string(format))
+		if inv.Log.Enabled(c.Context(), slog.LevelDebug) {
+			// user_agent_base has no agent segment; API requests to Meshy add
+			// "; agent <api_agent>" inside its parentheses (D-107). Only
+			// with --debug: the detection reads the agents' variables.
+			inv.Log.Debug("run", "command", inv.Command, "version", version.Version, "user_agent_base", version.UserAgent(inv.Getenv),
+				"api_agent", agent.Detect(inv.Getenv).Token(), "format", string(format))
+		}
 		if inv.catalog != nil {
 			if err := inv.catalog.envErr; err != nil {
 				return output.Errorf(output.CodeUsage, "%v", err)

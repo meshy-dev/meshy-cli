@@ -148,9 +148,11 @@ func Trim(s string) string {
 	return strings.TrimFunc(s, func(r rune) bool { return r == '\uFEFF' || (r != '\u0085' && unicode.IsSpace(r)) })
 }
 
-// lower lowercases s as JavaScript's String.prototype.toLowerCase does:
-// strings.ToLower differs only in U+0130, which it maps to "i" and JavaScript
-// to "i" with a combining dot above, which is outside the id charset.
+// lower lowercases an agent id (MESHY_CLI_AGENT, AI_AGENT) as JavaScript's
+// String.prototype.toLowerCase does, before it is matched against or cut to
+// the id charset. strings.ToLower differs from it in U+0130, which it maps
+// to "i" and JavaScript to "i" with a combining dot above, outside the
+// charset, and in a final sigma, outside the charset either way.
 func lower(s string) string { return strings.ToLower(strings.ReplaceAll(s, "\u0130", "i\u0307")) }
 
 // is is name when the variable is set to expected, else "".

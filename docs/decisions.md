@@ -2224,10 +2224,13 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   `MESHY_CLI_AGENT`.
 - The variables are read from the run's environment, the one each client
   is given, as the proxy variables are (D-099), so a test's environment
-  decides them. Values are trimmed and lowercased as 0.8's JavaScript does,
-  which differs from Go's `strings.TrimSpace` and `strings.ToLower` in three
-  characters: U+FEFF is trimmed and U+0085 is not, and U+0130 lowercases to
-  `i` with a combining dot, which is outside the id charset.
+  decides them. Values, `MESHY_CLI_CLIENT`'s included, are trimmed as 0.8's
+  JavaScript trims them, which differs from Go's `strings.TrimSpace`: U+FEFF
+  is trimmed and U+0085 is not. Agent ids (`MESHY_CLI_AGENT`, `AI_AGENT`)
+  are lowercased as JavaScript does before the id charset applies, which
+  differs from `strings.ToLower` where it matters in U+0130: it lowercases
+  to `i` with a combining dot, outside the charset. `MESHY_CLI_CLIENT`
+  keeps its case.
 - `doctor` has 0.8's `agent` check, after `cli`, and its report an `agent`
   field (`id`, `surface`, `via`, or null): the agent API requests to Meshy
   name and the variable that decided it, never a value. An invalid

@@ -190,7 +190,7 @@ func TestGlobalFlagsAnyPosition(t *testing.T) {
 		if env["schema_version"] != "meshy.cli/v2" || env["command"] != "print.echo" || env["ok"] != true {
 			t.Errorf("%q: envelope %v", args, env)
 		}
-		if !strings.Contains(r.stderr, "level=DEBUG") || !strings.Contains(r.stderr, "user_agent=") {
+		if !strings.Contains(r.stderr, "level=DEBUG") || !strings.Contains(r.stderr, "user_agent_base=") {
 			t.Errorf("%q: --debug wrote no debug line to stderr: %q", args, r.stderr)
 		}
 	}

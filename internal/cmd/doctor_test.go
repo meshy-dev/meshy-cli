@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -932,5 +933,34 @@ func TestDoctorSavesTheReport(t *testing.T) {
 	}
 	if b, err := os.ReadFile(failed); err != nil || !strings.Contains(string(b), `"api_ready": false`) {
 		t.Errorf("saved %q: %v", b, err)
+	}
+}
+
+// Without --debug, a command that names no agent reads none of the agents'
+// variables: the debug line's detection runs only with --debug.
+func TestNoDebugReadsNoAgentVariable(t *testing.T) {
+	e := newAuthEnv(t)
+	e["MESHY_CATALOG"] = "embedded"
+	var mu sync.Mutex
+	read := map[string]bool{}
+	var out, errOut bytes.Buffer
+	code := Execute(t.Context(), Options{
+		Args:   []string{"catalog", "status", "--format", "json"},
+		Stdout: &out,
+		Stderr: &errOut,
+		Getenv: func(k string) string {
+			mu.Lock()
+			read[k] = true
+			mu.Unlock()
+			return e[k]
+		},
+	})
+	if code != 0 {
+		t.Fatalf("exit %d: %s %s", code, out.String(), errOut.String())
+	}
+	for _, k := range []string{"CURSOR_AGENT", "MESHY_CLI_AGENT", "AI_AGENT"} {
+		if read[k] {
+			t.Errorf("read %s without --debug", k)
+		}
 	}
 }
