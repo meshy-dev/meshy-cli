@@ -51,7 +51,8 @@ Creative Lab takes an API key only.
 **Scopes:** a browser login asks for the OAuth scopes the API commands need,
 as the reference of the site it signs in on lists them (the CLI's copy, else
 the one this release was built with). The API refuses a command whose scope
-the login lacks (`scope_not_granted`); log in again to get it. Should the list
+the login lacks (`scope_not_granted`): run `meshy catalog refresh`, so the
+copy has that command, then log in again. Should the list
 grow past the 512 characters the sign-in server keeps, the login asks for the
 scopes of the built-in commands and warns which it left out.
 
@@ -205,10 +206,12 @@ local files) come with a release.
   is six hours old, a command that sent a request to the API, or
   `meshy schema`, fetches one in the background, without delaying that
   command. A background fetch is not started within 15 minutes of the last
-  one, so an offline machine is not asked on every run.
+  one that started or ended, so an offline machine is not asked on every run;
+  runs that end at the same moment may still each start one.
 - **Something new:** a command, or a flag of an API command, that the copy
   lacks makes the CLI fetch the reference once (for up to 5 seconds, and not
-  within a minute of the last fetch) before it says it does not know it. Give
+  within a minute of the last fetch that ended) before it says it does not
+  know it. Give
   such a new flag a value that starts with `-` as `--flag=value`: until the
   copy has the flag, the CLI cannot tell that it takes one.
 - **Fallback:** a reference that cannot be fetched, or is not usable (over
