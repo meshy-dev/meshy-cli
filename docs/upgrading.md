@@ -131,9 +131,10 @@ error (exit 2).
 **The API checks media URLs.** Before a paid create, 0.8 requested each
 http(s) media URL and checked each data URI, and stopped with a usage error
 (exit 2) when one could not be used. 1.0 sends URLs and data URIs as given,
-and the API checks them: a URL it cannot download is refused before any task
-is created, so nothing is charged, with HTTP 400 (`validation`, exit 4) and
-the API's code (`input_download_failed`) in `error.details.code`. A local
+and the API checks them. An image URL it cannot download, for one, is refused
+with HTTP 400 (`validation`, exit 4, `input_download_failed` in
+`error.details.code`) and no task is created; other inputs may be checked
+only once the task runs, so read the exit code and the task's status. A local
 file is still read and sent inline.
 
 | 0.8 | 1.0 |
