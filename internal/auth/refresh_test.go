@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/meshy-dev/meshy-cli/internal/auth/oauthtest"
@@ -472,6 +473,28 @@ func TestNoRefreshWhereTheFileCannotBeWritten(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A credentials lock another process holds past the wait says nothing about
+// whether the file can be written: the error stays local_io (exit 11) with
+// a retry, not the auth failure of a directory that cannot be written.
+func TestCannotStoreKeepsALockTimeoutRetryable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &Store{Path: filepath.Join(t.TempDir(), "credentials.v2.json")}
+		release, err := lockFile(t.Context(), store.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		_, err = lockFile(t.Context(), store.Path)
+		if err == nil {
+			t.Fatal("took a lock another holder has")
+		}
+		e, ok := errors.AsType[*output.Error](cannotStore("default", store, err))
+		if !ok || e.Code != output.CodeLocalIO || !e.Retryable || e.Recovery == nil || e.Recovery.Action != "retry" {
+			t.Errorf("%+v; want local_io, retryable, with a retry", e)
+		}
+	})
 }
 
 // readOnlyDuringTokenRequest makes the credentials directory read-only
