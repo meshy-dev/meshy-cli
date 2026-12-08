@@ -435,7 +435,7 @@ func agentCheck(d agent.Detection) doctorCheck {
 	c.Detail = found
 	if d.Override == agent.OverrideInvalid {
 		c.Status = checkWarn
-		c.Detail = "MESHY_CLI_AGENT is ignored: use lowercase letters, digits, '.' and '-' (at most 32), optionally '/<surface>', or 'none'; " + found
+		c.Detail = "MESHY_CLI_AGENT is ignored: use lowercase letters, digits, '.' and '-', starting with a letter or digit (at most 32), optionally '/<surface>' of the same (at most 16), or 'none'; " + found
 	}
 	return c
 }

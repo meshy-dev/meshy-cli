@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -208,6 +209,46 @@ func TestSurfaceFolds(t *testing.T) {
 		d := DetectOn(func(k string) string { return m[k] }, "linux", func(string) bool { return false })
 		if d.Token() != c.token {
 			t.Errorf("%s=%q: %q, want %q", entry, c.entry, d.Token(), c.token)
+		}
+	}
+}
+
+// One agent inside another inherits its variables: every command-line agent
+// wins over every IDE agent's marker and over a generic AI_AGENT, and every
+// IDE agent wins over a generic AI_AGENT (D-092), as in 0.8.
+func TestInnerAgentWins(t *testing.T) {
+	outer := map[string]string{"COPILOT_AGENT": "1", "CURSOR_AGENT": "1", "CLINE_ACTIVE": "true", "ROO_ACTIVE": "true", "AI_AGENT": "some-agent"}
+	commandLine := []struct {
+		token, via string
+		env        map[string]string
+	}{
+		{"hermes-agent", "HERMES_AGENT", map[string]string{"HERMES_AGENT": "true"}},
+		{"dsh", "DSH_SHELL", map[string]string{"DSH_SHELL": "1"}},
+		{"opencode", "OPENCODE", map[string]string{"OPENCODE": "1"}},
+		{"gemini-cli", "GEMINI_CLI", map[string]string{"GEMINI_CLI": "1"}},
+		{"kiro-cli", "AGENT_DISPLAY_OUT+AGENT_CONTEXT_OUT", map[string]string{"AGENT_DISPLAY_OUT": "/tmp/a", "AGENT_CONTEXT_OUT": "/tmp/b"}},
+		{"codex", "CODEX_THREAD_ID", map[string]string{"CODEX_THREAD_ID": "t"}},
+		{"claude-code", "CLAUDE_CODE_CHILD_SESSION", map[string]string{"CLAUDE_CODE_CHILD_SESSION": "1"}},
+	}
+	for _, c := range commandLine {
+		m := maps.Clone(outer)
+		maps.Copy(m, c.env)
+		d := DetectOn(func(k string) string { return m[k] }, "darwin", func(string) bool { return false })
+		if d.Token() != c.token || d.Agent.Via != c.via {
+			t.Errorf("%s inside the IDE agents: %q via %+v, want %q via %s", c.token, d.Token(), d.Agent, c.token, c.via)
+		}
+	}
+	ide := []struct{ marker, value, token string }{
+		{"COPILOT_AGENT", "1", "copilot/vscode"},
+		{"CURSOR_AGENT", "1", "cursor"},
+		{"CLINE_ACTIVE", "true", "cline"},
+		{"ROO_ACTIVE", "true", "roo-code"},
+	}
+	for _, c := range ide {
+		m := map[string]string{c.marker: c.value, "AI_AGENT": "some-agent"}
+		d := DetectOn(func(k string) string { return m[k] }, "darwin", func(string) bool { return false })
+		if d.Token() != c.token || d.Agent.Via != c.marker {
+			t.Errorf("%s with a generic AI_AGENT: %q via %+v, want %q", c.marker, d.Token(), d.Agent, c.token)
 		}
 	}
 }

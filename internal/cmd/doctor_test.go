@@ -761,7 +761,7 @@ func TestDoctorNamesTheAgent(t *testing.T) {
 			`API requests to Meshy name the agent "claude-code/desktop" (from AI_AGENT)`, map[string]any{"id": "claude-code", "surface": "desktop", "via": "AI_AGENT"}},
 		{"off", map[string]string{"CURSOR_AGENT": "1", "MESHY_CLI_AGENT": "none"}, "ok", "agent detection is off (MESHY_CLI_AGENT=none)", nil},
 		{"invalid", map[string]string{"CURSOR_AGENT": "1", "MESHY_CLI_AGENT": "not valid!"}, "warn",
-			`MESHY_CLI_AGENT is ignored: use lowercase letters, digits, '.' and '-' (at most 32), optionally '/<surface>', or 'none'; API requests to Meshy name the agent "cursor" (from CURSOR_AGENT)`,
+			`MESHY_CLI_AGENT is ignored: use lowercase letters, digits, '.' and '-', starting with a letter or digit (at most 32), optionally '/<surface>' of the same (at most 16), or 'none'; API requests to Meshy name the agent "cursor" (from CURSOR_AGENT)`,
 			map[string]any{"id": "cursor", "surface": "", "via": "CURSOR_AGENT"}},
 	}
 	for _, c := range cases {
