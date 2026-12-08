@@ -125,9 +125,9 @@ when there is one; `error.hint` says the same for a person.
 - **`--operation-id <id>`** names the journal record. Running the same
   request with the same id returns the recorded outcome instead of creating
   again; a different request under that id is refused (`operation_conflict`,
-  exit 2), and so is an id meshy-cli 0.8 recorded: `meshy operations show <id>`
-  says what happened to it. This is a local record, not a server-side
-  idempotency key.
+  exit 2), and so is an id meshy-cli 0.8 recorded:
+  [the upgrade guide](upgrading.md) says how to carry one on. This is a local
+  record, not a server-side idempotency key.
 - **Once the API has accepted a task**, its id is in
   `result.submission.task_id` (of a create or `make`), whatever fails
   afterwards: a failure after the create never reads as "no task was

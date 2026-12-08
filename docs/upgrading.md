@@ -33,11 +33,19 @@ first.
   `--operation-id`, `meshy operations` and `submission_unknown` (exit 10) work
   as before, on the commands' own `create`, and `meshy operations list` and
   `show` read what 0.8 recorded. A 1.0 create does not replay an operation id
-  0.8 recorded: it refuses it (`operation_conflict`, exit 2). Before a script
-  submits again, look the id up with `meshy operations show <id>`: if it was
-  accepted, carry on with its task id (`meshy tasks wait <task-id>`); if its
-  outcome is unknown, find out whether it made a task as
-  [scripting.md](scripting.md#create-wait-and-money) says.
+  0.8 recorded: it refuses it (`operation_conflict`, exit 2) with no
+  `error.recovery`, so its advice to use a new id holds only for a new
+  request. Before a script submits again, read the record with
+  `meshy operations show <id>`. Its `resource` says where the task is: a
+  Creative Lab stage (`creative-lab.figure.prototype` is
+  `meshy creative-lab figure prototype`), or `meshy tasks` for any other.
+  `accepted`: wait for its `task_id` there (`meshy tasks wait <task-id>`,
+  `meshy creative-lab figure prototype wait <task-id>`). `unknown`: with the
+  credential that sent it, page back through that place's `list` past the
+  record's `started_at` and resolve the record as
+  [scripting.md](scripting.md#create-wait-and-money) says (`--task-id` when
+  found; `--not-created` only after a second look minutes later, which lets
+  the same id submit again). Until then, do not submit again.
 - **Local tools.** `make`, `view`, `inspect faces`, `mesh prepare-print`,
   `slicer`, `doctor`, `api`, `--workspace` (it confines the files a command
   saves, not the configuration directory) and the proxy variables
