@@ -166,10 +166,11 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
 
 ## D-018 Engineering limits
 
+*Partly superseded by D-106: the Go CLI takes an SSE event up to 16 MiB.*
+
 - Media 50 MiB, task JSON 16 MiB, SSE event 1 MiB, download/OBJ 2 GiB, 5 redirects,
   preflight 10 s, download 300 s, lock wait 10 s. Enforced while reading, never by
   truncation. Tests inject smaller values through function parameters.
-- The Go CLI takes an SSE event up to 16 MiB instead: D-106.
 
 ## D-019 v1 envelope identity
 
