@@ -50,11 +50,34 @@ type runCatalog struct {
 	// envErr is set when MESHY_CATALOG holds something it cannot; the run
 	// then fails with a usage error.
 	envErr error
+	// runSite is the run's site, read once: the resolver of the --profile
+	// it was read for, and the API base with the read of the credentials
+	// file that chose it (auth.Site). The catalog is that site's, and the
+	// run sends with it (Invocation.adoptSite), so a login another process
+	// makes meanwhile cannot give the commands one site and the requests
+	// another.
+	runSite
+}
+
+type runSite struct {
+	resolver *auth.Resolver
+	site     *auth.Site
+	siteErr  error
+	// profile is the --profile the site was read for; reread is set when
+	// it came from the parsed flags rather than the raw arguments.
+	profile string
+	reread  bool
 }
 
 // loadRunCatalog chooses the run's catalog from the spec cache of the
-// run's site, without the network.
+// run's site, without the network. The site is read for --profile as the
+// raw arguments give it; a run whose parsed --profile differs is run
+// again on a catalog loaded for that one (loadRunCatalogFor).
 func loadRunCatalog(o Options) *runCatalog {
+	return loadRunCatalogFor(o, rawFlag(o.Args, "profile"), false)
+}
+
+func loadRunCatalogFor(o Options, profile string, reread bool) *runCatalog {
 	base, err := catalog.Load()
 	if err != nil {
 		// The catalog is embedded at build time and a test loads it, so
@@ -62,25 +85,26 @@ func loadRunCatalog(o Options) *runCatalog {
 		panic(err)
 	}
 	opts := live.Options{Getenv: o.Getenv, Overlay: overlay.CLI, Base: base, Require: requiredCommands, Streams: streamCommands}
-	rc := &runCatalog{opts: opts}
+	rc := &runCatalog{opts: opts, runSite: readRunSite(o.Getenv, profile, reread)}
 	opts.Pinned, rc.envErr = live.PinnedTo(o.Getenv)
 	if dir, err := catalogDir(o.Getenv); err == nil {
 		opts.Dir = dir
 	}
-	opts.URL, opts.URLErr = live.URL(o.Getenv, siteIsCN(o))
+	opts.URL, opts.URLErr = live.URL(o.Getenv, rc.siteErr == nil && auth.RegionOf(rc.site.BaseURL) == auth.RegionCN)
 	rc.opts = opts
 	rc.res = live.Load(opts)
 	return rc
 }
 
-// siteIsCN reports whether the run is on the China site, as its requests
-// will be: the profile named by --profile (read from the raw arguments,
-// before any parsing) or the active one, MESHY_REGION and the rest, as
-// auth.Resolver.Site decides. It reads the credentials file, never a
-// secret.
-func siteIsCN(o Options) bool {
-	site, err := auth.NewResolver(o.Getenv, rawFlag(o.Args, "profile"), "").Site()
-	return err == nil && auth.RegionOf(site.BaseURL) == auth.RegionCN
+// readRunSite reads the run's site for profile, as Invocation.Auth would:
+// MESHY_REGION and the rest, else that profile's or the active one's
+// region, as auth.Resolver.Site decides. It reads the credentials file,
+// never a secret.
+func readRunSite(getenv func(string) string, profile string, reread bool) runSite {
+	r := auth.NewResolver(getenv, profile, "")
+	configureResolver(r)
+	site, err := r.Site()
+	return runSite{resolver: r, site: site, siteErr: err, profile: profile, reread: reread}
 }
 
 // rawFlag is the last value of a global string flag in the raw arguments,
@@ -121,7 +145,7 @@ func (inv *Invocation) catalogAt(baseURL string) (*catalog.Catalog, error) {
 	if url != rc.opts.URL || (err == nil) != (rc.opts.URLErr == nil) {
 		opts := rc.opts
 		opts.URL, opts.URLErr = url, err
-		inv.catalog = &runCatalog{opts: opts, res: live.Load(opts), envErr: rc.envErr}
+		inv.catalog = &runCatalog{opts: opts, res: live.Load(opts), envErr: rc.envErr, runSite: rc.runSite}
 		inv.Log.Debug("catalog: this command's site has a catalog of its own", "url", url)
 		inv.catalog.logReport(inv.Log)
 	}
@@ -222,12 +246,12 @@ func (rc *runCatalog) fetchNow(ctx context.Context, log *slog.Logger) *runCatalo
 			return nil
 		default:
 			log.Debug("catalog: fetched a new spec; running again", "url", rc.opts.URL, "version", out.After.Version)
-			return &runCatalog{opts: rc.opts, res: &live.Result{Catalog: out.Catalog, Info: out.After, Report: out.Report}}
+			return &runCatalog{opts: rc.opts, res: &live.Result{Catalog: out.Catalog, Info: out.After, Report: out.Report}, runSite: rc.runSite}
 		}
 	}
 	if res := live.Load(rc.opts); res.Info.Source == live.SourceRemote && res.Info.SHA256 != rc.res.Info.SHA256 {
 		log.Debug("catalog: another run cached a new spec; running again", "url", rc.opts.URL, "version", res.Info.Version)
-		return &runCatalog{opts: rc.opts, res: res}
+		return &runCatalog{opts: rc.opts, res: res, runSite: rc.runSite}
 	}
 	return nil
 }

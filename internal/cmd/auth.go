@@ -42,6 +42,36 @@ func (inv *Invocation) site() func() (*auth.Site, error) {
 	return inv.runSite
 }
 
+// errSiteReread is adoptSite's answer when the parsed --profile is not the
+// one the run's site was read for: a flag's value was "--profile", which
+// the raw arguments took for the flag. The run goes again on the site and
+// catalog of the parsed one; nothing has run.
+var errSiteReread = errors.New("the run's site was read for another --profile")
+
+// adoptSite makes the run's site the one its catalog was chosen for
+// (runCatalog.runSite): the executors send to that API base with the
+// credential of the same read of the credentials file, and Auth is the
+// resolver that read it. A run without a run catalog (tests) reads its
+// site on first use, as site does.
+func (inv *Invocation) adoptSite() error {
+	rc := inv.catalog
+	if rc == nil || rc.resolver == nil {
+		return nil
+	}
+	if inv.Globals.Profile != rc.profile {
+		if rc.reread {
+			return output.Errorf(output.CodeUsage, "these arguments give --profile as %q and as %q; give it as --profile=<name>", rc.profile, inv.Globals.Profile)
+		}
+		return errSiteReread
+	}
+	r := rc.resolver
+	r.APIKeyFile = inv.Globals.APIKeyFile
+	r.Keyring.Log = inv.Log
+	inv.auth = r
+	inv.runSite = func() (*auth.Site, error) { return rc.site, rc.siteErr }
+	return nil
+}
+
 // storedProfile is the stored profile this run's credentials come from
 // (auth.Site.Profile) and the kind of credential it held (auth.Site.Kind):
 // "" before the run resolved a credential, or when it did not come from a

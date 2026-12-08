@@ -893,3 +893,92 @@ func TestAnInterruptedFetch(t *testing.T) {
 		})
 	}
 }
+
+// bySite sends every spec request to srv, saying which docs site it was
+// for in X-Docs-Site.
+type bySite struct{ srv *httptest.Server }
+
+func (b bySite) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("X-Docs-Site", r.URL.Host)
+	r.URL.Host = strings.TrimPrefix(b.srv.URL, "https://")
+	return b.srv.Client().Transport.RoundTrip(r)
+}
+
+// A run's commands, its requests and meta.catalog follow one read of its
+// site: a login another process makes while the run fetches the spec, and
+// a flag whose value is "--profile", leave them on one site.
+func TestOneSitePerRun(t *testing.T) {
+	ai := specDoc(t)
+	ai["info"].(map[string]any)["version"] = "v-ai"
+	ai["components"].(map[string]any)["schemas"].(map[string]any)["RemeshRequest"].(map[string]any)["properties"].(map[string]any)["finish"] = map[string]any{"type": "string"}
+	cn := specDoc(t)
+	cn["info"].(map[string]any)["version"] = "v-cn"
+	env := map[string]string{"MESHY_CONFIG_DIR": t.TempDir(), "MESHY_KEYRING": "file"}
+	credentials := filepath.Join(env["MESHY_CONFIG_DIR"], "credentials.v2.json")
+	activate := func(profile string) {
+		b, err := os.ReadFile(credentials)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		var f map[string]any
+		if err := json.Unmarshal(b, &f); err != nil {
+			t.Error(err)
+			return
+		}
+		f["active_profile"] = profile
+		b, _ = json.Marshal(f)
+		if err := os.WriteFile(credentials, b, 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	var loginDuringFetch atomic.Bool
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		doc := ai
+		if r.Header.Get("X-Docs-Site") == "docs.meshy.cn" {
+			doc = cn
+		}
+		if loginDuringFetch.Swap(false) {
+			activate("cn") // another process signs in on the China site
+		}
+		w.Write(specJSON(t, doc))
+	}))
+	t.Cleanup(srv.Close)
+	orig := live.Transport
+	t.Cleanup(func() { live.Transport = orig })
+	live.Transport = func(func(string) string) http.RoundTripper { return bySite{srv} }
+
+	for _, args := range [][]string{
+		{"auth", "login", "--with-key", "msy_cn_key_0000000000", "--region", "cn", "--profile", "cn"},
+		{"auth", "login", "--with-key", "msy_ai_key_0000000000", "--region", "global", "--profile", "default"},
+	} {
+		if r := runEnv(t, env, args...); r.code != 0 {
+			t.Fatalf("%v: exit %d\n%s", args, r.code, r.stdout)
+		}
+	}
+	sent := func(r run) (string, string) {
+		env := r.envelope(t)
+		url, _ := env["result"].(map[string]any)["request"].(map[string]any)["url"].(string)
+		return url, catalogMetaOf(t, r)["url"].(string)
+	}
+
+	// A login during the fetch for --finish, which only the docs site's
+	// spec has: the run goes on with the site it started with.
+	loginDuringFetch.Store(true)
+	r := runEnv(t, env, "remesh", "create", "--input-task-id", "0193a1b2-0000-7000-8000-0000000000aa", "--target-polycount", "30000", "--finish", "matte", "--dry-run", "--format", "json")
+	if url, spec := sent(r); r.code != 0 || !strings.HasPrefix(url, "https://api.meshy.ai/") || spec != live.GlobalURL {
+		t.Fatalf("exit %d, request %q, spec %q\n%s", r.code, url, spec, r.stdout)
+	}
+
+	// --prompt's value is "--profile": the raw arguments take the last
+	// --profile for another profile than the parsed flags do.
+	activate("default")
+	if r := runEnv(t, map[string]string{"MESHY_CONFIG_DIR": env["MESHY_CONFIG_DIR"], "MESHY_KEYRING": "file", "MESHY_REGION": "cn"}, "catalog", "refresh"); r.code != 0 {
+		t.Fatalf("cn refresh: exit %d\n%s", r.code, r.stdout)
+	}
+	r = runEnv(t, env, "--profile", "cn", "text-to-3d", "create", "--prompt", "--profile", "--texture-model", "meshy-7", "--dry-run", "--format", "json")
+	if url, spec := sent(r); r.code != 0 || !strings.HasPrefix(url, "https://api.meshy.cn/") || spec != live.CNURL {
+		t.Fatalf("exit %d, request %q, spec %q\n%s", r.code, url, spec, r.stdout)
+	}
+}

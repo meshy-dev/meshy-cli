@@ -143,6 +143,9 @@ func RunE(action Action) func(*cobra.Command, []string) error {
 		if inv.Globals.Debug {
 			inv.Log = newLogger(inv.Stderr, slog.LevelDebug)
 		}
+		if err := inv.adoptSite(); err != nil {
+			return err
+		}
 		inv.Log.Debug("run", "command", inv.Command, "version", version.Version,
 			"user_agent", version.UserAgent(), "format", string(format))
 		if inv.catalog != nil {
@@ -175,6 +178,11 @@ func Execute(ctx context.Context, o Options) int {
 
 func executeCatalog(ctx context.Context, o Options, rc *runCatalog, retried bool) int {
 	inv, found, err := start(ctx, o, rc, retried, append(builtins(), apiCommands(rc.catalog())...))
+	if errors.Is(err, errSiteReread) {
+		// --profile parsed differently from how the raw arguments read it:
+		// again, on the catalog and site of the parsed one. Nothing ran.
+		return executeCatalog(ctx, o, loadRunCatalogFor(o, inv.Globals.Profile, true), retried)
+	}
 	if !retried && inv.unknownMet(found, err) {
 		level := slog.LevelWarn
 		if inv.Globals.Debug || debugAsked(o.Args) {

@@ -1993,18 +1993,28 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   and the builder the binary carries (`build.Runtime`). A spec is read by
   the code that reads specs today, so no catalog format has to stay
   readable by older binaries.
+- A run reads its site once, before its flags are parsed (`--profile` as
+  the raw arguments give it): the catalog is that site's, and the run
+  sends to that site with the credential of the same read of the
+  credentials file, so a login another process makes meanwhile, even while
+  the run fetches the spec, cannot give its commands one site and its
+  requests another. When the parsed `--profile` is not the one read (a
+  flag's value was `--profile`), the run goes again on the parsed one's
+  site before anything ran.
 - The spec is cached under the configuration directory
   (`catalog/<host>-<digest of the URL>.spec`: a header line with the URL,
   digest, `info.version` and fetch time, then the bytes as fetched),
-  replaced whole. A run reads no network for it: a cache older than six
+  replaced whole; on Windows a read that fails while another run replaces
+  it is tried again. A run reads no network for it: a cache older than six
   hours is refreshed by a detached child after a run that sent a request
   to the API, or in which `meshy schema` listed or found commands; a run
   that did neither (a local command, a dry run, a usage error) starts
-  none. It is tried at most every 15 minutes while it fails. A run that meets a command or flag
-  its catalog lacks (an unknown command, a group's `--help` with one, an
-  unknown flag of a generated command or a group, `meshy schema` of one)
-  fetches once, for up to 5 seconds, and runs again on the new catalog
-  when the spec changed; within a minute of the last fetch it does not
+  none. It is tried at most every 15 minutes while it fails. A run that
+  meets a command or flag its catalog lacks (an unknown command, a group's
+  `--help` with one, an unknown flag of a generated command or a group,
+  `meshy schema` of one) fetches once, for up to 5 seconds, and runs again
+  on the new catalog when the spec changed (interrupted meanwhile, it ends
+  as interrupted); within a minute of the last fetch it does not
   fetch, but runs again on a spec another run cached meanwhile. These
   limits are kept per configuration directory and are a best effort: runs
   that start at the same moment may each fetch once.
