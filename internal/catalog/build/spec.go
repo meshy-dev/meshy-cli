@@ -26,8 +26,8 @@ var notIssueKeys = []string{"MPEG-4"}
 
 var httpMethods = []string{"get", "put", "post", "delete", "patch", "head", "options", "trace"}
 
-// lockFile is spec/lock.json: the spec's version and digest, and where it
-// was merged from.
+// lockFile is spec/lock.json: the spec's version and digest, and the address
+// it was copied from.
 type lockFile struct {
 	Version string          `json:"version"`
 	SHA256  string          `json:"sha256"`

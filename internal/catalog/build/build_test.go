@@ -361,4 +361,10 @@ func TestRepoSpec(t *testing.T) {
 	if got := names(cat); !slices.Equal(got, want) {
 		t.Fatalf("commands =\n%q\nwant\n%q", got, want)
 	}
+	// The creates the API reference says charge credits.
+	for _, path := range [][]string{{"model-edit", "create"}, {"video-to-motion", "create"}} {
+		if got := cat.Find(path).Billing; got != "may-charge" {
+			t.Errorf("%s billing = %q, want may-charge", strings.Join(path, " "), got)
+		}
+	}
 }
