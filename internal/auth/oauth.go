@@ -87,9 +87,8 @@ func unavailable(origin, what string) *output.Error {
 type oauth struct {
 	client *http.Client
 	origin string
-	// userAgent is version.UserAgent: sign-in never names the AI agent
-	// (D-092), since an answer may send the browser or the next request
-	// elsewhere.
+	// userAgent is version.UserAgent: sign-in does not name the AI agent,
+	// as in 0.8 (D-092, D-107).
 	userAgent string
 }
 

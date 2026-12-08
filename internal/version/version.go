@@ -19,10 +19,10 @@ var Version = "0.0.0-dev"
 // maxClient caps MESHY_CLI_CLIENT's part of the User-Agent.
 const maxClient = 100
 
-// UserAgent is the User-Agent of the requests that follow redirects to
-// wherever they lead (sign-in, asset downloads, the spec fetch), since the
-// host they end on is not chosen here, and of API requests to a base that is
-// not Meshy's:
+// UserAgent is the User-Agent of every request but those of the API client
+// to a Meshy host: sign-in, refresh and revocation, as 0.8 sends them; file
+// downloads and the spec fetch, which follow redirects to hosts not chosen
+// here; and API requests to any other host:
 //
 //	meshy-cli/<version> (<platform> <arch>; go<version>)[ <client>]
 //

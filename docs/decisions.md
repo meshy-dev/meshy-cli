@@ -2206,11 +2206,14 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
 - The agent segment goes on the requests of the API client (`exec`, which
   every API command, `api` and the stream of `tasks stream` use) when the
   URL's host is Meshy's (`meshy.ai`, `meshy.cn` and their subdomains). That
-  client follows no redirect, so that host is the only one reached. Any other host, a server on this
-  machine included, gets the string without it. Sign-in, refresh and
-  revocation, file downloads and the fetch of the API reference from the
-  docs site (D-103), which follows redirects, send the string without it
-  too, with `MESHY_CLI_CLIENT`'s part. The update check is unchanged.
+  client follows no redirect, so that host is the only one reached. Any
+  other host, a server on this machine included, gets the string without
+  it. File downloads and the fetch of the API reference from the docs site
+  (D-103) follow redirects, so they send the string without it too. So do
+  sign-in, refresh and revocation, as in 0.8, although here they follow no
+  redirect and reach only the API base's origin (the OAuth metadata must
+  name endpoints there). All of these carry `MESHY_CLI_CLIENT`'s part; the
+  update check, which asks npm, sends neither, as before.
 - The rules are D-092's, in `internal/agent`. Its case table is 0.8's
   `tests/fixtures/agent-env-cases.json`, copied to
   `internal/agent/testdata/`; while both are in the tree a test fails when
