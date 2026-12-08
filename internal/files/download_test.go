@@ -392,6 +392,12 @@ func TestDownloadOneFile(t *testing.T) {
 			t.Errorf("-o %s %v all=%v: %v, want a usage error", c.output, c.keys, c.all, err)
 		}
 	}
+	// --all to a path is every file, the low-poly ones too: two GLBs are not
+	// one file.
+	twoGLBs := `{"id":"t12","type":"text-to-3d","output":{"model_urls":{"glb":"https://f.test/o/model.glb"},"low_poly":{"id":"lp","status":"SUCCEEDED","model_urls":{"glb":"https://f.test/o/low.glb"},"thumbnail_url":null,"task_error":null}}}`
+	if _, _, err := Download(t.Context(), Request{Task: h.task(twoGLBs), Output: filepath.Join(outDir(t), "car.glb"), All: true}); codeOf(err) != output.CodeUsage {
+		t.Errorf("--all -o car.glb on a task with a low-poly GLB: %v, want a usage error", err)
+	}
 	// Only the low-poly model came as FBX: a path does not pick it.
 	if _, _, err := Download(t.Context(), Request{Task: h.task(withLowPoly), Output: filepath.Join(outDir(t), "car.fbx")}); codeOf(err) != output.CodeUsage {
 		t.Errorf("-o car.fbx on a task whose FBX is the low-poly model's: %v, want a usage error", err)

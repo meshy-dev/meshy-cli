@@ -956,6 +956,12 @@
         }
       ],
       "body_description": "Send `input_task_id` or `model_url`; sending both returns `400` (`parameters_conflict`), and neither returns `400` (`parameter_missing`).",
+      "exclusive": [
+        [
+          "input_task_id",
+          "model_url"
+        ]
+      ],
       "billing": "may-charge",
       "hint": "Reshapes an untextured model, all over or around --selection-face-indices: pass the model's task id as --input-task-id. A model file that is not watertight needs print repair create first; then pass that task's id. The result is a new mesh whose faces are numbered anew, so pick faces again before editing it once more.",
       "media": [

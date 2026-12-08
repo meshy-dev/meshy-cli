@@ -121,6 +121,8 @@ operations:
       pass that task's id. The result is a new mesh whose faces are numbered
       anew, so pick faces again before editing it once more.
     media: {model_url: model, reference_image_urls: image}
+    exclusive:
+      - [input_task_id, model_url]
   createMultiImageTo3DTask:
     billing: may-charge
     hint: >-
