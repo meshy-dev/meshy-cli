@@ -320,7 +320,9 @@ Flags that take an image, a model or a video (`--image-url`, `--image-urls`,
 URI; `--dry-run` shows a placeholder naming the file. `meshy schema
 <command>` gives each flag's full description, with the formats and sizes the
 API takes; a local file over 200 MiB is refused before it is read, so give its
-URL instead.
+URL instead. Sending a file inline takes about six times its size in memory,
+about 1.2 GB for a 200 MB video; on a machine with little memory, give a large
+file's URL too.
 
 ## Saving files
 
