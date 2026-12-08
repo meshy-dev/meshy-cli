@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -379,22 +381,29 @@ func legacyLeftHint(store *Store, then string) string {
 // could not have been stored, typically in a sandbox that can read the
 // credentials file but not write next to it: a refresh spends the refresh
 // token whether or not the new one is kept. It is the error only once the
-// access token can no longer be used, so where the directory cannot be
-// written it is an auth failure (exit 3), as for any login that has to be
-// renewed. A lock another process held past the wait (retryable) stays
-// local_io with its retry: running the command again may refresh.
+// access token can no longer be used. Where the system refuses the write
+// (writeRefused) it is an auth failure (exit 3), as for any login that has
+// to be renewed. Any other failure stays local_io: a lock another process
+// held past the wait keeps its retry, and a broken path is not a login to
+// renew.
 func cannotStore(name string, store *Store, err error) error {
 	e, ok := errors.AsType[*output.Error](err)
 	if !ok || e.Code != output.CodeLocalIO {
 		return err
 	}
 	wrapped := *e
-	if !e.Retryable {
+	if writeRefused(e.Err) {
 		wrapped.Code = output.CodeAuth
 	}
 	wrapped.Message = fmt.Sprintf("the login stored as profile '%s' is due for a refresh, which needs to write the credentials file: %s", name, e.Message)
 	wrapped.Hint = fmt.Sprintf("Run any meshy command where %s is writable (outside a sandbox) to refresh the login, then retry; or export MESHY_API_KEY.", store.dir())
 	return &wrapped
+}
+
+// writeRefused reports whether err is a write the system refused: a
+// directory that is read-only, or not this process's to write (a sandbox).
+func writeRefused(err error) bool {
+	return errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS)
 }
 
 // redeem sends a refresh token to the authorization server of base. The

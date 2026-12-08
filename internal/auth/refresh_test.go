@@ -3,12 +3,14 @@ package auth
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -472,6 +474,48 @@ func TestNoRefreshWhereTheFileCannotBeWritten(t *testing.T) {
 				t.Errorf("%v; want auth naming the directory to refresh from", err)
 			}
 		})
+	}
+}
+
+// Only a write the system refuses (a directory that is read-only or not
+// ours, as in a sandbox) makes the expired login an auth failure. Any other
+// local failure on the way, here a file where the lock directory should be,
+// stays local_io (exit 11): it is not a login to renew. No refresh is sent
+// either way.
+func TestNoRefreshWhereTheLockPathIsBroken(t *testing.T) {
+	fx := newOAuthFixture(t)
+	locks := filepath.Join(filepath.Dir(fx.store.Path), "locks")
+	if err := os.RemoveAll(locks); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(locks, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fx.clock.Advance(16 * time.Minute)
+	_, err := fx.resolve(t.Context())
+	if refreshes, _, _, _, _ := fx.srv.Counts(); refreshes != 0 {
+		t.Errorf("%d refresh requests, want none", refreshes)
+	}
+	if e, ok := errors.AsType[*output.Error](err); !ok || e.Code != output.CodeLocalIO {
+		t.Errorf("%v; want local_io", err)
+	}
+}
+
+// A refused write is a permission error or a read-only file system, as the
+// OS reports them under a path; nothing else is.
+func TestWriteRefused(t *testing.T) {
+	cases := map[error]bool{
+		syscall.EACCES:  true,
+		syscall.EPERM:   true,
+		syscall.EROFS:   true,
+		syscall.ENOTDIR: false,
+		errors.New("x"): false,
+	}
+	for errno, want := range cases {
+		err := localIO(&fs.PathError{Op: "open", Path: "credentials.v2.json", Err: errno}, "writing")
+		if got := writeRefused(err.Err); got != want {
+			t.Errorf("writeRefused(%v) = %v, want %v", err, got, want)
+		}
 	}
 }
 
