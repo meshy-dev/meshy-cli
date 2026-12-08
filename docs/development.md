@@ -1,70 +1,64 @@
 # Developing meshy-cli
 
-## Install from source
+meshy-cli 1.0 is written in Go. The TypeScript 0.8 releases are developed on
+the `main` branch.
+
+## Build and test
+
+You need the Go version `go.mod` names.
 
 ```bash
-# straight from git (`prepare` builds dist for you)
-npm i -g git+https://github.com/meshy-dev/meshy-cli.git
-
-# or clone for local development
-pnpm install
-pnpm build
-node dist/index.js --help
-pnpm link --global       # exposes `meshy` / `meshy-cli` on $PATH
-pnpm typecheck && pnpm test   # `pnpm test` rebuilds dist first (subprocess tests run it)
+go build -o meshy ./cmd/meshy     # reports version 0.0.0-dev
+./meshy --help
+go vet ./...
+go test ./...
 ```
 
-## Project layout
+A few tests also run meshy-cli 0.8.8, to show that each release reads the
+credentials the other wrote: point `MESHY_TEST_TS_CLI` at an installed
+`meshy-cli@0.8.8` package directory to include them, as CI does.
+
+`go run ./cmd/dist -out dist` builds what a release publishes: the binary for
+each platform, one npm package per platform, and the release archives with
+`checksums.txt`. The version comes from `package.json`, whose
+`optionalDependencies` must name every platform package at that same version.
+
+## Layout
 
 ```
 meshy-cli/
-├── src/
-│   ├── index.ts             # CLI entry: update-check policy, SIGINT, unified error exit
-│   ├── root.ts              # root command + global flag wiring
-│   ├── cmd/                 # make, auth, balance, resources, api, one file per endpoint,
-│   │                        # uv-unwrap, creative-lab, animation-catalog, showcases,
-│   │                        # download, inspect, mesh, slicer, doctor
-│   ├── client/
-│   │   ├── resource-registry.ts  # every resource: path, family, verbs, billing, media fields
-│   │   ├── transport.ts     # per-family HTTP transport (auth scope, deadlines, redirects)
-│   │   ├── endpoints/       # TaskEndpoint + balance / catalog / showcases
-│   │   └── types.ts         # Zod task schemas
-│   └── internal/
-│       ├── result.ts / errors.ts   # v1 envelope, error codes, exit codes
-│       ├── task-command.ts  # create/get/list/wait/stream/delete factory
-│       ├── operation-store.ts      # submission journal (single POST, unknown outcomes)
-│       ├── stream.ts / poll.ts     # SSE parser + cancellable polling
-│       ├── artifacts.ts / download.ts  # asset keys, safe downloads, the -o layout
-│       ├── inspect.ts / obj-transform.ts / slicers.ts / doctor.ts
-│       ├── config.ts / runtime.ts / env-file.ts / credentials.ts / oauth.ts
-│       └── atomic-file.ts / paths.ts / lock.ts
-├── tests/                   # node:test unit, contract and black-box tests
-├── skills/                  # agent-facing skill (published)
-├── docs/                    # usage, scripting, development, decisions
-├── package.json
-└── README.md
+├── cmd/
+│   ├── meshy/          # the CLI's main package
+│   ├── catalog-gen/    # writes internal/catalog/catalog.json
+│   └── dist/           # builds the binaries, npm packages and archives
+├── internal/
+│   ├── catalog/        # the command catalog generated from the API spec
+│   ├── cmd/            # the commands: the generated API commands and the hand-written ones
+│   ├── exec/           # sends API requests: one create, waits, streams
+│   ├── auth/           # logins, the credentials file, the OS key store
+│   ├── files/          # local inputs and downloads
+│   ├── operations/     # the local journal of creates
+│   └── output/         # the envelope, error codes, exit codes
+├── spec/               # the Meshy API v2 spec the commands are generated from
+├── overlay/cli.yaml    # what the spec does not say: billing, local inputs, hints
+├── npm/meshy.js        # the npm launcher that runs the platform binary
+├── docs/               # usage, scripting, upgrading, development, decisions
+└── package.json        # the meshy-cli npm package
 ```
 
-## Design notes
+## The API commands are generated
 
-- **Two layers, one of them opinion-free.** `make` chains endpoints; the
-  resource commands expose them one at a time. `make` picks its chain from the
-  input type alone and stops there.
-- **Plan first, then spend.** `make` computes the whole chain before creating
-  anything, so `--dry-run` and a real run share one code path and one estimate.
-- **One POST, journaled.** Every billable create is recorded before it is sent;
-  a lost answer is reported as unknown, never re-sent.
-- **One registry.** `src/client/resource-registry.ts` is the only place a path,
-  API family, verb set or media field is declared; commands, the `resources`
-  index and the transport all read from it.
-- **Credentials have a scope.** The API credential goes to the API origins it
-  was resolved for and nowhere else — not to asset hosts, not to the public
-  catalog, not across redirects.
-- **`--data` escape hatch.** Every `create` accepts a raw JSON object (or
-  `@file.json`) that merges with structured flags (flags win, explicit `false`
-  and `0` survive).
-- **Stdout is reserved for command output.** Logs, progress and errors' prose go
-  to stderr so pipes (`| jq`, `-o file`) stay clean.
+Each API command comes from `spec/openapi.v2.json`, the API v2 reference as
+OpenAPI, plus `overlay/cli.yaml`, which adds what the reference does not say
+(billing, which flags take a local file, hints for agents). The overlay can
+only refer to operations and fields the spec has. After either changes:
+
+```bash
+go generate ./internal/catalog
+```
+
+`go test ./...` fails when `internal/catalog/catalog.json` is stale.
+[spec/README.md](../spec/README.md) says how the spec is updated.
 
 ## Design decisions
 

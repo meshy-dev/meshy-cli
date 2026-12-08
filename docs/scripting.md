@@ -1,172 +1,239 @@
 # meshy-cli for scripts and agents
 
-The rule: **a terminal gets a readable view, everything else gets JSON.** An
-untyped `--format` resolves to `pretty` when stdout is a TTY and to `json`
+The rule: **a terminal gets a readable view of a result, everything else gets
+JSON.** An untyped `--format` is `pretty` when stdout is a terminal and `json`
 otherwise, so a pipe, a redirect, `$(...)`, CI and every agent subprocess read
-JSON without asking. Say it anyway — `--format json` — and
-the shape is yours however you are spawned. Progress and prose go to stderr;
-stdout is only the result. Never parse `pretty`: it is a view that drops fields.
+JSON without asking. Say it anyway (`--format json`) and the shape is yours however
+you are spawned. Progress and prose go to stderr; stdout is only the result.
+Never parse `pretty`: it is a view that drops fields.
 
-## Stable machine output: the envelope
+## The envelope
 
-Every command prints one envelope with six fixed keys on stdout, in `json` or
-`ndjson` — there is no other data model. Add `--format pretty` to see the
-human view instead:
+In `json`, a command prints one envelope with six fixed keys on stdout;
+`pretty` is a view of it for a person, and `--format ndjson` prints it on one
+line (`tasks stream` prints each task event on a line of its own, and the
+outcome last). Help prints plain text whatever `--format` says: `--help`,
+`meshy help …`, and a command group run alone (`meshy`, `meshy auth`), as
+does `--version`.
 
 ```json
 {
-  "schema_version": "meshy.cli/v1",
-  "command": "image-to-3d.get",
+  "schema_version": "meshy.cli/v2",
+  "command": "remesh.create",
   "ok": true,
   "result": {
-    "task": { "task_id": "…", "resource": "image-to-3d", "status": "IN_PROGRESS", "progress": 52,
-              "face_count": null, "consumed_credits": null, "model_urls": {}, "task_error": null, "…": "…" },
-    "submission": { "state": "accepted", "operation_id": null },
-    "downloads": { "state": "not_requested", "files": [], "metadata_path": null },
-    "saved_json": null
+    "task": {
+      "id": "0193a1b2-0000-7000-8000-000000000001",
+      "type": "remesh",
+      "status": "PENDING",
+      "progress": 0,
+      "input": { "input_task_id": "0193a1b2-0000-7000-8000-0000000000aa", "target_polycount": 30000 },
+      "output": null
+    },
+    "submission": {
+      "state": "accepted",
+      "operation_id": "op-create-accepted",
+      "task_id": "0193a1b2-0000-7000-8000-000000000001"
+    }
   },
   "error": null,
   "warnings": []
 }
 ```
 
-`ok` says whether the CLI operation completed; `result.task.status` is the
-server's task state. A `get` of a FAILED task is `ok:true` (the query worked);
-a `wait` that ends on FAILED is `ok:false` with the whole task kept in `result`.
-Fields the server did not send are `null` — a missing `face_count` is never `0`.
-`--include-raw` adds the untouched response under `result.task.raw`;
-`--save-json <file>` writes the raw API JSON (never the envelope) and refuses to
-overwrite. Progress and update notices go to stderr, so stdout is always exactly
-one JSON document (`ndjson` streams emit one line per event plus a final
-`outcome` line). Errors are envelopes too:
+- `command` is the command path joined with dots (`tasks.get`,
+  `print.analyze.create`).
+- `result.task` is the task exactly as the API v2 sent it: `id`, `type`,
+  `status`, `progress`, `input` and `output`, where the type's results live
+  (`output.model_urls`, `output.thumbnail_url`, …). Its fields are in the
+  [API reference](https://docs.meshy.ai/en/api/) and in
+  `meshy schema tasks get`. A create without `--wait` puts the API's response
+  in `result.task` as it came: its status is the API's (a print analysis can
+  come back `SUCCEEDED`), and a text-to-3d create can answer with only
+  `{"result": "<id>"}`. With `--wait`, `result.task` is the task as the wait
+  last read it. A replay of a recorded `--operation-id` never sends the create
+  again: without `--wait` it sends nothing and has `result.task: null`; with
+  `--wait` it waits for the recorded task as any `--wait` does, and
+  `result.task` is the task it read. Take a created task's id from
+  `result.submission.task_id`.
+- A list is `{"data": [...], "has_more": ...}` in `result`; page on with
+  `--page-num` while `has_more` is `true`.
+- `ok` says whether the CLI operation completed; `result.task.status` is the
+  task's state. A `get` of a FAILED task is `ok: true` (the read worked); a
+  `wait` that ends on FAILED is `ok: false`, with the task kept in `result`.
+- `warnings` are `{code, message}` objects, such as `unknown_value` when a flag
+  value is not one the CLI knows (it is sent anyway; the API decides).
+
+Errors are envelopes too:
 
 ```json
-{ "schema_version": "meshy.cli/v1", "command": "text-to-3d.create", "ok": false,
-  "result": { "submission": { "state": "unknown", "operation_id": "…" }, "task": null },
-  "error": { "code": "submission_unknown", "message": "…", "http_status": null, "retryable": false,
-             "recovery": { "action": "reconcile", "automatic": false, "command": "meshy text-to-3d list …" } },
-  "warnings": [] }
+{
+  "schema_version": "meshy.cli/v2",
+  "command": "remesh.create",
+  "ok": false,
+  "result": {
+    "task": null,
+    "submission": { "state": "unknown", "operation_id": "op-create-lost-unknown", "task_id": null }
+  },
+  "error": {
+    "code": "submission_unknown",
+    "message": "remesh.create was sent but its outcome is unknown (…)",
+    "http_status": null,
+    "retryable": false,
+    "recovery": { "action": "reconcile", "automatic": false, "command": "meshy tasks list" },
+    "hint": "…"
+  },
+  "warnings": []
+}
 ```
 
-## Create, wait, stream and money
+`error.code` is one of the names in the exit-code table below, and decides the
+exit code. When the API answered with an error, `error.message` carries its
+message and `error.details` its own `code`, `type` and `doc_url`. `error.recovery.action` says what to do next (`login`,
+`retry`, `wait`, `reconcile`, …) and `error.recovery.command` gives the command
+when there is one; `error.hint` says the same for a person.
 
-- `create` sends **exactly one POST**, journaled locally before it leaves
-  (`~/.config/meshy/operations/<operation-id>.json`, no key material). A lost
-  response, a 5xx or a malformed success is `submission_unknown` (exit 10): the
-  server may have created the task, so the CLI never retries and never suggests
-  re-running the create. Reconcile with `list`, then record what it showed:
-  `meshy operations resolve <operation-id> --task-id <id>` when the task is
-  there (a replay of that `--operation-id` then returns it), or
-  `--not-created` when it is not (the record moves to `operations/resolved/`
-  and the same `--operation-id` submits again). A record still at `started`
-  means the process was killed mid-request; resolve it the same way.
-  `meshy operations list [--state …]` and `show <id>` read the journal. SIGINT,
-  SIGTERM and SIGHUP all stop the command cooperatively (exit 130), so the
-  journal records what is known; only a hard kill leaves `started`. After a
-  SIGTERM or SIGHUP the process exits within 3 s even when the command cannot
-  stop sooner (e.g. `auth login` waiting for the browser).
-- `--operation-id <id>` replays the recorded outcome of an identical earlier
-  request instead of submitting again; a different request under the same id is
-  refused (`operation_conflict`, exit 2, naming what differs). "Identical" means
-  the same resource, API origin, credential — a one-way digest of the API key,
-  or the OAuth account (its user id, else the login id `meshy auth login` mints
-  for the profile) — and payload, with every inline image or model hashed by
-  content. An OAuth profile saved before login ids existed carries no verifiable
-  identity: it can start operations but is refused a replay (exit 2,
-  `credential_unverified`) until you log in again. This is a local record, not a
-  server-side idempotency key.
-- Local targets that would fail after the POST are checked before it: an
-  existing `--save-json` file or an `-o` path outside `--workspace` exits 11
-  with "nothing was submitted" and costs no request.
-- Once the server has accepted a task, every later failure — saving JSON,
-  polling (a 503), downloading, Ctrl-C — still reports
-  `result.task_id`, `result.submission` and `result.next` (the `get`/`wait`/
-  `stream` commands that pick the task up). A bookkeeping problem never reads
-  as "no task was created". In the Go CLI, when such a failure of
-  `create --wait` or `make` would otherwise be a `retry` or
-  `retryable: true` (the one read of `--timeout 0` failing on a dropped
-  connection, a 429 or a 5xx), its recovery waits for the task instead, with
-  `retryable: false`: running the create again could create another task.
-  In the Go CLI, every command printed to pick a task up (`result.next`, a
-  `wait` or `list` recovery, saving its files again) names the stored
-  profile the run used with `--profile`, also when it was the active one:
-  another profile may be active by the time it runs.
-  One exception, in the Go CLI: when the stored login
-  was removed or replaced while the command ran, and another run may not use the
-  same account (OAuth, same user id), profile and API base, `result.next` is left
-  out (its commands could read the task as another account). `result.task_id`
-  and `result.submission` stay, and the hint says the task belongs to the account
-  the command started with, on the API base it names: sign that account in
-  there under a profile of its own (the profile the command ran with no longer
-  holds that login), with the kind of credential the command used (an API key
-  or a sign-in), then wait for it with that profile. The hint's wait command
-  carries `<name>` for that profile, so it does not run as it is.
-- `--async` returns after the POST (no polling). `get` is a query: any status
-  exits 0. `wait --timeout N` polls with a monotonic deadline (`0` = one query)
-  that also bounds every in-flight GET: a response arriving after the deadline
-  is a timeout (exit 8, last status kept, `result.task` null when none arrived
-  in time), never a late success, and no request starts once the budget is
-  spent. Between ticks it sleeps the server's `Retry-After` when one is sent;
-  a status request that fails with a `429`, a `5xx`, a read timeout or a
-  dropped connection is retried at the next tick (`result.wait.failed_polls`,
-  `last_poll_error` and a `poll_retried` warning say so), while a `401`/`404`
-  or a malformed task ends the wait at once. `stream` follows Server-Sent Events with `--timeout` (total) and
-  `--idle-timeout` (silence, keep-alives reset it); `-o` downloads the assets
-  in every output format, and in `ndjson` the final `outcome` line carries the
-  download manifest.
-- `-o` on `get`/`wait`/`stream`/`make` saves the primary files of a SUCCEEDED
-  task: the model formats it produced, the primary thumbnail, the relief depth
-  map, images and reports, and the rig or animation result in GLB. `result.downloads.files` is a
-  per-file manifest (stable `key` as `meshy download --asset` takes it, real
-  `path`, bytes, sha256, status). `result.downloads.skipped` lists
-  `{key, reason}` for what stayed on the server: `embedded_textures`,
-  `bundled_animation`, `alternate_format`, `pre_remesh_variant`,
-  `extra_thumbnail`, and `not_selected` for a file path. `--all-assets` saves everything, but needs a
-  directory. A file path (`-o car.glb`) writes the one asset of that format.
-  Between pipeline steps, pass the task id (`--input-task-id`, `--rig-task-id`)
-  instead of downloading. When the second asset fails, the state is `partial`, the files
-  already written stay listed and on disk, and the error keeps the asset host's
-  class and HTTP status (a 503 is `network`, exit 7, not a local I/O error). The
-  sidecar is written for what landed (`downloads.metadata_path`), and
-  `error.recovery.command` is the same `-o` again (`meshy <resource> get <id> -o
-  <abs path>`, with `--all-assets`/`--workspace` when given): a rerun for the
-  same task replaces the files its sidecar lists and fetches the rest, while any
-  other existing file is refused before a transfer (exit 11). The same holds for
-  a failure *after* the transfers — relinking, digesting or publishing the
-  sidecar: `downloads.failed_step` names the step, the manifest carries the
-  digests actually on disk. The sidecar replaces only a sidecar of the same
-  task, never a symlink or another file.
-- Ctrl-C stops waiting, streaming or downloading (exit 130) and sends no DELETE;
-  the envelope carries the task id, the command that resumes and the files that
-  had already landed. An interrupted transfer leaves no temp file behind.
+## Create, wait and money
+
+- **A create sends one request** and returns the task the API accepted
+  (`result.task`, `result.submission.task_id`). `--wait` then waits for it, as
+  `meshy tasks wait` does; `--dry-run` prints the request and sends nothing.
+- **It is not sent again when its outcome is unknown.** Before it goes out,
+  the create is recorded in a local journal (`<MESHY_CONFIG_DIR>/operations/`,
+  no key material). A lost response, a 5xx or a malformed success is
+  `submission_unknown` (exit 10): the server may have created the task, so the
+  CLI does not send it again and does not suggest running it again. The one
+  request it does send twice is one the API refused with `401` before acting
+  on it, when another process had just refreshed the stored OAuth login: it
+  goes once more with the new token.
+- **An unknown outcome is not only exit 10.** Ctrl-C while the request was
+  in flight is exit 130 (`interrupted`), and it too may have created a task.
+  Read `result.submission.state: unknown` on a create, and
+  `error.recovery.action: reconcile` on a create or on `meshy api`, rather
+  than the exit code.
+- **Finding out whether an unknown create made a task** is a check you make,
+  as the error's hint says: with the same credential, page back through the
+  list `error.recovery.command` names (`meshy tasks list` for an API v2 task,
+  the stage's own list for Creative Lab, such as
+  `meshy creative-lab figure prototype list`), newest first, past the time the
+  create was sent. Found:
+  `meshy operations resolve <operation-id> --task-id <id>`. Not found right
+  away does not prove there is no task, since the server may still be making
+  it: look again several minutes later, and only if that look also gets past
+  the time without finding it, `meshy operations resolve <operation-id>
+  --not-created` (the same `--operation-id` can then submit again). While you
+  cannot tell, leave the operation as it is and do not create again.
+  `meshy operations list` and `meshy operations show <id>` read the journal.
+- **`--operation-id <id>`** names the journal record. Running the same
+  request with the same id returns the recorded outcome instead of creating
+  again; a different request under that id is refused (`operation_conflict`,
+  exit 2), and so is an id meshy-cli 0.8 recorded:
+  [the upgrade guide](upgrading.md) says how to carry one on. This is a local
+  record, not a server-side idempotency key.
+- **Once the API has accepted a task**, its id is in
+  `result.submission.task_id` (of a create or `make`), whatever fails
+  afterwards: a failure after the create never reads as "no task was created".
+  That id is the field to rely on. For what to do next, follow
+  `error.recovery` when it is there (its `action`, and its `command` when it
+  has one), otherwise `error.hint` when there is one; a task that ended
+  `FAILED` or `CANCELED` has neither. A recovery that would otherwise retry
+  the create waits for the task instead (`retryable: false`). Every command
+  the CLI prints to pick a task up (`result.next`, a `wait` or `list`
+  recovery, saving its files again) names the stored profile the run used with
+  `--profile`, also when it was the active one, since another may be active by
+  the time it runs. The other fields depend on where the command stopped, and
+  may be missing or `null`. `result.next`, for one, is there only while the
+  task may still be running, and not even then when the stored login was
+  removed or replaced while the command ran and another run may not use the
+  same account, profile and API base (its commands could read the task as
+  another account). The hint then names the account and API base the task
+  belongs to: sign that account in there under a profile of its own, with the
+  kind of credential the command used (an API key or a sign-in), and wait with
+  that profile; its command carries `<name>` for the profile, so it does not
+  run as it is. If the journal cannot be updated after the API accepted the
+  task, the error is `local_io`, and its hint has the `meshy operations
+  resolve` command to run once the journal is writable.
+- **`tasks wait --timeout N`** polls with a deadline (default 600 seconds;
+  `0` reads once) that also bounds each read: a response after the deadline is
+  a timeout (exit 8), never a late success. Between reads it waits as long as
+  the API's `Retry-After` says. A read that fails with a `429`, a `5xx`, a read
+  timeout or a dropped connection is retried at the next poll
+  (`result.wait.failed_polls` and `last_poll_error` say so); a `401`, a `404`
+  or a response that is not a task ends the wait. The task keeps running after
+  a timeout: wait again.
+- **`tasks stream`** follows the API's events until a final status,
+  `--timeout` (in total) or `--idle-timeout` (no bytes at all). It is not
+  reopened when it closes early: `tasks wait` picks the task up.
+- **Ctrl-C** stops waiting, streaming or downloading (exit 130) and deletes
+  nothing on the server. The envelope follows the rules above:
+  `result.submission.task_id` once a create was accepted, an unknown outcome
+  while it was in flight, and the rest depends on where it stopped. `result`
+  and `error.recovery` can both be `null`: when `download` or `tasks get -o`
+  is stopped during its first read of the task, the task id is the one you
+  passed.
+
+## Saving files
+
+`-o` on `create --wait`, `tasks get`, `wait`, `stream` and `make`, and
+`meshy download <id> -o`, save the files of a SUCCEEDED task and report them
+in `result.downloads`:
+
+- `state`: `completed`, `partial` (some files were saved before a failure),
+  `failed` (none was) or `not_ready` (only from `tasks get -o` or a Creative
+  Lab stage's `get -o`, reads that succeed whatever the task's status: the
+  task has not succeeded, so has no files yet). `meshy download` (or a Creative Lab stage's `download`) of a
+  task still running exits 8 (`timed_out`) with an `error.recovery` that waits
+  for it, and of a task that `FAILED` or was `CANCELED`, exits 1
+  (`task_failed`); neither has `result.downloads`.
+- `files[]`: `{key, path, status, bytes, sha256}` per file; `key` is what
+  `meshy download --asset` takes.
+- `skipped[]`: `{key, reason}` for the task's files that stayed on the server.
+- `metadata_path`: the sidecar (`meta.json`, or `<name>_meta.json` beside one
+  file), which lists the task and the files saved.
+
+Nothing is overwritten except the files the sidecar there says an earlier
+download of the same task saved, so running the same download again replaces
+those and fetches the rest; any other file in the way is refused before a
+transfer (exit 11). A failed transfer keeps the files already saved and exits
+with the file host's class (7 network, 5 not found, 4 a link that expired).
+The sidecar lists them when it could be written: there is none when nothing was
+saved, and files can be on disk without one when writing it failed.
+When `error.recovery` is there, its action says what to do next; when it is
+`null` (a task that `SUCCEEDED` without links to its files, for one),
+`error.hint` does. `download`: run `error.recovery.command`,
+the same download again. `choose_path`: a file is in the way, or files this
+download saved are in no sidecar; pick another `-o`, and delete files there
+only if you know this download saved them, never a file that was there
+before. Between
+steps of a pipeline, pass the task id (`--input-task-id`, `--rig-task-id`)
+instead of downloading. Files are fetched without any Meshy credential.
 
 ## Exit codes
 
-| Code | Meaning |
-|------|---------|
-| 0 | success (including `get` of any task status, empty lists, local checks that pass) |
-| 1 | task ended FAILED/CANCELED while waiting, or an unclassified error |
-| 2 | usage (flag parse error, conflicting or missing arguments) |
-| 3 | auth (`401`, no usable credential) |
-| 4 | validation (`400`, `422`, locally rejected payload) |
-| 5 | not found (`404`; the cause is not guessed) |
-| 6 | rate limit (`429`) |
-| 7 | network (read failures, stream disconnects) |
-| 8 | timed out waiting for or streaming a task (the task keeps running) |
-| 9 | credit exhausted (`402`) |
-| 10 | submission unknown — a create was sent but its outcome could not be confirmed |
-| 11 | local I/O — refused overwrite, path outside `--workspace` or the output directory, journal write failure |
-| 12 | check failed (`inspect faces` over the limit) |
-| 13 | check unknown (`inspect faces` without a usable face count) |
-| 14 | conflict (`409`: `delete` of an IN_PROGRESS task — it cannot be stopped and its credits are spent; deleting it after it finishes is permanent, with no refund) |
-| 130 | interrupted (Ctrl-C); nothing was deleted server-side |
+| Code | `error.code` | Meaning |
+|---|---|---|
+| 0 | | success: also a `get` of any status, an empty list, a check that passes |
+| 1 | `task_failed`, `server`, … | the task ended FAILED or CANCELED while waiting, or an unclassified error |
+| 2 | `usage`, `operation_conflict` | a flag or argument problem; an operation id reused for another request |
+| 3 | `auth` | no usable credential, or the API refused it (`401`); a login without a permission the command needs |
+| 4 | `validation` | the API refused the request (`400`, `422`), or the CLI did before sending it |
+| 5 | `not_found` | `404` |
+| 6 | `rate_limit` | `429` |
+| 7 | `network` | the request or a download failed on the network |
+| 8 | `timed_out` | the wait or stream ran out of time, or `download` found the task not finished; the task keeps running |
+| 9 | `credit` | not enough credits (`402`) |
+| 10 | `submission_unknown` | a create was sent, but whether it created a task is unknown |
+| 11 | `local_io` | a local file problem: a refused overwrite, a path outside `--workspace`, the journal |
+| 12 | `check_failed` | `inspect faces` over the limit |
+| 13 | `check_unknown` | `inspect faces` without a usable face count |
+| 14 | `conflict` | `409`, such as deleting an `IN_PROGRESS` task |
+| 130 | `interrupted` | Ctrl-C or a terminate signal; nothing was deleted on the server |
 
 ## Agent skill
 
-The agent-facing skill ships in this package at
-[`skills/meshy-cli`](../skills/meshy-cli/SKILL.md). It is deliberately short: a
-skill is loaded into an agent's context on every invocation, so length is a
-running cost, and anything an agent can look up on demand (`meshy resources`,
-`meshy <resource> --help`, <https://docs.meshy.ai/en/api/>) is linked rather
-than copied. The Claude Code / Cursor plugin and ClawHub distribution is
-[meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent).
+Meshy's agent skills for Claude Code, Cursor and other agents are in
+[meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent). They are
+written for meshy-cli 0.8 and install it: keep them on 0.8 until they are
+updated for 1.0. An agent using 1.0 can learn its commands on demand: `meshy schema` lists the API commands,
+`meshy schema <command>` describes one (flags, JSON Schemas, OAuth scopes,
+billing, the response), and `meshy <command> --help` documents every command.
