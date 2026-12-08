@@ -2001,7 +2001,13 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   another. The site is read for `--profile` as the command's flags parse
   it: the raw arguments are read first, and when the flags parse another
   value (a flag's value was `--profile`), the site and the catalog of that
-  one are taken, from the cache, before a fetch or the help.
+  one are taken, from the cache, before a fetch or the help. A flag the
+  catalog does not have yet cannot be known to take a value: its value is
+  read as a flag when it starts with `-`. Given `--profile` that way, the
+  run may take another profile's site, fetch that site's spec and fail
+  with an unknown flag; written `--flag=value`, it is read right. This was
+  chosen over a way of choosing the site that does not depend on the
+  catalog, which would change what existing command lines mean.
 - The spec is cached under the configuration directory
   (`catalog/<host>-<digest of the URL>.spec`: a header line with the URL,
   digest, `info.version` and fetch time, then the bytes as fetched),

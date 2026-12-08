@@ -1043,12 +1043,19 @@ func TestTheParsedProfileChoosesTheSiteFirst(t *testing.T) {
 		"a flag both sites have":         withField(t, "v-ai", "TextTo3DRequest", "finish"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			ts := newTwoSites(t, ai, withField(t, "v-cn", "TextTo3DRequest", "finish"))
-			r := runEnv(t, ts.env, append(ambiguous, "--finish", "matte", "--dry-run", "--format", "json")...)
-			url, spec := sent(t, r)
-			if r.code != 0 || !strings.HasPrefix(url, "https://api.meshy.cn/") || spec != live.CNURL ||
-				ts.hits["docs.meshy.cn"] != 1 || ts.hits["docs.meshy.ai"] != 0 {
-				t.Fatalf("exit %d, request %q, spec %q, fetches %v\n%s", r.code, url, spec, ts.hits, r.stdout)
+			for _, args := range [][]string{
+				append(ambiguous, "--finish", "matte", "--dry-run", "--format", "json"),
+				// A flag the catalog does not know yet whose value looks like
+				// a flag: written --flag=value, as D-103 asks.
+				{"--profile", "cn", "text-to-3d", "create", "--prompt", "a cactus", "--texture-model", "meshy-7", "--finish=--profile", "--dry-run", "--format", "json"},
+			} {
+				ts := newTwoSites(t, ai, withField(t, "v-cn", "TextTo3DRequest", "finish"))
+				r := runEnv(t, ts.env, args...)
+				url, spec := sent(t, r)
+				if r.code != 0 || !strings.HasPrefix(url, "https://api.meshy.cn/") || spec != live.CNURL ||
+					ts.hits["docs.meshy.cn"] != 1 || ts.hits["docs.meshy.ai"] != 0 {
+					t.Fatalf("%v: exit %d, request %q, spec %q, fetches %v\n%s", args, r.code, url, spec, ts.hits, r.stdout)
+				}
 			}
 		})
 	}
@@ -1056,9 +1063,19 @@ func TestTheParsedProfileChoosesTheSiteFirst(t *testing.T) {
 	ts := newTwoSites(t, withField(t, "v-ai", "TextTo3DRequest", "ai-only"), withField(t, "v-cn", "TextTo3DRequest", "cn-only"))
 	ts.cache(t, "global")
 	ts.cache(t, "cn")
-	r := runEnv(t, ts.env, append(ambiguous, "--help")...)
-	if r.code != 0 || !strings.Contains(r.stdout, "--cn-only") || strings.Contains(r.stdout, "--ai-only") {
-		t.Fatalf("exit %d\n%s", r.code, r.stdout)
+	for _, args := range [][]string{
+		append(ambiguous, "--help"),
+		{"text-to-3d", "create", "--help", "--profile", "cn"},
+		{"text-to-3d", "create", "-h", "--profile", "cn"},
+	} {
+		r := runEnv(t, ts.env, args...)
+		if r.code != 0 || !strings.Contains(r.stdout, "--cn-only") || strings.Contains(r.stdout, "--ai-only") {
+			t.Fatalf("%v: exit %d\n%s", args, r.code, r.stdout)
+		}
+	}
+	r := runEnv(t, ts.env, "text-to-3d", "create", "--help=false", "--profile", "cn", "--prompt", "a cactus", "--texture-model", "meshy-7", "--dry-run", "--format", "json")
+	if url, spec := sent(t, r); r.code != 0 || !strings.HasPrefix(url, "https://api.meshy.cn/") || spec != live.CNURL {
+		t.Fatalf("--help=false: exit %d, request %q, spec %q\n%s", r.code, url, spec, r.stdout)
 	}
 	// A group's help, of a group only the China site's spec has.
 	cn := withField(t, "v-cn2", "", "")
@@ -1071,9 +1088,14 @@ func TestTheParsedProfileChoosesTheSiteFirst(t *testing.T) {
 	ts = newTwoSites(t, withField(t, "v-ai", "", ""), cn)
 	ts.cache(t, "global")
 	ts.cache(t, "cn")
-	r = runEnv(t, ts.env, "--profile", "cn", "--format", "--profile", "gadgets", "--help")
-	if r.code != 0 || !strings.Contains(r.stdout, "create") || ts.hits["docs.meshy.ai"]+ts.hits["docs.meshy.cn"] != 0 {
-		t.Fatalf("exit %d, fetches %v\n%s%s", r.code, ts.hits, r.stdout, r.stderr)
+	for _, args := range [][]string{
+		{"--profile", "cn", "--format", "--profile", "gadgets", "--help"},
+		{"gadgets", "missing-subcommand", "--help", "--profile", "cn"},
+	} {
+		r = runEnv(t, ts.env, args...)
+		if r.code != 0 || !strings.Contains(r.stdout, "Commands for the gadgets API") || ts.hits["docs.meshy.ai"] != 0 {
+			t.Fatalf("%v: exit %d, fetches %v\n%s\n---\n%s", args, r.code, ts.hits, r.stdout, r.stderr)
+		}
 	}
 }
 

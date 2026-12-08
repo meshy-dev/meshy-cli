@@ -191,7 +191,9 @@ copy, or once it is six hours old, a command that sent a request to the API,
 or `meshy schema`, fetches one in the background, without delaying that
 command. A command, or a flag of an API command, that the copy lacks makes
 the CLI fetch the reference once (for up to 5 seconds, and not within a
-minute of the last fetch) before it says it does not know it. When the
+minute of the last fetch) before it says it does not know it. Give such a
+new flag a value that starts with `-` as `--flag=value`: until the copy has
+the flag, the CLI cannot tell that it takes one. When the
 reference cannot be fetched, the CLI uses its copy, and without one the
 reference this release was built with. The hand-written
 commands (`make`, `doctor`, Creative Lab, waiting and downloads) and what the

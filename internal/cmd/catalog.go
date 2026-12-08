@@ -108,6 +108,9 @@ func parsedProfile(cat *catalog.Catalog, args []string) string {
 	if c == nil {
 		c = root
 	}
+	// cobra adds --help (-h) when it runs a command; without it here, the
+	// parse would stop at --help before a --profile after it.
+	c.InitDefaultHelpFlag()
 	fs := pflag.NewFlagSet("", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.ParseErrorsAllowlist.UnknownFlags = true
