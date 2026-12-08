@@ -243,20 +243,26 @@ func credentialFlags(inv *Invocation) []string {
 // that is set.
 var plainWindowsBase = regexp.MustCompile(`^[A-Za-z0-9_./:~%\[\]-]+$`)
 
+// cmdVariable is a % pair around a variable every cmd prompt sets, which cmd
+// reads as its value inside double quotes too: %CD%81, an escape of a base,
+// would become the current directory and 81.
+var cmdVariable = regexp.MustCompile(`(?i)%(cd|date|time|random|errorlevel|cmdextversion|cmdcmdline|highestnumanodenumber)(:[^%]*)?%`)
+
 // baseWord is base as a printed command carries it: as files.ShellWord
 // writes it, except on Windows, where the PowerShell quotes ShellWord adds
 // would reach the CLI from cmd as part of the value. There a base
 // plainWindowsBase matches stays bare, and one with & ' ( ) , ; or the like
 // goes in double quotes, which cmd and PowerShell both keep it whole in and
-// the CLI's argument parser takes off. Only a base with a $ or a backtick,
-// which PowerShell expands in double quotes, or with a " or \, which end or
-// escape them, keeps the PowerShell quotes: no quoting carries it in both.
+// the CLI's argument parser takes off. A base with a $ or a backtick, which
+// PowerShell expands in double quotes, with a " or \, which end or escape
+// them, with one PowerShell takes for a " (“ ” „), or with a cmdVariable
+// keeps the PowerShell quotes: no quoting carries it in both.
 func baseWord(base string) string {
 	switch {
-	case filepath.Separator != '\\':
+	case filepath.Separator != '\\' || cmdVariable.MatchString(base):
 	case plainWindowsBase.MatchString(base):
 		return base
-	case !strings.ContainsAny(base, "$`\"\\"):
+	case !strings.ContainsAny(base, "$`\"\\\u201c\u201d\u201e"):
 		return `"` + base + `"`
 	}
 	return files.ShellWord(base)

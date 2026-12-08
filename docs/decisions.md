@@ -2114,9 +2114,13 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   `.`, `/`, `:`, `~`, `-`, `_`, `%` and the brackets of an IPv6 host is
   printed bare, and any other in double quotes: cmd and PowerShell both
   hand either to the CLI as it is. A base with a `$` or a backtick, which
-  PowerShell expands inside double quotes, or with a `"` or `\`, gets the
-  PowerShell quotes `files.ShellWord` gives a path, and its commands run
-  in PowerShell only: no quoting carries it in both. A base the stored login's region chose
+  PowerShell expands inside double quotes, with a `"` or `\`, with a
+  typographic double quote, which PowerShell reads as `"`, or with a `%`
+  pair cmd reads as one of its own variables (`%CD%`, inside quotes too)
+  gets the PowerShell quotes `files.ShellWord` gives a path, and its
+  commands run in PowerShell only: no quoting carries it in both, and in
+  cmd they fail on the quotes rather than read another path. A `%` pair
+  around a variable set where the command runs is read as it by cmd too. A base the stored login's region chose
   comes back with `--profile`; the default needs nothing; a host app hands
   its region (`DSH_MESHY_REGION`) with its credential on every call, and
   outside the host that credential is gone too. Those print as before.
@@ -2149,6 +2153,7 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   `TestPrintedCommandsKeepTheSiteAVariableChose` checks which sites are named
   and that the printed command reads the task on its site, without the
   variable that chose it. On Windows, `TestAPrintedBaseRunsInCmdAndPowerShell`
-  runs one through cmd and PowerShell, for an IPv6 host, an encoded path
-  and a path with `&` and `'`. `TestABadBaseURLFlagFetchesNoSpec` and
+  runs one through cmd and PowerShell, for an IPv6 host, escapes and a
+  path with `&` and `'`, and one with `%CD%` or typographic quotes through
+  PowerShell, which cmd refuses. `TestABadBaseURLFlagFetchesNoSpec` and
   `TestOneSitePerRun` cover a refused flag and the second read of the site.

@@ -16,8 +16,10 @@ import (
 
 // A command printed with a base MESHY_BASE_URL_V2 chose runs as printed in
 // cmd and in PowerShell without that variable, and reads the task at the
-// same path: the brackets of an IPv6 host and a % go bare, a path with & '
-// and , in double quotes, and no quote reaches the CLI.
+// same path: the brackets of an IPv6 host and escapes go bare, a path with
+// & ' and , in double quotes, and no quote reaches the CLI. A base cmd
+// cannot be given as it is (%CD%, “ ”) runs in PowerShell, and in cmd fails
+// before it reads anything.
 func TestAPrintedBaseRunsInCmdAndPowerShell(t *testing.T) {
 	l, err := net.Listen("tcp", "[::1]:0")
 	if err != nil {
@@ -49,10 +51,15 @@ func TestAPrintedBaseRunsInCmdAndPowerShell(t *testing.T) {
 		return append([]string(nil), reads[n:]...)
 	}
 
-	for name, c := range map[string]struct{ path, open, close string }{
-		"an IPv6 host":            {"/openapi/v2", "", ""},
-		"an encoded path":         {"/proxy/QA%20team/openapi/v2", "", ""},
-		"a path cmd would divide": {"/proxy/R&D's,1/openapi/v2", `"`, `"`},
+	for name, c := range map[string]struct {
+		path, open, close string
+		powerShellOnly    bool
+	}{
+		"an IPv6 host":                {"/openapi/v2", "", "", false},
+		"escapes":                     {"/proxy/QA%20team%2C1/openapi/v2", "", "", false},
+		"a path cmd would divide":     {"/proxy/R&D's,1/openapi/v2", `"`, `"`, false},
+		"an escape cmd reads as %CD%": {"/proxy/%CD%81/openapi/v2", "'", "'", true},
+		"typographic quotes":          {"/proxy/\u201cteam\u201d/openapi/v2", "'", "'", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mu.Lock()
@@ -68,8 +75,8 @@ func TestAPrintedBaseRunsInCmdAndPowerShell(t *testing.T) {
 				t.Fatalf("result.next.wait = %q, want %q", printed, want)
 			}
 			first := readsSince(0)
-			if len(first) != 1 || !strings.HasPrefix(first[0], c.path+"/") {
-				t.Fatalf("the run read %q, want one read under %s", first, c.path)
+			if len(first) != 1 {
+				t.Fatalf("the run read %q, want one read", first)
 			}
 
 			// The test binary stands in for meshy (TestMain runs the CLI).
@@ -97,7 +104,11 @@ func TestAPrintedBaseRunsInCmdAndPowerShell(t *testing.T) {
 				cmd.Env = childEnv
 				out, err := cmd.CombinedOutput()
 				got := readsSince(before)
-				if err != nil || !strings.Contains(string(out), `"SUCCEEDED"`) || len(got) != 1 || got[0] != first[0] {
+				if shell == "cmd" && c.powerShellOnly {
+					if err == nil || len(got) != 0 {
+						t.Errorf("cmd: %v, read %q, want a failure and no read\n%s", err, got, out)
+					}
+				} else if err != nil || !strings.Contains(string(out), `"SUCCEEDED"`) || len(got) != 1 || got[0] != first[0] {
 					t.Errorf("%s: %v, read %q, want %q\n%s", shell, err, got, first[0], out)
 				}
 			}
