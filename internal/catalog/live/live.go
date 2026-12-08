@@ -327,9 +327,21 @@ func Refresh(ctx context.Context, o Options, timeout time.Duration) (*Outcome, e
 	if err != nil {
 		s.Error = err.Error()
 	}
-	_ = writeState(o, s)
+	if serr := writeState(o, s); serr != nil && err != nil {
+		// catalog status will not show this failure: say so now.
+		err = &unrecordedError{err, serr}
+	}
 	return out, err
 }
+
+// unrecordedError is a failed refresh whose failure could not be recorded
+// in the state file either. It is the refresh's error otherwise.
+type unrecordedError struct{ err, state error }
+
+func (e *unrecordedError) Error() string {
+	return e.err.Error() + " (and recording it for meshy catalog status failed: " + e.state.Error() + ")"
+}
+func (e *unrecordedError) Unwrap() error { return e.err }
 
 func refresh(ctx context.Context, o Options) (*Outcome, error) {
 	out := &Outcome{}
@@ -354,45 +366,80 @@ func refresh(ctx context.Context, o Options) (*Outcome, error) {
 	return out, nil
 }
 
-// Fetch gets the spec at rawURL: https only, redirects included, 200 only,
-// at most MaxSize bytes.
+// Fetch gets the spec at rawURL: an https URL without credentials, a query
+// or a fragment (fetchable), as is every redirect, at most five; 200 only;
+// at most MaxSize bytes. Each request goes straight to the transport and
+// redirects are followed here, not by an http.Client, which parses a
+// Location before any check and names it in its error: no error names a
+// URL that was not checked, since one that does not parse, or is not
+// fetchable, may carry a token.
 func Fetch(ctx context.Context, getenv func(string) string, rawURL string) ([]byte, error) {
-	if u, err := url.Parse(rawURL); err != nil || u.Scheme != "https" {
-		return nil, &UnusableError{fmt.Errorf("%s: only https is fetched", rawURL)}
+	u, err := url.Parse(rawURL)
+	if err != nil || !fetchable(u) {
+		return nil, &UnusableError{errors.New("the spec URL is not an https URL without credentials, a query or a fragment")}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	rt := Transport(getenv)
+	for redirects := 0; ; redirects++ {
+		resp, err := get(ctx, rt, u)
+		if err != nil {
+			return nil, err
+		}
+		if !isRedirect(resp.StatusCode) {
+			defer resp.Body.Close()
+			return readSpec(resp, u)
+		}
+		next, lerr := resp.Location()
+		resp.Body.Close()
+		switch {
+		case redirects == 5:
+			return nil, fmt.Errorf("%s: more than 5 redirects", u)
+		case lerr != nil:
+			return nil, &UnusableError{fmt.Errorf("%s: HTTP %d with a Location that is not a URL", u, resp.StatusCode)}
+		case !fetchable(next):
+			return nil, &UnusableError{fmt.Errorf("%s: redirected to %s, which is not an https URL without credentials, a query or a fragment",
+				u, shown(next))}
+		}
+		u = next
+	}
+}
+
+// get sends one GET of u, which is fetchable, so an error may name it.
+func get(ctx context.Context, rt http.RoundTripper, u *url.URL) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", version.UserAgent())
-	client := &http.Client{Transport: Transport(getenv), CheckRedirect: CheckRedirect}
-	resp, err := client.Do(req)
-	if ue, ok := errors.AsType[*url.Error](err); ok {
-		// The URL a redirect led to is named in the error; it may carry a
-		// query, which the state file and a status must not repeat.
-		if u, perr := url.Parse(ue.URL); perr == nil {
-			ue.URL = shown(u)
-		} else {
-			ue.URL = "(a redirect)"
-		}
-	}
+	resp, err := rt.RoundTrip(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", u, err)
 	}
-	defer resp.Body.Close()
+	return resp, nil
+}
+
+func isRedirect(status int) bool {
+	switch status {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		return true
+	}
+	return false
+}
+
+// readSpec reads a spec's response from u.
+func readSpec(resp *http.Response, u *url.URL) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: HTTP %d", rawURL, resp.StatusCode)
+		return nil, fmt.Errorf("%s: HTTP %d", u, resp.StatusCode)
 	}
 	if resp.ContentLength > MaxSize {
-		return nil, &UnusableError{fmt.Errorf("%s: %d bytes, more than the %d a spec may have", rawURL, resp.ContentLength, MaxSize)}
+		return nil, &UnusableError{fmt.Errorf("%s: %d bytes, more than the %d a spec may have", u, resp.ContentLength, MaxSize)}
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, MaxSize+1))
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", rawURL, err)
+		return nil, fmt.Errorf("%s: %w", u, err)
 	}
 	if len(b) > MaxSize {
-		return nil, &UnusableError{fmt.Errorf("%s: more than the %d bytes a spec may have", rawURL, MaxSize)}
+		return nil, &UnusableError{fmt.Errorf("%s: more than the %d bytes a spec may have", u, MaxSize)}
 	}
 	return b, nil
 }
@@ -409,18 +456,6 @@ type UnusableError struct{ Err error }
 
 func (e *UnusableError) Error() string { return e.Err.Error() }
 func (e *UnusableError) Unwrap() error { return e.Err }
-
-// CheckRedirect follows at most five redirects, each to a URL the spec
-// could be fetched from in the first place (fetchable).
-func CheckRedirect(req *http.Request, via []*http.Request) error {
-	if !fetchable(req.URL) {
-		return &UnusableError{fmt.Errorf("redirected to %s, which is not an https URL without credentials, a query or a fragment", shown(req.URL))}
-	}
-	if len(via) >= 5 {
-		return errors.New("more than 5 redirects")
-	}
-	return nil
-}
 
 // The cache: one file per URL under <config>/catalog, the header line (an
 // entry's metadata, JSON) then the spec's bytes as fetched, replaced whole

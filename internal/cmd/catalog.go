@@ -110,8 +110,8 @@ func (rc *runCatalog) catalog() *catalog.Catalog { return rc.res.Catalog }
 // catalogAt is the catalog of the site of baseURL, for a command whose
 // site is not the one the run's catalog was chosen for (auth login
 // --region, or a login on the active profile's site under --profile): the
-// cached spec of that site's docs site, else the embedded catalog. The run
-// then reports and refreshes that one.
+// cached spec of that site's docs site, else the embedded catalog. The
+// run's meta.catalog and --debug then name that one.
 func (inv *Invocation) catalogAt(baseURL string) (*catalog.Catalog, error) {
 	rc := inv.catalog
 	if rc == nil {
@@ -122,6 +122,8 @@ func (inv *Invocation) catalogAt(baseURL string) (*catalog.Catalog, error) {
 		opts := rc.opts
 		opts.URL, opts.URLErr = url, err
 		inv.catalog = &runCatalog{opts: opts, res: live.Load(opts), envErr: rc.envErr}
+		inv.Log.Debug("catalog: this command's site has a catalog of its own", "url", url)
+		inv.catalog.logReport(inv.Log)
 	}
 	return inv.catalog.catalog(), nil
 }
@@ -231,12 +233,17 @@ func (rc *runCatalog) fetchNow(ctx context.Context, log *slog.Logger) *runCatalo
 }
 
 // refreshLater starts the background refresh when the cache is due, after
-// a run that called the API, as the update check does: a local command or
-// a dry run neither reaches the network nor writes to the configuration
+// a run of a command that called the API, as the update check does, or of
+// meshy schema, where a person or agent looks the commands up. Other local
+// commands and dry runs (doctor without --check-api, a refused login
+// among them) neither reach the network nor write to the configuration
 // directory for it.
 func (inv *Invocation) refreshLater(found *cobra.Command) {
 	rc := inv.catalog
-	if rc == nil || rc.envErr != nil || !inv.started || found == nil || sendsNothing(found) || !live.Due(rc.opts) {
+	if rc == nil || rc.envErr != nil || !inv.started || found == nil || !live.Due(rc.opts) {
+		return
+	}
+	if sendsNothing(found) && inv.Command != "schema" {
 		return
 	}
 	// Marked before it starts, so the runs that follow do not start one
@@ -266,7 +273,7 @@ func newCatalogCommand() *cobra.Command {
 		Long: "The API commands and their flags are built, on every run, from the v2 API spec the\n" +
 			"docs site publishes (" + live.GlobalURL + ", or docs.meshy.cn for the China site),\n" +
 			"cached under the configuration directory. A cache older than 6 hours is refreshed in\n" +
-			"the background after a run that calls the API; a command or flag the cached spec lacks\n" +
+			"the background after a run that calls the API, or of meshy schema; a command or flag the cached spec lacks\n" +
 			"makes the run fetch it once and try again. Without a usable spec the CLI uses the catalog\n" +
 			"it was built with. make, doctor and the other hand-written commands keep what they were\n" +
 			"built with.\n\n" +

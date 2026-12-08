@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -423,15 +424,20 @@ func TestBackgroundRefresh(t *testing.T) {
 	t.Cleanup(func() { startCatalogRefresh = orig })
 	startCatalogRefresh = func(url string) error { started = append(started, url); return nil }
 
-	// A local command or a dry run starts none.
-	runEnv(t, env, "schema", "--format", "json")
+	// Another local command or a dry run starts none.
+	runEnv(t, env, "operations", "list", "--format", "json")
 	runEnv(t, env, "remesh", "create", "--input-task-id", "x", "--dry-run", "--format", "json")
 	if len(started) != 0 {
 		t.Fatalf("started %q", started)
 	}
+	// meshy schema, where the commands are looked up, starts one, and the
+	// runs that follow it start none while it may still run.
+	runEnv(t, env, "schema", "--format", "json")
+	if !slices.Equal(started, []string{env[live.URLEnv]}) {
+		t.Fatalf("schema started %q", started)
+	}
 	runEnv(t, env, "balance", "get", "--format", "json")
-	runEnv(t, env, "balance", "get", "--format", "json")
-	if !slices.Equal(started, []string{env[live.URLEnv]}) || s.hits.Load() != 0 {
+	if len(started) != 1 || s.hits.Load() != 0 {
 		t.Fatalf("started %q, %d fetches", started, s.hits.Load())
 	}
 
@@ -635,7 +641,7 @@ func TestALoginTakesTheCatalogOfItsSite(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	inv := &Invocation{Getenv: getenv, catalog: loadRunCatalog(Options{Getenv: getenv})}
+	inv := &Invocation{Getenv: getenv, Log: newLogger(io.Discard, slog.LevelWarn), catalog: loadRunCatalog(Options{Getenv: getenv})}
 	if inv.catalog.opts.URL != live.GlobalURL || inv.catalog.res.Info.Source != live.SourceEmbedded {
 		t.Fatalf("the run's catalog: %+v", inv.catalog.res.Info)
 	}
@@ -727,5 +733,43 @@ func TestDoctorKeepsTheBuiltInCatalog(t *testing.T) {
 	r := runEnv(t, env, "doctor", "--check-api", "--format", "json")
 	if got := a.requests(); !slices.Contains(got, "GET /openapi/v2/balance") || slices.ContainsFunc(got, func(r string) bool { return strings.Contains(r, "currency") }) {
 		t.Fatalf("exit %d, requests %q\n%s", r.code, got, r.stdout)
+	}
+}
+
+// Nothing a redirect's Location carries reaches the output, the state file
+// or --debug when the CLI will not follow it.
+func TestARedirectsSecretStaysOut(t *testing.T) {
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, nil)
+	env := catalogEnv(t, a, s)
+	s.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.hits.Add(1)
+		w.Header().Set("Location", "https://mirror.example/%zz?token=SECRET-TOKEN")
+		w.WriteHeader(http.StatusFound)
+	})
+	r := runEnv(t, env, append(slices.Clone(remeshFinish), "--debug")...)
+	if r.code != output.ExitUsage || s.hits.Load() != 1 || !strings.Contains(r.stderr, "a Location that is not a URL") {
+		t.Fatalf("exit %d, %d fetches\n%s", r.code, s.hits.Load(), r.stderr)
+	}
+	st := runEnv(t, env, "catalog", "status", "--format", "json")
+	ref := runEnv(t, env, "catalog", "refresh", "--format", "json", "--debug")
+	for _, out := range []string{r.stdout, r.stderr, st.stdout, ref.stdout, ref.stderr} {
+		if strings.Contains(out, "SECRET-TOKEN") {
+			t.Fatalf("the redirect's secret is in:\n%s", out)
+		}
+	}
+}
+
+// --debug names the catalog a login switched to.
+func TestALoginsCatalogInTheDebugLog(t *testing.T) {
+	env := map[string]string{"MESHY_CONFIG_DIR": t.TempDir()}
+	getenv := func(k string) string { return env[k] }
+	var log strings.Builder
+	inv := &Invocation{Getenv: getenv, Log: newLogger(&log, slog.LevelDebug), catalog: loadRunCatalog(Options{Getenv: getenv})}
+	if _, err := inv.catalogAt(auth.RegionBaseURL(auth.RegionCN)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), "msg=catalog source=embedded reason=not_fetched detail=\"\" url="+live.CNURL) {
+		t.Fatalf("debug log:\n%s", log.String())
 	}
 }

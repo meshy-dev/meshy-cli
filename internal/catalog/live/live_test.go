@@ -241,6 +241,13 @@ func TestRefreshFailures(t *testing.T) {
 				http.Redirect(w, r, "/signed?token=SECRET-TOKEN", http.StatusFound)
 			}
 		}, true, "without credentials, a query or a fragment"},
+		{"a redirect whose Location is not a URL", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", "https://mirror.example/%zz?token=SECRET-TOKEN")
+			w.WriteHeader(http.StatusFound)
+		}, true, "a Location that is not a URL"},
+		{"more than five redirects", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/again", http.StatusFound)
+		}, false, "more than 5 redirects"},
 		{"a redirect to a URL with credentials", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "https://user:SECRET-TOKEN@"+r.Host+"/other", http.StatusFound)
 		}, true, "without credentials, a query or a fragment"},
@@ -291,9 +298,32 @@ func TestRefreshFailures(t *testing.T) {
 		}
 	})
 
-	t.Run("http URL", func(t *testing.T) {
-		if _, err := Fetch(t.Context(), env(nil), "http://docs.example/spec"); err == nil {
-			t.Fatal("fetched over http")
+	t.Run("a URL the spec may not be fetched from", func(t *testing.T) {
+		s := newSpecServer(t, repoSpec(t))
+		for _, u := range []string{"http://docs.example/spec", s.url() + "?token=SECRET-TOKEN", strings.Replace(s.url(), "https://", "https://u:SECRET-TOKEN@", 1)} {
+			_, err := Fetch(t.Context(), env(nil), u)
+			if _, unusable := errors.AsType[*UnusableError](err); !unusable || strings.Contains(err.Error(), "SECRET-TOKEN") {
+				t.Errorf("Fetch(%s) = %v", u, err)
+			}
+		}
+		if s.hits.Load() != 0 {
+			t.Fatalf("%d requests sent", s.hits.Load())
+		}
+	})
+
+	// A failed refresh that cannot record its state says so, and keeps its
+	// kind.
+	t.Run("state not recorded", func(t *testing.T) {
+		s := newSpecServer(t, nil)
+		s.handle = func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }
+		o := options(t, s.url())
+		if err := os.MkdirAll(filepath.Join(statePath(o.Dir, o.URL), "taken"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Refresh(t.Context(), o, time.Minute)
+		_, unusable := errors.AsType[*UnusableError](err)
+		if err == nil || unusable || !strings.Contains(err.Error(), "HTTP 503") || !strings.Contains(err.Error(), "recording it for meshy catalog status failed") {
+			t.Fatalf("err = %v", err)
 		}
 	})
 
@@ -309,7 +339,8 @@ func TestRefreshFailures(t *testing.T) {
 		}
 		o := options(t, s.url())
 		start := time.Now()
-		if _, err := Refresh(t.Context(), o, 200*time.Millisecond); err == nil || time.Since(start) > 5*time.Second {
+		_, err := Refresh(t.Context(), o, 200*time.Millisecond)
+		if err == nil || time.Since(start) > 5*time.Second || !strings.Contains(err.Error(), "deadline exceeded") || !strings.Contains(err.Error(), "/spec") {
 			t.Fatalf("err = %v after %v", err, time.Since(start))
 		}
 	})
