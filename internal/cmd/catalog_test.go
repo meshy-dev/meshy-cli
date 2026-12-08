@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -467,6 +468,55 @@ func TestBackgroundRefresh(t *testing.T) {
 	runEnv(t, env, "balance", "get", "--format", "json")
 	if len(started) != 1 {
 		t.Fatalf("a pinned run started a refresh: %q", started)
+	}
+}
+
+// catalog status names the cached spec from its cache file alone, without
+// building it: one this CLI cannot build, cached by a CLI that requires
+// fewer commands, included.
+func TestCatalogStatusNamesACacheThatDoesNotBuild(t *testing.T) {
+	doc := specDoc(t)
+	doc["info"].(map[string]any)["version"] = "v-broken"
+	delete(doc["paths"].(map[string]any), "/v2/balance")
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, specJSON(t, doc))
+	env := catalogEnv(t, a, s)
+	o := loadRunCatalog(Options{Getenv: func(k string) string { return env[k] }}).opts
+	o.Require = nil
+	out, err := live.Refresh(t.Context(), o, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := runEnv(t, env, "catalog", "status", "--format", "json")
+	res := r.envelope(t)["result"].(map[string]any)
+	cached, _ := res["cached"].(map[string]any)
+	if res["reason"] != live.ReasonBuild || cached["version"] != "v-broken" || cached["sha256"] != out.After.SHA256 ||
+		cached["fetched_at"] != out.After.FetchedAt.Format(time.RFC3339Nano) {
+		t.Fatalf("status = %v; want the cached v-broken %s", res, out.After.SHA256)
+	}
+}
+
+// A background refresh that could not start is recorded: catalog status
+// shows why, and the runs that follow still wait before trying again.
+func TestABackgroundRefreshThatDidNotStart(t *testing.T) {
+	a := newAPI(t, acceptAll)
+	s := newSpecServer(t, nextSpec(t))
+	env := catalogEnv(t, a, s)
+	tries := 0
+	orig := startCatalogRefresh
+	t.Cleanup(func() { startCatalogRefresh = orig })
+	startCatalogRefresh = func(string) error { tries++; return errors.New("meshy-beta is not the meshy binary") }
+
+	runEnv(t, env, "schema", "--format", "json")
+	r := runEnv(t, env, "catalog", "status", "--format", "json")
+	res := r.envelope(t)["result"].(map[string]any)
+	if tries != 1 || res["last_error"] != "the background refresh did not start: meshy-beta is not the meshy binary" || res["refresh_due"] != false {
+		t.Fatalf("%d tries, status = %v", tries, res)
+	}
+	runEnv(t, env, "schema", "--format", "json")
+	if tries != 1 {
+		t.Fatalf("tried %d times within %v", tries, live.RetryAfter)
 	}
 }
 

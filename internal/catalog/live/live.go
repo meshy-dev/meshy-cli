@@ -240,7 +240,8 @@ type State struct {
 	StartedAt time.Time `json:"started_at,omitzero"`
 	// CheckedAt is when a refresh last ended, answered or not.
 	CheckedAt time.Time `json:"checked_at,omitzero"`
-	// Error is why the last refresh failed; empty when it succeeded.
+	// Error is why the last refresh failed, or why the last background
+	// refresh did not start (MarkNotStarted); empty when it succeeded.
 	Error string `json:"error,omitempty"`
 }
 
@@ -253,13 +254,16 @@ func ReadState(o Options) State {
 	return s
 }
 
-// FetchedAt is when the cached spec of o.URL was fetched; zero without one.
-func FetchedAt(o Options) time.Time {
+// Cached names the cached spec of o.URL, whether or not it builds: its
+// version, digest and fetch time, all from one read of the cache file, so
+// another run replacing it meanwhile cannot mix two. False when there is no
+// cache file or it is damaged.
+func Cached(o Options) (Info, bool) {
 	e, err := readCache(o.Dir, o.URL)
 	if err != nil {
-		return time.Time{}
+		return Info{}, false
 	}
-	return e.FetchedAt
+	return Info{Source: SourceRemote, URL: o.URL, Version: e.Version, SHA256: e.SHA256, FetchedAt: e.FetchedAt}, true
 }
 
 // Due reports whether a run should start a background refresh: the cache is
@@ -270,7 +274,7 @@ func Due(o Options) bool {
 		return false
 	}
 	now := o.now()
-	if at := FetchedAt(o); !at.IsZero() && !at.After(now) && now.Sub(at) < TTL {
+	if c, ok := Cached(o); ok && !c.FetchedAt.After(now) && now.Sub(c.FetchedAt) < TTL {
 		return false
 	}
 	st := ReadState(o)
@@ -296,6 +300,15 @@ func recent(at, now time.Time, within time.Duration) bool {
 func MarkStarted(o Options) error {
 	s := ReadState(o)
 	s.StartedAt = o.now().UTC()
+	return writeState(o, s)
+}
+
+// MarkNotStarted records why the background refresh MarkStarted marked did
+// not start, as the last refresh's error, so catalog status shows it. The
+// mark stays: the runs that follow do not try again for RetryAfter.
+func MarkNotStarted(o Options, err error) error {
+	s := ReadState(o)
+	s.Error = "the background refresh did not start: " + err.Error()
 	return writeState(o, s)
 }
 
@@ -345,9 +358,7 @@ func (e *unrecordedError) Unwrap() error { return e.err }
 
 func refresh(ctx context.Context, o Options) (*Outcome, error) {
 	out := &Outcome{}
-	if e, err := readCache(o.Dir, o.URL); err == nil {
-		out.Before = Info{Source: SourceRemote, URL: o.URL, Version: e.Version, SHA256: e.SHA256, FetchedAt: e.FetchedAt}
-	}
+	out.Before, _ = Cached(o)
 	spec, err := Fetch(ctx, o.Getenv, o.URL)
 	if err != nil {
 		return nil, err

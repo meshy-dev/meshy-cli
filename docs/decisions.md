@@ -2061,9 +2061,11 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   run. `meshy catalog status` and `--debug` list each such note.
 - Every envelope names the spec its run used under `meta.catalog`
   (`source` remote or embedded, `version`, `sha256`, and `url` when
-  remote). `meshy catalog status` shows the catalog in use, the cache, the
-  last refresh and its error, and the commands that differ from the
-  built-in ones; `meshy catalog refresh` fetches now.
+  remote). `meshy catalog status` shows the catalog in use, the cache
+  (read once, so its version and fetch time are one copy's), the last
+  refresh and its error or why a background refresh did not start, and
+  the commands that differ from the built-in ones; `meshy catalog
+  refresh` fetches now.
 - A login asks for the scopes of the catalog of the site it signs in on
   (`--region`, else the active profile's), so a new operation's scope is
   granted by signing in again. When those come to more than the 512 bytes
