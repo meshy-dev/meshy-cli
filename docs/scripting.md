@@ -141,7 +141,10 @@ when there is one; `error.hint` says the same for a person.
   the CLI prints to pick a task up (`result.next`, a `wait` or `list`
   recovery, saving its files again) names the stored profile the run used with
   `--profile`, also when it was the active one, since another may be active by
-  the time it runs. The other fields depend on where the command stopped, and
+  the time it runs. They name no API base: run them with the same
+  `MESHY_BASE_URL_V2` and `MESHY_REGION` as the command that printed them, or
+  they may read another site, whose 404 reads as "no such task". The other
+  fields depend on where the command stopped, and
   may be missing or `null`. `result.next`, for one, is there only while the
   task may still be running, and not even then when the stored login was
   removed or replaced while the command ran and a run that names its profile
