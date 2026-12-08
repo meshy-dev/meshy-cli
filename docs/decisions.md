@@ -358,7 +358,13 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   `result.submission` stay; `result.next` is left out, because its commands would
   read the task as another account, whose 404 reads as "no such task". The hint
   says the task belongs to the account the command started with, on the API base
-  it names.
+  it names. The profile the command ran with no longer holds that login, and a
+  plain `meshy auth login` writes the default profile, on the active profile's
+  site, by the browser: the hint says another profile reads the task with that
+  account, on the task's site, under a profile of its own and with the kind of
+  credential the command used (the Creative Lab API refuses a login's token),
+  and waits with it, `<name>` standing for that profile. It gives no login to
+  copy: one with `--with-key` would leave the key in the shell's history.
 
 ## D-035 Nested option objects merge field by field
 
@@ -1911,3 +1917,29 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   siblings, an `http.Client` without a `Transport`, or an `http.Transport`
   built outside `internal/proxy`. A new client takes
   `proxy.Transport(getenv)` with the run's getenv.
+
+## D-100 A printed command names the profile the run used
+
+- A run without `--profile` takes the active profile, and keeps to that
+  login for its whole run even when a login made meanwhile in another
+  process makes another account's profile active (D-034's exception covers
+  the login itself being removed or replaced). The commands it printed to
+  pick its task up did not say which profile: run as printed, another run
+  took whichever profile was active then, and read the task as the other
+  account, whose 404 reads as "no such task".
+- Every command the Go CLI prints to read a task on, or to find what a
+  create made, carries `--profile` with the stored profile the run's
+  credentials came from (`credentialFlags`, from `auth.Site.Profile`),
+  also when that was the active one: `result.next`, the `wait` recovery of
+  a timeout, an interrupt, a dropped stream or the one read of
+  `--timeout 0`, the `wait` of a task still running or a delete refused,
+  the save of a task's files again (`-o`, `download`), and the `list` a
+  create, `make` or `meshy api` POST whose outcome is unknown points to.
+  The list is built once the credential is resolved
+  (`exec.Options.Reconcile` is a function). A credential from
+  `MESHY_API_KEY` or a host app names no profile; `--api-key-file` is
+  carried as before.
+- This was chosen over leaving the commands out when the active profile
+  changed: the profile the run used is known without reading the
+  credentials file again, and a command that names it stays right however
+  the active profile changes after it was printed.

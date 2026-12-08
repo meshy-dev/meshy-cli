@@ -295,11 +295,18 @@ func TestALoginReplacedBeforeACreateIsSent(t *testing.T) {
 // task. The same account waits for the task; another account cannot (the
 // task is the first account's), so the hint says to wait signed in as it.
 func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
+	// Also the active profile when the run took it: another may be active
+	// by the time the command runs.
 	wait := "meshy tasks wait " + taskID + " --profile work"
-	waitActive := "meshy tasks wait " + taskID
 	const baseMark = "<base>" // the run's API base, known once the server is up
 	sameWait := recoveryOf{exit: 3, hint: "Run: " + wait + "  (running the create again could create another task)", action: "wait", command: wait}
-	belongs := "Task " + taskID + " belongs to the account this command started with, on " + baseMark + ": signed in as that account there, run: "
+	// The run's profile no longer holds the login: the hint says what reads
+	// the task (that account, on the run's site, under a profile of its own,
+	// with a sign-in as the run's login was) and waits with it, <name>
+	// standing for it.
+	belongs := "Task " + taskID + " belongs to the account this command started with, on " + baseMark +
+		", and profile 'work' no longer holds that login. To wait for it, sign that account in on that site, under a profile of its own, " +
+		"with the kind of credential this command used (a sign-in through the browser), then run: meshy tasks wait " + taskID + " --profile <name>"
 	cases := map[string]struct {
 		was, user string // the user id of the run's login and of the new one
 		// otherActive also makes another profile active; active runs
@@ -308,11 +315,11 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 		want                recoveryOf
 	}{
 		"by a login of the same account":   {"user-1", "user-1", false, false, sameWait},
-		"by a login of another account":    {"user-1", "user-2", false, false, recoveryOf{exit: 3, hint: belongs + wait}},
-		"by a login of an unknown account": {"", "", false, false, recoveryOf{exit: 3, hint: belongs + wait}},
+		"by a login of another account":    {"user-1", "user-2", false, false, recoveryOf{exit: 3, hint: belongs}},
+		"by a login of an unknown account": {"", "", false, false, recoveryOf{exit: 3, hint: belongs}},
 		"by a login of the same account, with another profile made active, under --profile": {"user-1", "user-1", true, false, sameWait},
 		"by a login of the same account, with another profile made active": {"user-1", "user-1", true, true, recoveryOf{exit: 3,
-			hint: belongs + waitActive}},
+			hint: belongs}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

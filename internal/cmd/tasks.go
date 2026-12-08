@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -597,7 +598,8 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 			// "no such task" to a caller that might create it again.
 			base, _ := x.BaseURL()
 			e.Message += fmt.Sprintf(" (task %s was created on %s and keeps running under the account this command started with)", id, base)
-			e.Hint = fmt.Sprintf("Task %s belongs to the account this command started with, on %s: signed in as that account there, run: %s", id, base, wait)
+			stored, kind := inv.storedProfile()
+			e.Hint = loginChangedHint(id, base, cmp.Or(inv.Globals.Profile, stored), kind, wait)
 			next = nil
 		}
 		if next != nil {
@@ -620,6 +622,32 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 		return nil, nil, e
 	}
 	return r, warnings, err
+}
+
+// loginChangedHint is the hint for task id, created on base as the login
+// profile held when the run started, which another login has since removed
+// or replaced. wait, the command that waits for the task, names profile,
+// which no longer holds that login. The hint says what another profile needs
+// to read the task: that account, on base, under a profile of its own, with
+// the kind of credential the run used (kind: the Creative Lab API refuses a
+// login's token). It waits with that profile: <name> stands for it, so it is
+// not a command to run as it is. It gives no login to copy: one with
+// --with-key would leave the key in the shell's history. Signing the account
+// in under profile again would replace the login another process stored
+// there.
+func loginChangedHint(id, base, profile string, kind auth.Kind, wait string) string {
+	with := "a sign-in through the browser"
+	if kind == auth.KindAPIKey {
+		with = "an API key"
+	}
+	// The run's profile is the last flag of every command it prints
+	// (credentialFlags): a stored login takes no --api-key-file.
+	if old := " --profile " + files.ShellWord(profile); strings.HasSuffix(wait, old) {
+		wait = strings.TrimSuffix(wait, old) + " --profile <name>"
+	}
+	return fmt.Sprintf("Task %s belongs to the account this command started with, on %s, and profile '%s' no longer holds that login. "+
+		"To wait for it, sign that account in on that site, under a profile of its own, with the kind of credential this command used (%s), then run: %s",
+		id, base, profile, with, wait)
 }
 
 // rerunsCreate reports whether e's recovery, after a create was accepted,

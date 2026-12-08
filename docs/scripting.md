@@ -87,13 +87,20 @@ one JSON document (`ndjson` streams emit one line per event plus a final
   `retryable: true` (the one read of `--timeout 0` failing on a dropped
   connection, a 429 or a 5xx), its recovery waits for the task instead, with
   `retryable: false`: running the create again could create another task.
+  In the Go CLI, every command printed to pick a task up (`result.next`, a
+  `wait` or `list` recovery, saving its files again) names the stored
+  profile the run used with `--profile`, also when it was the active one:
+  another profile may be active by the time it runs.
   One exception, in the Go CLI: when the stored login
   was removed or replaced while the command ran, and another run may not use the
   same account (OAuth, same user id), profile and API base, `result.next` is left
   out (its commands could read the task as another account). `result.task_id`
   and `result.submission` stay, and the hint says the task belongs to the account
-  the command started with, on the API base it names: wait for it signed in as
-  that account there.
+  the command started with, on the API base it names: sign that account in
+  there under a profile of its own (the profile the command ran with no longer
+  holds that login), with the kind of credential the command used (an API key
+  or a sign-in), then wait for it with that profile. The hint's wait command
+  carries `<name>` for that profile, so it does not run as it is.
 - `--async` returns after the POST (no polling). `get` is a query: any status
   exits 0. `wait --timeout N` polls with a monotonic deadline (`0` = one query)
   that also bounds every in-flight GET: a response arriving after the deadline
