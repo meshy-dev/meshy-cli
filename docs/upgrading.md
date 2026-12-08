@@ -165,7 +165,7 @@ has no v2), so these follow:
   can come back `SUCCEEDED`), or, from a text-to-3d create, possibly only
   `{"result": "<id>"}`. With `--wait` it is the task as the wait last read it.
   A replay of a recorded `--operation-id` never sends the create again:
-  without `--wait` it has no `result.task`; with `--wait` it waits for the
+  without `--wait` it has `result.task: null`; with `--wait` it waits for the
   recorded task and `result.task` is the task it read. Read the id from
   `result.submission.task_id`, which every accepted create has.
 - **One task object.** A task the CLI reads (`tasks get`, `wait`) is the v2
