@@ -10,8 +10,8 @@ import (
 // line without an ending), so a broken stream cannot grow memory without end.
 // Each event is the whole task, and its input echoes the create request: a
 // model-edit selection of 500,000 face indices, each below 4,000,000, is up to
-// 4,000,000 bytes on its own. The bound is the one a JSON response gets, so
-// the stream reads any task that tasks get reads.
+// 4,000,000 bytes on its own. 16 MiB, also the bound on a response body, is
+// about four times that.
 const DefaultMaxEventBytes = 16 << 20
 
 // Event is one dispatched Server-Sent Event.

@@ -169,6 +169,7 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
 - Media 50 MiB, task JSON 16 MiB, SSE event 1 MiB, download/OBJ 2 GiB, 5 redirects,
   preflight 10 s, download 300 s, lock wait 10 s. Enforced while reading, never by
   truncation. Tests inject smaller values through function parameters.
+- The Go CLI takes an SSE event up to 16 MiB instead: D-106.
 
 ## D-019 v1 envelope identity
 
@@ -2183,9 +2184,12 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   stopped with a protocol error once a selection passed roughly 130,000 faces
   (seven-digit indices) to 150,000 (six-digit ones); `tasks wait` and
   `create --wait` poll and were not affected.
-- The bound is 16 MiB, the one a JSON response gets, so the stream reads any
-  task `tasks get` reads. It stays finite, so a broken stream still cannot
-  grow memory without end.
+- The bound is 16 MiB, also the bound on a response body, about four times
+  the largest selection. It stays finite, so a broken stream still cannot
+  grow memory without end. It does not promise that the stream reads every
+  task `tasks get` reads: the stream counts a line's `data:` prefix and its
+  line endings, and the API may encode the same task to other bytes in the
+  two, so a task within a few bytes of 16 MiB can pass one and not the other.
 - The parser resumes its search for a line ending where the last read left
   it, so a long event costs time in proportion to its size rather than to its
   size squared over the read size.

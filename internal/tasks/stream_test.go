@@ -173,7 +173,9 @@ func TestFollowEnds(t *testing.T) {
 		},
 		"task event over the size limit": {
 			script: func(ctx context.Context, w *io.PipeWriter) {
-				write(w, paddedTaskEvent(DefaultMaxEventBytes))
+				// A literal, not DefaultMaxEventBytes: the data alone is
+				// the 16 MiB bound, over it once its line ending counts.
+				write(w, paddedTaskEvent(16<<20))
 				<-ctx.Done()
 			},
 			end: EndProtocol, errCode: output.CodeProtocol,
