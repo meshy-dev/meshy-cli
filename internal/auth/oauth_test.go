@@ -44,7 +44,7 @@ func TestDiscoveryRefusesEndpointsOfAnotherOrigin(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(c.metadata(srv.URL))
 			}))
 			t.Cleanup(srv.Close)
-			o, err := newOAuth(nil, srv.URL+"/openapi/v2")
+			o, err := newOAuth(nil, srv.URL+"/openapi/v2", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -73,7 +73,7 @@ func TestOAuthRequestsFollowNoRedirect(t *testing.T) {
 		http.Redirect(w, r, other.URL+"/token", http.StatusTemporaryRedirect)
 	}))
 	t.Cleanup(srv.Close)
-	o, err := newOAuth(nil, srv.URL+"/openapi/v2")
+	o, err := newOAuth(nil, srv.URL+"/openapi/v2", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

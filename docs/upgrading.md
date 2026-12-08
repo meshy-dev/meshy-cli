@@ -223,8 +223,6 @@ migration guide at <https://docs.meshy.ai/en/api/migrate-to-v2>.
 
 ## Not in this beta
 
-- The User-Agent does not name the AI agent or the tool running the CLI yet:
-  `MESHY_CLI_AGENT` and `MESHY_CLI_CLIENT` are not read.
 - `DSH_MESHY_STATE_DIR` is not read: a host app's operations journal stays
   under `MESHY_CONFIG_DIR`.
 - These variables are not read: `MESHY_BASE_URL_V1`,

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
+	"github.com/meshy-dev/meshy-cli/internal/version"
 )
 
 // Download states, in result.downloads.state.
@@ -109,6 +110,9 @@ type plan struct {
 	// earlier are the files the sidecar of an earlier download of this
 	// task lists; nil when there is no such sidecar.
 	earlier map[string]bool
+	// userAgent is version.UserAgent: a file link may redirect anywhere,
+	// so a download never names the AI agent (D-092).
+	userAgent string
 }
 
 // Download saves the files of a SUCCEEDED task. Every path is checked
@@ -150,6 +154,7 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 	}
 
 	d := &Downloads{State: StateCompleted, Files: []File{}, Skipped: p.skipped}
+	p.userAgent = version.UserAgent(r.Getenv)
 	client := r.Client
 	if client == nil {
 		client = assetClient(r.Getenv)
@@ -592,7 +597,7 @@ func (p *plan) save(ctx context.Context, client *http.Client, j job) (*File, []o
 		_, err := within(path, p.root, "the file")
 		return err
 	}
-	got, err := fetch(ctx, client, j.asset.URL, j.target, func() error { return recheck(j.target) })
+	got, err := fetch(ctx, client, p.userAgent, j.asset.URL, j.target, func() error { return recheck(j.target) })
 	if err != nil {
 		return failed, nil, err
 	}

@@ -2194,3 +2194,44 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
 - The parser resumes its search for a line ending where the last read left
   it, so a long event costs time in proportion to its size rather than to its
   size squared over the read size.
+
+## D-107 The Go CLI names the agent and the client as D-087 and D-092 say
+
+- The Go CLI sent only `meshy-cli/<version> (<platform> <arch>; go<version>)`:
+  `MESHY_CLI_CLIENT`, `MESHY_CLI_AGENT` and `DSH_SHELL` were not read, so
+  usage could not be told apart by product or by agent as it is from 0.8.4
+  on. It now builds the User-Agent as 0.8 does, with the Go version where
+  0.8 has Node's:
+  `meshy-cli/1.0.0 (darwin arm64; go1.27.0; agent claude-code/desktop) meshy-dcc/0.2.2 (blender)`.
+- The agent segment goes on the requests of the API client (`exec`, which
+  every API command, `api` and the stream of `tasks stream` use) when the
+  URL's host is Meshy's (`meshy.ai`, `meshy.cn` and their subdomains). That
+  client follows no redirect, so that host is the only one reached. Any
+  other host, a server on this machine included, gets the string without
+  it. File downloads and the fetch of the API reference from the docs site
+  (D-103) follow redirects, so they send the string without it too. So do
+  sign-in, refresh and revocation, as in 0.8, although here they follow no
+  redirect and reach only the API base's origin (the OAuth metadata must
+  name endpoints there). All of these carry `MESHY_CLI_CLIENT`'s part; the
+  update check, which asks npm, sends neither, as before.
+- The rules are D-092's, in `internal/agent`. Its case table is 0.8's
+  `tests/fixtures/agent-env-cases.json`, copied to
+  `internal/agent/testdata/`; while both are in the tree a test fails when
+  they differ, so a case added for one implementation is checked by both.
+  Go-only tables pin what the shared one does not reach alone: each marker
+  without the others, the `AI_AGENT` values that carry a surface, every
+  value the surface folds read, and the edges of the id charset and of
+  `MESHY_CLI_AGENT`.
+- The variables are read from the run's environment, the one each client
+  is given, as the proxy variables are (D-099), so a test's environment
+  decides them. Values, `MESHY_CLI_CLIENT`'s included, are trimmed as 0.8's
+  JavaScript trims them, which differs from Go's `strings.TrimSpace`: U+FEFF
+  is trimmed and U+0085 is not. Agent ids (`MESHY_CLI_AGENT`, `AI_AGENT`)
+  are lowercased as JavaScript does before the id charset applies, which
+  differs from `strings.ToLower` where it matters in U+0130: it lowercases
+  to `i` with a combining dot, outside the charset. `MESHY_CLI_CLIENT`
+  keeps its case.
+- `doctor` has 0.8's `agent` check, after `cli`, and its report an `agent`
+  field (`id`, `surface`, `via`, or null): the agent API requests to Meshy
+  name and the variable that decided it, never a value. An invalid
+  `MESHY_CLI_AGENT` is a `warn`.

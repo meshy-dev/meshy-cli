@@ -182,7 +182,7 @@ func (x *Executor) send(ctx context.Context, cred credential.Credential, c Call)
 		}
 	}
 	req.Header.Set("Authorization", "Bearer "+cred.Secret)
-	req.Header.Set("User-Agent", version.UserAgent())
+	req.Header.Set("User-Agent", version.APIUserAgent(x.Getenv, target))
 	req.Header.Set("Accept", "application/json")
 	if c.Body != nil {
 		req.Header.Set("Content-Type", "application/json")
