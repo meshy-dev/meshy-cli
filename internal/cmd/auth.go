@@ -167,7 +167,11 @@ func newAuthLoginCommand() *cobra.Command {
 		if err != nil {
 			return nil, nil, err
 		}
-		p, err := r.DeviceLogin(ctx, baseURL, loginScope(cat), func(prompt auth.DevicePrompt) { showDevicePrompt(inv, prompt) })
+		scope, warnings, err := fitLoginScope(cat)
+		if err != nil {
+			return nil, nil, err
+		}
+		p, err := r.DeviceLogin(ctx, baseURL, scope, func(prompt auth.DevicePrompt) { showDevicePrompt(inv, prompt) })
 		if err != nil {
 			return nil, nil, err
 		}
@@ -178,7 +182,7 @@ func newAuthLoginCommand() *cobra.Command {
 			return nil, nil, err
 		}
 		return loginResult{Status: "logged_in", Profile: name, ActiveProfile: f.ActiveProfile, Kind: auth.KindOAuth,
-			Credential: auth.MaskSecret(p.AccessToken), CredentialsFile: store.Path, Account: p.Account, ExpiresAt: p.ExpiresAt}, nil, nil
+			Credential: auth.MaskSecret(p.AccessToken), CredentialsFile: store.Path, Account: p.Account, ExpiresAt: p.ExpiresAt}, warnings, nil
 	})
 	return c
 }
@@ -189,6 +193,36 @@ func newAuthLoginCommand() *cobra.Command {
 // such as the one that brings a task's file links.
 func loginScope(cat *catalog.Catalog) string {
 	return strings.Join(slices.Concat(strings.Fields(auth.IdentityScopes), cat.Scopes, cat.ResponseScopes), " ")
+}
+
+// maxLoginScope is the longest scope the authorization server keeps; a
+// longer one fails every login.
+const maxLoginScope = 512
+
+// fitLoginScope is the login scope of cat, or, when that is longer than the
+// authorization server keeps, the built-in catalog's, with a warning naming
+// the scopes left out: a spec that lists too many scopes still leaves a
+// login that works for the commands the CLI was built with.
+func fitLoginScope(cat *catalog.Catalog) (string, []output.Warning, error) {
+	scope := loginScope(cat)
+	if len(scope) <= maxLoginScope {
+		return scope, nil, nil
+	}
+	builtin, err := catalog.Load()
+	if err != nil {
+		return "", nil, err
+	}
+	fit := loginScope(builtin)
+	asked := strings.Fields(fit)
+	var left []string
+	for _, s := range strings.Fields(scope) {
+		if !slices.Contains(asked, s) {
+			left = append(left, s)
+		}
+	}
+	return fit, []output.Warning{{Code: "scopes_not_requested", Message: fmt.Sprintf(
+		"the API commands' scopes come to %d bytes, more than the %d a login can ask for; asked for those of the built-in commands, without %s",
+		len(scope), maxLoginScope, strings.Join(left, " "))}}, nil
 }
 
 // showDevicePrompt tells the user how to approve a login, on stderr, and

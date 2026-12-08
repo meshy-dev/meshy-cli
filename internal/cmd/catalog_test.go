@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -593,6 +594,49 @@ func TestLoginAsksForTheScopesOfTheRunsCatalog(t *testing.T) {
 	}
 	if asked := strings.Fields(srv.LastScope()); !slices.Contains(asked, "gadget:create") || !slices.Contains(asked, "asset:file:download") {
 		t.Fatalf("the login asked for %q", srv.LastScope())
+	}
+}
+
+// A spec whose scopes come to more than the authorization server keeps
+// still leaves a login: it asks for the built-in commands' scopes and warns
+// of the ones it left out.
+func TestALoginScopeTooLongForTheServer(t *testing.T) {
+	doc := specDoc(t)
+	doc["info"].(map[string]any)["version"] = "v-many-scopes"
+	var long []any
+	for i := range 5 {
+		long = append(long, fmt.Sprintf("gadget:%d:%s", i, strings.Repeat("x", 90)))
+	}
+	paths := doc["paths"].(map[string]any)
+	gadget := map[string]any{}
+	for k, v := range paths["/v2/remesh"].(map[string]any)["post"].(map[string]any) {
+		gadget[k] = v
+	}
+	gadget["operationId"] = "createGadgetTask"
+	gadget["x-meshy-scopes"] = long
+	paths["/v2/gadgets"] = map[string]any{"post": gadget}
+	for _, sc := range doc["components"].(map[string]any)["securitySchemes"].(map[string]any) {
+		if have, ok := sc.(map[string]any)["x-meshy-scopes"].([]any); ok {
+			sc.(map[string]any)["x-meshy-scopes"] = append(have, long...)
+		}
+	}
+	e, srv := oauthEnv(t)
+	s := newSpecServer(t, specJSON(t, doc))
+	e[live.URLEnv] = s.srv.URL + "/api/v2/openapi.json"
+	if r, env := e.run(t, "catalog", "refresh"); r.code != 0 {
+		t.Fatalf("refresh: exit %d %v", r.code, env)
+	}
+	r, env := e.run(t, "auth", "login")
+	if r.code != 0 {
+		t.Fatalf("login: exit %d %v\n%s", r.code, env, r.stderr)
+	}
+	asked := srv.LastScope()
+	if len(asked) > 512 || strings.Contains(asked, "gadget:") || !slices.Contains(strings.Fields(asked), "task:task:read") {
+		t.Fatalf("the login asked for %d bytes: %q", len(asked), asked)
+	}
+	w, _ := env["warnings"].([]any)
+	if len(w) != 1 || w[0].(map[string]any)["code"] != "scopes_not_requested" || !strings.Contains(w[0].(map[string]any)["message"].(string), long[4].(string)) {
+		t.Fatalf("warnings %v", w)
 	}
 }
 
