@@ -143,6 +143,8 @@ func TestDetectRuleEdges(t *testing.T) {
 		{"a surface of 16", map[string]string{"MESHY_CLI_AGENT": "x/" + long(16)}, "x/" + long(16), "MESHY_CLI_AGENT", OverrideValid},
 		{"a surface of 17", map[string]string{"MESHY_CLI_AGENT": "x/" + long(17)}, "", "", OverrideInvalid},
 		{"MESHY_CLI_AGENT with a space", map[string]string{"MESHY_CLI_AGENT": "my agent"}, "", "", OverrideInvalid},
+		{"MESHY_CLI_AGENT outside the charset", map[string]string{"MESHY_CLI_AGENT": "grok_bot"}, "", "", OverrideInvalid},
+		{"MESHY_CLI_AGENT with a mark outside the charset", map[string]string{"MESHY_CLI_AGENT": "grok!bot"}, "", "", OverrideInvalid},
 		{"MESHY_CLI_AGENT starting with a dash", map[string]string{"MESHY_CLI_AGENT": "-x"}, "", "", OverrideInvalid},
 		{"MESHY_CLI_AGENT with an empty surface", map[string]string{"MESHY_CLI_AGENT": "x/"}, "", "", OverrideInvalid},
 		{"MESHY_CLI_AGENT NONE", map[string]string{"MESHY_CLI_AGENT": " NONE ", "CURSOR_AGENT": "1"}, "", "", OverrideNone},
