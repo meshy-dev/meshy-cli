@@ -184,6 +184,37 @@ func TestDownloadOfATaskWhoseLinksWereLeftOut(t *testing.T) {
 	}
 }
 
+// A login without the download permission, on a site --base-url-v2 chose:
+// the login the hint gives does not carry the flag, so the hint says to set
+// MESHY_BASE_URL_V2 to that site first, also over a variable that names
+// another one. Without it, the login would land in the production file and
+// replace a profile of the same name there.
+func TestWithheldLinksOnABaseTheFlagChose(t *testing.T) {
+	for name, other := range map[string]string{
+		"no MESHY_BASE_URL_V2":                  "",
+		"MESHY_BASE_URL_V2 naming another site": "https://api.other.test/openapi/v2",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newFileHost(t)
+			task := h.task("SUCCEEDED", "text-to-3d", withheldOutput)
+			var seen []string
+			a := anyBearerTaskAPI(t, &task, &seen, nil)
+			base := a.srv.URL + "/openapi/v2"
+			e := newAuthEnv(t)
+			e["MESHY_BASE_URL_V2"] = base // where the login is stored: the file of a site off production
+			storeLogin(t, e, accessToken(t, true, "openid task:task:read task:task:create"))
+			e["MESHY_BASE_URL_V2"] = other
+			out := filepath.Join(t.TempDir(), "out")
+			r, env := e.run(t, "download", fileTaskID, "-o", out, "--base-url-v2", base)
+			want := "With MESHY_BASE_URL_V2 set to " + base + ", sign in again with meshy auth login --profile default, keeping the permission to download files; " +
+				"then save the files of task " + fileTaskID + " with: meshy download " + fileTaskID + " -o " + files.ShellWord(out) + " --base-url-v2 " + base + " --profile default"
+			if hint, _ := field(env, "error.hint").(string); r.code != output.ExitAuth || hint != want || field(env, "error.recovery.command") != nil {
+				t.Errorf("exit %d, hint %q, recovery %v; want %d, %q and no command", r.code, hint, field(env, "error.recovery"), output.ExitAuth, want)
+			}
+		})
+	}
+}
+
 // A host app's login, handed over as DSH_MESHY_CREDENTIAL, is signed in
 // again in the host app: a login made here would not replace the token it
 // hands each call.

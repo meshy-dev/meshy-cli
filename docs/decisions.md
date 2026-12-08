@@ -2122,9 +2122,14 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   its runs print no flag unless the host's own environment sets
   `MESHY_BASE_URL_V2` or `MESHY_REGION`.
 - Not changed: the hints that say how to sign in again (a login the server
-  stopped accepting, a login without the permission to download files) keep
-  naming `MESHY_BASE_URL_V2`, and their login commands do not carry the
-  flag. They are logins, not commands that pick a task up.
+  stopped accepting, one whose key store cannot be opened) keep naming
+  `MESHY_BASE_URL_V2`, and their login commands do not carry the flag. They
+  are logins, not commands that pick a task up. One said nothing of the
+  base: a login without the permission to download files, which only
+  mentioned the variable when it was set. Followed on a base the flag
+  chose, its login would have signed in to production under the same
+  profile name; it now says to set `MESHY_BASE_URL_V2` to that base first,
+  also over a variable that names another.
 - Reviewer check: `TestPrintedCommandsKeepTheRunsProfile` runs every printed
   command without `MESHY_BASE_URL_V2`, and
   `TestPrintedCommandsKeepTheSiteAVariableChose` checks which sites are named

@@ -101,9 +101,15 @@ func withheldFrom(inv *Invocation, x *exec.Executor, id, rerun string, e *output
 		command, login := signInAgain(inv, x, c.Profile)
 		signIn += " with " + login
 		e.Recovery.Command = command
-		// The variable chose the site that answered; the login and the save
-		// go there only while it stays.
-		if strings.TrimSpace(inv.Getenv(auth.BaseURLEnv)) != "" {
+		switch s, err := inv.runSiteOf(); {
+		case err == nil && s.From == auth.BaseURLFlag && command == "":
+			// --base-url-v2 chose the site that answered. The login does not
+			// carry it, and without the variable set to that site it would
+			// sign in elsewhere (the production file, under the same name).
+			signIn = "With " + auth.BaseURLEnv + " set to " + s.BaseURL + ", sign in again with " + login
+		case strings.TrimSpace(inv.Getenv(auth.BaseURLEnv)) != "":
+			// The variable chose the site that answered; the login and the
+			// save go there only while it stays.
 			keep = auth.BaseURLEnv + " as it is and " + keep
 		}
 	case string(auth.SourceHost):
