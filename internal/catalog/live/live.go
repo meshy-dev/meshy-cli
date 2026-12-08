@@ -390,8 +390,9 @@ func Fetch(ctx context.Context, getenv func(string) string, rawURL string) ([]by
 		return nil, &UnusableError{errors.New("the spec URL is not an https URL without credentials, a query or a fragment")}
 	}
 	rt := Transport(getenv)
+	ua := version.UserAgent(getenv)
 	for redirects := 0; ; redirects++ {
-		resp, err := get(ctx, rt, u)
+		resp, err := get(ctx, rt, u, ua)
 		if err != nil {
 			return nil, err
 		}
@@ -415,13 +416,13 @@ func Fetch(ctx context.Context, getenv func(string) string, rawURL string) ([]by
 }
 
 // get sends one GET of u, which is fetchable, so an error may name it.
-func get(ctx context.Context, rt http.RoundTripper, u *url.URL) (*http.Response, error) {
+func get(ctx context.Context, rt http.RoundTripper, u *url.URL, userAgent string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", version.UserAgent())
+	req.Header.Set("User-Agent", userAgent)
 	resp, err := rt.RoundTrip(req)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", u, err)

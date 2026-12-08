@@ -38,8 +38,8 @@ func checks(t *testing.T, env map[string]any) map[string]map[string]any {
 		m := c.(map[string]any)
 		out[m["id"].(string)] = m
 	}
-	if len(out) != 9 {
-		t.Fatalf("checks %v, want the nine", list)
+	if len(out) != 10 {
+		t.Fatalf("checks %v, want the ten", list)
 	}
 	return out
 }
@@ -66,6 +66,7 @@ func TestDoctorSendsNothingWithoutCheckAPI(t *testing.T) {
 	}
 	cs := checks(t, env)
 	expect(t, cs, "cli", "ok", "meshy-cli")
+	expect(t, cs, "agent", "ok", "no AI agent detected")
 	expect(t, cs, "config_dir", "ok", "does not exist yet")
 	expect(t, cs, "base_url", "ok", a.srv.URL+"/openapi/v2 (from MESHY_BASE_URL_V2)")
 	expect(t, cs, "credential", "warn", "no credential")
@@ -742,6 +743,51 @@ func TestDoctorOffersNoLoginBeforeTheFileCanBeWritten(t *testing.T) {
 }
 
 // .env files in the working directory are named, never read.
+// doctor names the agent API requests to Meshy carry and the variable that
+// decided it, never a value (D-107).
+func TestDoctorNamesTheAgent(t *testing.T) {
+	cases := []struct {
+		name   string
+		env    map[string]string
+		status string
+		detail string
+		agent  map[string]any
+	}{
+		{"none", nil, "ok", "no AI agent detected; requests name none", nil},
+		{"cursor", map[string]string{"CURSOR_AGENT": "1"}, "ok", `API requests to Meshy name the agent "cursor" (from CURSOR_AGENT)`,
+			map[string]any{"id": "cursor", "surface": "", "via": "CURSOR_AGENT"}},
+		{"claude desktop", map[string]string{"AI_AGENT": "claude-code_2-1-317_agent", "CLAUDE_CODE_ENTRYPOINT": "claude-desktop"}, "ok",
+			`API requests to Meshy name the agent "claude-code/desktop" (from AI_AGENT)`, map[string]any{"id": "claude-code", "surface": "desktop", "via": "AI_AGENT"}},
+		{"off", map[string]string{"CURSOR_AGENT": "1", "MESHY_CLI_AGENT": "none"}, "ok", "agent detection is off (MESHY_CLI_AGENT=none)", nil},
+		{"invalid", map[string]string{"CURSOR_AGENT": "1", "MESHY_CLI_AGENT": "not valid!"}, "warn",
+			`MESHY_CLI_AGENT is ignored: use lowercase letters, digits, '.' and '-' (at most 32), optionally '/<surface>', or 'none'; API requests to Meshy name the agent "cursor" (from CURSOR_AGENT)`,
+			map[string]any{"id": "cursor", "surface": "", "via": "CURSOR_AGENT"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newAuthEnv(t)
+			for k, v := range c.env {
+				e[k] = v
+			}
+			r, env := doctor(t, e)
+			if r.code != 0 {
+				t.Fatalf("exit %d\n%s", r.code, r.stdout)
+			}
+			cs := checks(t, env)
+			if cs["agent"]["status"] != c.status || cs["agent"]["detail"] != c.detail {
+				t.Errorf("agent check %v, want %s %q", cs["agent"], c.status, c.detail)
+			}
+			got, ok := result(env)["agent"]
+			if !ok || (c.agent == nil && got != nil) || (c.agent != nil && !reflect.DeepEqual(got, c.agent)) {
+				t.Errorf("agent %v (present %v), want %v", got, ok, c.agent)
+			}
+			if strings.Contains(r.stdout+r.stderr, "not valid!") {
+				t.Errorf("the ignored value is printed:\n%s", r.stdout)
+			}
+		})
+	}
+}
+
 func TestDoctorNamesEnvFiles(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)

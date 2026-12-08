@@ -15,7 +15,7 @@ import (
 // user to approve it, and returns the profile to store, with a new login
 // id. Nothing is stored here.
 func (r *Resolver) DeviceLogin(ctx context.Context, baseURL, scope string, prompt func(DevicePrompt)) (*Profile, error) {
-	o, err := newOAuth(r.oauthClient(), baseURL)
+	o, err := newOAuth(r.oauthClient(), baseURL, r.Getenv)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (r *Resolver) DeviceLogin(ctx context.Context, baseURL, scope string, promp
 // login does, sending nothing but that GET. A device login needs the
 // DeviceAuthorization endpoint it returns.
 func (r *Resolver) Discover(ctx context.Context, baseURL string) (*Endpoints, error) {
-	o, err := newOAuth(r.oauthClient(), baseURL)
+	o, err := newOAuth(r.oauthClient(), baseURL, r.Getenv)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func (r *Resolver) Revoke(ctx context.Context, siteBase string, store *Store, na
 	if err != nil {
 		return false, err
 	}
-	o, err := newOAuth(r.oauthClient(), base)
+	o, err := newOAuth(r.oauthClient(), base, r.Getenv)
 	if err != nil {
 		return false, err
 	}

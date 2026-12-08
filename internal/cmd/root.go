@@ -169,7 +169,7 @@ func RunE(action Action) func(*cobra.Command, []string) error {
 			}
 		}
 		inv.Log.Debug("run", "command", inv.Command, "version", version.Version,
-			"user_agent", version.UserAgent(), "format", string(format))
+			"user_agent", version.UserAgent(inv.Getenv), "format", string(format))
 		if inv.catalog != nil {
 			if err := inv.catalog.envErr; err != nil {
 				return output.Errorf(output.CodeUsage, "%v", err)

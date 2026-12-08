@@ -16,7 +16,6 @@ import (
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
 	"github.com/meshy-dev/meshy-cli/internal/proxy"
-	"github.com/meshy-dev/meshy-cli/internal/version"
 )
 
 // Limits of one asset transfer. Neither is an API limit: they stop a
@@ -96,7 +95,7 @@ var errIdle = errors.New("idle")
 // beforeWrite runs once the response has arrived, before the temporary file
 // is created: the wait for the response may be long, and the paths are
 // checked again after it.
-func fetch(ctx context.Context, client *http.Client, rawURL, target string, beforeWrite func() error) (*fetched, error) {
+func fetch(ctx context.Context, client *http.Client, userAgent, rawURL, target string, beforeWrite func() error) (*fetched, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		// The parse error quotes the link, signature and all.
@@ -130,7 +129,7 @@ func fetch(ctx context.Context, client *http.Client, rawURL, target string, befo
 	if err != nil {
 		return nil, failure(err)
 	}
-	req.Header.Set("User-Agent", version.UserAgent())
+	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "*/*")
 	resp, err := client.Do(req)
 	if err != nil {

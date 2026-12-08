@@ -60,7 +60,7 @@ func (x *Executor) open(ctx context.Context, cred credential.Credential, c Call)
 		}
 	}
 	req.Header.Set("Authorization", "Bearer "+cred.Secret)
-	req.Header.Set("User-Agent", version.UserAgent())
+	req.Header.Set("User-Agent", version.APIUserAgent(x.Getenv, target))
 	req.Header.Set("Accept", "text/event-stream")
 
 	if x.OnSend != nil {

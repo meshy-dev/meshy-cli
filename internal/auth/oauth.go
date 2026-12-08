@@ -87,17 +87,23 @@ func unavailable(origin, what string) *output.Error {
 type oauth struct {
 	client *http.Client
 	origin string
+	// userAgent is version.UserAgent: sign-in never names the AI agent
+	// (D-092), since an answer may send the browser or the next request
+	// elsewhere.
+	userAgent string
 }
 
-func newOAuth(client *http.Client, baseURL string) (*oauth, error) {
+// newOAuth is the client of baseURL's authorization server; getenv is the
+// run's environment (nil: the process's).
+func newOAuth(client *http.Client, baseURL string, getenv func(string) string) (*oauth, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Host == "" {
 		return nil, output.Errorf(output.CodeUsage, "cannot sign in at API base %q: not a URL", baseURL)
 	}
 	if client == nil {
-		client = defaultOAuthClient(nil)
+		client = defaultOAuthClient(getenv)
 	}
-	return &oauth{client: client, origin: origin(u)}, nil
+	return &oauth{client: client, origin: origin(u), userAgent: version.UserAgent(getenv)}, nil
 }
 
 // defaultOAuthClient is the client of the OAuth requests, through the proxy
@@ -124,7 +130,7 @@ type response struct {
 // do sends one request, bounded by oauthTimeout, and reads the answer. No
 // answer is a network error, or ctx's error when ctx ended.
 func (o *oauth) do(ctx context.Context, req *http.Request, what string) (*response, error) {
-	req.Header.Set("User-Agent", version.UserAgent())
+	req.Header.Set("User-Agent", o.userAgent)
 	req.Header.Set("Accept", "application/json")
 	resp, err := o.client.Do(req)
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/meshy-dev/meshy-cli/internal/agent"
 	"github.com/meshy-dev/meshy-cli/internal/auth"
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
@@ -58,6 +59,10 @@ type doctorCLI struct {
 // doctorReport is the result of meshy doctor.
 type doctorReport struct {
 	CLI doctorCLI `json:"cli"`
+	// Agent is the AI agent API requests to Meshy name in the User-Agent,
+	// and the variable that decided it (a name, never a value); null when
+	// none.
+	Agent *agent.Agent `json:"agent"`
 	// LoginReady and APIReady are null unless --check-api: whether the API
 	// base's OAuth metadata is valid and names the endpoints meshy auth
 	// login uses (they are not called), and whether a request with the
@@ -114,6 +119,9 @@ func runDoctor(ctx context.Context, inv *Invocation, checkAPI bool) (any, []outp
 	rep := &doctorReport{CLI: doctorCLI{Version: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH}}
 	add := func(c doctorCheck) { rep.Checks = append(rep.Checks, c) }
 	add(doctorCheck{ID: "cli", Status: checkOK, Detail: fmt.Sprintf("meshy-cli %s on %s/%s (%s)", version.Version, runtime.GOOS, runtime.GOARCH, runtime.Version())})
+	detected := agent.Detect(inv.Getenv)
+	rep.Agent = detected.Agent
+	add(agentCheck(detected))
 	add(configDirCheck(inv))
 
 	// The run's site: the API base and credentials file read its catalog
@@ -412,6 +420,26 @@ func workspaceCheck(inv *Invocation) doctorCheck {
 // envFilesCheck names the .env files in the working directory: the CLI
 // never reads one unless --api-key-file names it, and a key left in one is
 // a common reason for "no credential".
+// agentCheck names the agent the User-Agent of API requests to Meshy will
+// carry, and the variable that decided it; values are never shown.
+func agentCheck(d agent.Detection) doctorCheck {
+	c := doctorCheck{ID: "agent", Status: checkOK}
+	if d.Override == agent.OverrideNone {
+		c.Detail = "agent detection is off (MESHY_CLI_AGENT=none)"
+		return c
+	}
+	found := "no AI agent detected; requests name none"
+	if d.Agent != nil {
+		found = fmt.Sprintf("API requests to Meshy name the agent %q (from %s)", d.Token(), d.Agent.Via)
+	}
+	c.Detail = found
+	if d.Override == agent.OverrideInvalid {
+		c.Status = checkWarn
+		c.Detail = "MESHY_CLI_AGENT is ignored: use lowercase letters, digits, '.' and '-' (at most 32), optionally '/<surface>', or 'none'; " + found
+	}
+	return c
+}
+
 func envFilesCheck() doctorCheck {
 	c := doctorCheck{ID: "cwd_env_files", Status: checkOK}
 	cwd, err := os.Getwd()
