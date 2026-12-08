@@ -477,3 +477,46 @@ func TestAReadDuringAReplace(t *testing.T) {
 		t.Fatalf("missing: %d reads, err %v", calls, err)
 	}
 }
+
+// Cached takes the version, digest and fetch time of the cached spec from
+// one read of the cache file: another run replacing the file meanwhile
+// cannot give catalog status the version of one copy and the fetch time of
+// another.
+func TestCachedIsOneRead(t *testing.T) {
+	s := newSpecServer(t, withParam(t))
+	o := options(t, s.url())
+	if _, ok := Cached(o); ok {
+		t.Fatal("no cache, but Cached named one")
+	}
+	first := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	o.Now = func() time.Time { return first }
+	if _, err := Refresh(t.Context(), o, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	copyA, err := os.ReadFile(CachePath(o.Dir, o.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another run caches the committed spec an hour later.
+	s.set(repoSpec(t))
+	o.Now = func() time.Time { return first.Add(time.Hour) }
+	if _, err := Refresh(t.Context(), o, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	// The first read finds the first copy; any read after it, the second.
+	origRead := osReadFile
+	t.Cleanup(func() { osReadFile = origRead })
+	reads := 0
+	osReadFile = func(name string) ([]byte, error) {
+		if strings.HasSuffix(name, ".spec") {
+			if reads++; reads == 1 {
+				return copyA, nil
+			}
+		}
+		return origRead(name)
+	}
+	c, ok := Cached(o)
+	if !ok || c.Version != "v-next" || c.SHA256 != sha256Hex(withParam(t)) || !c.FetchedAt.Equal(first) {
+		t.Fatalf("Cached = %+v, %v; want v-next fetched at %v", c, ok, first)
+	}
+}
