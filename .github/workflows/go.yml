@@ -185,6 +185,19 @@ jobs:
             if (got !== want) { console.error(`::error::installed ${got}, want ${want}`); process.exit(1); }
           ' "$(npm root -g)"
 
+      # The commit's scripts/check-install.sh, checked out beside packages/
+      # (a checkout at the workspace root would clean it away).
+      - uses: actions/checkout@v7
+        with:
+          path: source
+          sparse-checkout: scripts/check-install.sh
+          sparse-checkout-cone-mode: false
+
+      # install-check.yml runs the same script on a published version, with
+      # the refresh from the docs site this run leaves out.
+      - name: Commands that need no login, and creates as dry runs
+        run: bash source/scripts/check-install.sh "$VERSION"
+
       - name: Exit codes and the JSON envelope come through
         env:
           MESHY_API_KEY: ""

@@ -1,0 +1,94 @@
+name: install-check
+
+# Installs a published meshy-cli from npmjs.org on a new runner of each
+# platform, the way a user would, and runs scripts/check-install.sh against
+# it: --version, doctor, schema, catalog status and a refresh from the docs
+# site, and creates with --dry-run. Nothing needs a login and nothing spends
+# credits. Run it by hand from the Actions tab ("Run workflow") after a
+# release, with the dist-tag or version to check. go.yml runs the same checks
+# (all but the refresh) on each commit's own packages before they are
+# published.
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Package to install
+        type: choice
+        options:
+          - meshy-cli
+          - "@meshy-ai/cli"
+        default: meshy-cli
+      version:
+        description: Dist-tag or version to install (next, latest, 1.0.0)
+        type: string
+        default: next
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: install (${{ matrix.platform }}, Node ${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, platform: windows/amd64, node: 24 }
+          - { os: ubuntu-latest, platform: linux/amd64, node: 24 }
+          - { os: macos-latest, platform: darwin/arm64, node: 24 }
+          # The oldest Node the launcher supports.
+          - { os: ubuntu-latest, platform: linux/amd64, node: 22.12.0 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACKAGE: ${{ inputs.package }}
+      SPEC: ${{ inputs.version }}
+    steps:
+      # For scripts/check-install.sh only; the CLI comes from npmjs.org.
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Resolve ${{ inputs.package }}@${{ inputs.version }}
+        run: |
+          case "$SPEC" in
+            *[!A-Za-z0-9.+-]* | "") echo "::error::not a dist-tag or version: $SPEC"; exit 1 ;;
+          esac
+          version="$(npm view "$PACKAGE@$SPEC" version)"
+          case "$version" in
+            *[!A-Za-z0-9.+-]* | "") echo "::error::$PACKAGE@$SPEC names no single version: $version"; exit 1 ;;
+          esac
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "Checking $PACKAGE@$version"
+
+      # Before the global install, so a meshy already on PATH cannot answer
+      # in place of the package npm exec fetched.
+      - name: npm exec runs it without installing
+        working-directory: ${{ runner.temp }}
+        run: |
+          if command -v meshy; then echo "::error::meshy is already on PATH"; exit 1; fi
+          # Assigned first, so a failing command fails the step.
+          got="$(npm exec --yes --package="$PACKAGE@$VERSION" -- meshy --version)"
+          test "$got" = "$VERSION" || { echo "::error::npm exec printed '$got', want '$VERSION'"; exit 1; }
+
+      - name: npm install -g
+        run: npm install -g "$PACKAGE@$VERSION"
+
+      - name: npm installed this platform's package and no other
+        run: |
+          node -e '
+            const fs = require("fs"), path = require("path");
+            const dir = path.join(process.argv[1], process.argv[2], "node_modules", "@meshy-ai");
+            const got = fs.readdirSync(dir).join(" ");
+            const want = "cli-" + process.platform + "-" + process.arch;
+            if (got !== want) { console.error(`::error::installed ${got}, want ${want}`); process.exit(1); }
+          ' "$(npm root -g)" "$PACKAGE"
+
+      - name: Commands that need no login, and creates as dry runs
+        run: bash scripts/check-install.sh "$VERSION" --remote-catalog
