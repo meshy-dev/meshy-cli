@@ -1,7 +1,7 @@
 # Developing meshy-cli
 
 meshy-cli 1.0 is written in Go. The TypeScript 0.8 releases are maintained on
-the `release/0.8` branch.
+the `release/0.8` branch, cut from `main` before 1.0 lands there.
 
 ## Build and test
 
