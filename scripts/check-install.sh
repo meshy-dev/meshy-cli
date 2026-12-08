@@ -6,12 +6,13 @@
 #
 #   scripts/check-install.sh <version> [--remote-catalog]
 #
-# The commands run with the built-in API reference (MESHY_CATALOG=embedded),
-# which also keeps them from refreshing it from the docs site in the
-# background; only the check of a new configuration directory's catalog
-# status runs without it. --remote-catalog also fetches the reference from
-# the docs site (`meshy catalog refresh`) and checks that the commands are
-# then built from it. That needs the network, so go.yml leaves it out.
+# The commands built from the API reference (schema, the dry runs and
+# balance get) run through embedded(), with the built-in reference
+# (MESHY_CATALOG=embedded), which also keeps them from refreshing it from the
+# docs site in the background. --version, doctor and catalog status run in
+# the default mode. --remote-catalog also fetches the reference from the docs
+# site (`meshy catalog refresh`) and checks that the commands are then built
+# from it. That needs the network, so go.yml leaves it out.
 #
 # go.yml runs this after installing the commit's own npm packages from a
 # local registry; install-check.yml runs it after installing a published
