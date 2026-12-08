@@ -86,6 +86,12 @@ func TestDeepSeekHarness(t *testing.T) {
 		{"API elsewhere", APIUserAgent(env("DSH_SHELL", "1"), "http://127.0.0.1:9/openapi/v2/balance"), plain + " dsh"},
 		{"DSH_SHELL=0", APIUserAgent(env("DSH_SHELL", "0"), meshy), plain},
 		{"agent detection off", APIUserAgent(env("DSH_SHELL", "1", "MESHY_CLI_AGENT", "none"), meshy), plain + " dsh"},
+		// MESHY_CLI_CLIENT is trimmed as 0.8 (JavaScript) trims it: a byte
+		// order mark alone is blank, a next-line character is not, and
+		// a value that is not blank but has nothing printable leaves no tag.
+		{"a client of a byte order mark", UserAgent(env("DSH_SHELL", "1", "MESHY_CLI_CLIENT", "\uFEFF")), plain + " dsh"},
+		{"a client of a next-line character", UserAgent(env("DSH_SHELL", "1", "MESHY_CLI_CLIENT", "\u0085")), plain},
+		{"a client with nothing printable", UserAgent(env("DSH_SHELL", "1", "MESHY_CLI_CLIENT", "\u00e9")), plain},
 	}
 	for _, c := range cases {
 		if c.got != c.want {
@@ -101,9 +107,8 @@ func TestClientIsSanitized(t *testing.T) {
 	if strings.ContainsAny(ua, "\r\n") || !strings.HasSuffix(ua, "meshy-dcc/0.2.2X-Injected: 1") {
 		t.Errorf("got %q", ua)
 	}
-	long := UserAgent(env("MESHY_CLI_CLIENT", strings.Repeat("x", 500)))
-	if len(long) != len(UserAgent(env()))+1+maxClient {
-		t.Errorf("a long client is %d bytes", len(long))
+	if got, want := UserAgent(env("MESHY_CLI_CLIENT", strings.Repeat("x", 500))), UserAgent(env())+" "+strings.Repeat("x", 100); got != want {
+		t.Errorf("a long client: %q, want its first 100 characters", got)
 	}
 }
 

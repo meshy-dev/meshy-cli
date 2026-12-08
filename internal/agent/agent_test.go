@@ -132,6 +132,7 @@ func TestDetectRuleEdges(t *testing.T) {
 	}{
 		{"Hermes from its own marker", map[string]string{"HERMES_AGENT": "true"}, "hermes-agent", "HERMES_AGENT", OverrideUnset},
 		{"Kiro names both FIFOs", map[string]string{"AGENT_DISPLAY_OUT": "/tmp/a", "AGENT_CONTEXT_OUT": "/tmp/b"}, "kiro-cli", "AGENT_DISPLAY_OUT+AGENT_CONTEXT_OUT", OverrideUnset},
+		{"Kiro's context FIFO alone is generic", map[string]string{"AGENT_CONTEXT_OUT": "/tmp/b"}, "", "", OverrideUnset},
 		{"Copilot in VS Code through AI_AGENT", map[string]string{"AI_AGENT": "github_copilot_vscode_agent"}, "copilot/vscode", "AI_AGENT", OverrideUnset},
 		{"Copilot CLI through AI_AGENT", map[string]string{"AI_AGENT": "github-copilot-cli"}, "copilot/cli", "AI_AGENT", OverrideUnset},
 		{"a marker is read trimmed", map[string]string{"CURSOR_AGENT": " 1 "}, "cursor", "CURSOR_AGENT", OverrideUnset},
@@ -148,6 +149,17 @@ func TestDetectRuleEdges(t *testing.T) {
 		{"MESHY_CLI_AGENT starting with a dash", map[string]string{"MESHY_CLI_AGENT": "-x"}, "", "", OverrideInvalid},
 		{"MESHY_CLI_AGENT with an empty surface", map[string]string{"MESHY_CLI_AGENT": "x/"}, "", "", OverrideInvalid},
 		{"MESHY_CLI_AGENT NONE", map[string]string{"MESHY_CLI_AGENT": " NONE ", "CURSOR_AGENT": "1"}, "", "", OverrideNone},
+		// Values read as 0.8 (JavaScript) reads them: toLowerCase maps U+0130
+		// to "i" and a combining dot, the Kelvin sign to "k"; trim drops
+		// U+FEFF and keeps U+0085.
+		{"MESHY_CLI_AGENT with a dotted capital I", map[string]string{"MESHY_CLI_AGENT": "\u0130stanbul-bot", "CURSOR_AGENT": "1"}, "cursor", "CURSOR_AGENT", OverrideInvalid},
+		{"AI_AGENT with a dotted capital I", map[string]string{"AI_AGENT": "\u0130stanbul-bot"}, "i-stanbul-bot", "AI_AGENT", OverrideUnset},
+		{"MESHY_CLI_AGENT with a Kelvin sign", map[string]string{"MESHY_CLI_AGENT": "\u212Aelvin"}, "kelvin", "MESHY_CLI_AGENT", OverrideValid},
+		{"AI_AGENT with a Kelvin sign", map[string]string{"AI_AGENT": "\u212Aelvin"}, "kelvin", "AI_AGENT", OverrideUnset},
+		{"MESHY_CLI_AGENT after a byte order mark", map[string]string{"MESHY_CLI_AGENT": "\uFEFFgrok"}, "grok", "MESHY_CLI_AGENT", OverrideValid},
+		{"MESHY_CLI_AGENT before a next-line character", map[string]string{"MESHY_CLI_AGENT": "grok\u0085"}, "", "", OverrideInvalid},
+		{"a marker after a byte order mark", map[string]string{"CURSOR_AGENT": "\uFEFF1"}, "cursor", "CURSOR_AGENT", OverrideUnset},
+		{"a marker before a next-line character", map[string]string{"CURSOR_AGENT": "1\u0085"}, "", "", OverrideUnset},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

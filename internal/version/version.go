@@ -78,7 +78,7 @@ func userAgent(version, goos, goarch, goVersion, agentToken, client string) stri
 // client is the part after the parentheses: MESHY_CLI_CLIENT, else "dsh"
 // inside DeepSeek Harness, kept to printable ASCII and maxClient characters.
 func client(getenv func(string) string) string {
-	raw := strings.TrimSpace(getenv("MESHY_CLI_CLIENT"))
+	raw := agent.Trim(getenv("MESHY_CLI_CLIENT"))
 	if raw == "" && getenv("DSH_SHELL") == "1" {
 		raw = "dsh"
 	}

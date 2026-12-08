@@ -788,6 +788,18 @@ func TestDoctorNamesTheAgent(t *testing.T) {
 	}
 }
 
+// --debug names the agent API requests to Meshy add to the User-Agent it
+// logs.
+func TestDebugNamesTheAPIAgent(t *testing.T) {
+	e := newAuthEnv(t)
+	e["CURSOR_AGENT"] = "1"
+	e["MESHY_CLI_CLIENT"] = "meshy-dcc/0.2.2"
+	r := runEnv(t, e, "doctor", "--debug", "--format", "json")
+	if !strings.Contains(r.stderr, "api_agent=cursor") || !strings.Contains(r.stderr, ") meshy-dcc/0.2.2") {
+		t.Errorf("--debug: %q", r.stderr)
+	}
+}
+
 func TestDoctorNamesEnvFiles(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
