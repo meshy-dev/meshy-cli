@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -858,5 +860,36 @@ func TestBackgroundRefreshAfterTasksStream(t *testing.T) {
 	runEnv(t, env, "tasks", "stream", "t1", "--format", "json")
 	if len(a.requests()) != 1 || len(started) != 1 {
 		t.Fatalf("requests %q, started %q", a.requests(), started)
+	}
+}
+
+// Ctrl-C while a run fetches the spec for an unknown command, a group's
+// --help with one, or meshy schema of one: the run is interrupted (130),
+// not a usage error or the help.
+func TestAnInterruptedFetch(t *testing.T) {
+	for _, args := range [][]string{
+		{"gadgets", "create", "--format", "json"},
+		{"gadgets", "--help"},
+		{"schema", "gadgets", "create", "--format", "json"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				cancel() // Ctrl-C while the spec is on its way
+				<-r.Context().Done()
+			}))
+			t.Cleanup(srv.Close)
+			orig := live.Transport
+			t.Cleanup(func() { live.Transport = orig })
+			live.Transport = func(func(string) string) http.RoundTripper { return srv.Client().Transport }
+			env := newAPI(t, acceptAll).env(t)
+			env[live.URLEnv] = srv.URL + "/api/v2/openapi.json"
+			var out, errOut bytes.Buffer
+			code := Execute(ctx, Options{Args: args, Stdout: &out, Stderr: &errOut, Getenv: func(k string) string { return env[k] }})
+			if code != output.ExitInterrupted || !strings.Contains(out.String(), `"interrupted"`) {
+				t.Fatalf("exit %d\n%s%s", code, out.String(), errOut.String())
+			}
+		})
 	}
 }

@@ -180,7 +180,13 @@ func executeCatalog(ctx context.Context, o Options, rc *runCatalog, retried bool
 		if inv.Globals.Debug || debugAsked(o.Args) {
 			level = slog.LevelDebug
 		}
-		if next := rc.fetchNow(ctx, newLogger(o.Stderr, level)); next != nil {
+		next := rc.fetchNow(ctx, newLogger(o.Stderr, level))
+		if err := ctx.Err(); err != nil {
+			// Interrupted while fetching: that is the run's outcome, not
+			// what the first run met.
+			return inv.finish(found, output.Classify(err))
+		}
+		if next != nil {
 			return executeCatalog(ctx, o, next, true)
 		}
 		if inv.unknownHelp {
