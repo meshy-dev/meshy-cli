@@ -356,9 +356,9 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   when a run that names its profile may not use the same account (OAuth, same
   user id) on the same API base. A login of the same account on the same API
   base keeps `result.next` and the `wait` recovery, also when another profile
-  became active meanwhile: their commands name the run's profile (D-100), so,
-  run with the same `MESHY_BASE_URL_V2` and `MESHY_REGION`, they read the task
-  as that account. `result.task_id` and
+  became active meanwhile: their commands name the run's profile (D-100) and,
+  when a variable chose it, its API base (D-104), so they read the task as
+  that account. `result.task_id` and
   `result.submission` stay; `result.next` is left out, because its commands would
   read the task as another account, whose 404 reads as "no such task". The hint
   says the task belongs to the account the command started with, on the API base
@@ -2078,3 +2078,55 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   time into exactly the embedded catalog, and without its extensions into
   the same commands; `internal/cmd/catalog_test.go` runs the CLI against a
   mock docs site.
+
+## D-104 A printed command names the API base a variable chose
+
+- A run's API base can come from `MESHY_BASE_URL_V2` or `MESHY_REGION` set
+  for that one command (`MESHY_REGION=cn meshy …`). The commands it printed to
+  pick its task up named the profile (D-100) but not the base: run in another
+  shell, they went to the profile's own site, or to the global one, and for
+  `MESHY_BASE_URL_V2` read the production credentials file. The task's 404
+  there reads as "no such task". A variable cannot ride on the command itself
+  in every shell (`VAR=… meshy` does not work in cmd or PowerShell), so a
+  flag carries it.
+- `--base-url-v2 <url>` is a global flag that does what `MESHY_BASE_URL_V2`
+  does and overrides it, as 0.8's flag of that name overrode the variable:
+  it chooses the site, the credentials file
+  (`credentials.v2.dev.json` off production, unless `MESHY_CREDENTIALS_PATH`
+  is set), the catalog's site and where every request goes. It is checked as
+  the variable is, and its errors name the flag, never the value. Given
+  empty it is a usage error: read as unset, it would send to production. The
+  run reads its site before the flags are parsed (D-103), so the flag is read
+  from the raw arguments with `--profile`, and the run is read again when
+  the parsed flags differ.
+- Every command `credentialFlags` builds (the commands D-100 lists) adds
+  `--base-url-v2` with the run's base when `MESHY_BASE_URL_V2`,
+  `MESHY_REGION` or the flag chose it, before `--profile`, which the hint of
+  a replaced login takes off the end. A base the stored login's region chose
+  comes back with `--profile`; the default needs nothing; a host app hands
+  its region (`DSH_MESHY_REGION`) with its credential on every call, and
+  outside the host that credential is gone too. Those print as before.
+- This was chosen over printing the base on every command, which would also
+  hold when the profile's region or the shell's variables change later, but
+  would lengthen every printed command where nothing was lost; and over a
+  second flag for the region (`--region cn`), which would be shorter for the
+  China site but would add a global flag named like `auth login --region`.
+- Like the variable, the flag sends the run's credential to the base it
+  names: `MESHY_API_KEY`, `--api-key-file` and a host app's credential go
+  wherever it points, while a stored production login stays in the
+  production file, which a base off production does not read unless
+  `MESHY_CREDENTIALS_PATH` names one file for every base. 0.8's flag sent
+  them there too. A
+  host that limits what an agent may pass refuses `--base-url-*` already
+  (meshy-dsh); it sets only `DSH_MESHY_REGION`, which is not carried, so
+  its runs print no flag unless the host's own environment sets
+  `MESHY_BASE_URL_V2` or `MESHY_REGION`.
+- Not changed: the hints that say how to sign in again (a login the server
+  stopped accepting, a login without the permission to download files) keep
+  naming `MESHY_BASE_URL_V2`, and their login commands do not carry the
+  flag. They are logins, not commands that pick a task up.
+- Reviewer check: `TestPrintedCommandsKeepTheRunsProfile` runs every printed
+  command without `MESHY_BASE_URL_V2`, and
+  `TestPrintedCommandsKeepTheSiteAVariableChose` checks which sites are named
+  and that the printed command reads the task on its site, without the
+  variable that chose it.

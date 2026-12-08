@@ -1119,17 +1119,21 @@ func TestDoctorUsesTheRunsSite(t *testing.T) {
 }
 
 // A run takes the site its catalog was chosen for, and refuses to run on
-// it with flags that parsed another --profile.
+// it with flags that parsed another --profile or --base-url-v2.
 func TestARunAdoptsItsSite(t *testing.T) {
 	env := map[string]string{"MESHY_CONFIG_DIR": t.TempDir()}
 	getenv := func(k string) string { return env[k] }
-	rc := loadRunCatalogFor(Options{Getenv: getenv}, "work", true)
+	rc := loadRunCatalogFor(Options{Getenv: getenv}, siteFlags{profile: "work"}, true)
 	inv := &Invocation{Getenv: getenv, Log: newLogger(io.Discard, slog.LevelWarn), catalog: rc}
 	inv.Globals.Profile = "home"
 	if err := inv.adoptSite(); err == nil || output.Classify(err).Code != output.CodeUsage {
 		t.Fatalf("another profile: %v", err)
 	}
-	inv.Globals.Profile = "work"
+	inv.Globals.Profile, inv.Globals.BaseURL = "work", "https://api.meshy.cn/openapi/v2"
+	if err := inv.adoptSite(); err == nil || output.Classify(err).Code != output.CodeUsage {
+		t.Fatalf("another --base-url-v2: %v", err)
+	}
+	inv.Globals.BaseURL = ""
 	if err := inv.adoptSite(); err != nil || inv.Auth() != rc.resolver {
 		t.Fatalf("its profile: %v", err)
 	}

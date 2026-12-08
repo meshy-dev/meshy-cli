@@ -26,6 +26,9 @@ import (
 // found no command.
 const rootName = "meshy"
 
+// flagBaseURL is the global flag of the v2 API base (auth.BaseURLFlag).
+const flagBaseURL = "base-url-v2"
+
 // Globals are the flags every command accepts, at any position.
 type Globals struct {
 	// Profile names the stored credential profile to use; empty means the
@@ -33,6 +36,9 @@ type Globals struct {
 	Profile string
 	// APIKeyFile is a dotenv-style file to read MESHY_API_KEY from.
 	APIKeyFile string
+	// BaseURL is --base-url-v2: the v2 API base, in place of
+	// MESHY_BASE_URL_V2.
+	BaseURL string
 	// Format is --format as typed; empty when it was not given.
 	Format string
 	// Workspace, when set, is the directory the output files commands write
@@ -143,6 +149,10 @@ func RunE(action Action) func(*cobra.Command, []string) error {
 		if inv.Globals.Debug {
 			inv.Log = newLogger(inv.Stderr, slog.LevelDebug)
 		}
+		if c.Flags().Changed(flagBaseURL) && strings.TrimSpace(inv.Globals.BaseURL) == "" {
+			// Read as unset, it would send to production instead.
+			return output.Errorf(output.CodeUsage, "--%s is empty; give the v2 API base, such as https://api.meshy.ai/openapi/v2, or leave it out", flagBaseURL)
+		}
 		if err := inv.adoptSite(); err != nil {
 			return err
 		}
@@ -177,11 +187,12 @@ func Execute(ctx context.Context, o Options) int {
 }
 
 func executeCatalog(ctx context.Context, o Options, rc *runCatalog, retried bool) int {
-	if p := parsedProfile(rc.catalog(), o.Args); p != rc.profile && !rc.reread {
-		// The flags read --profile otherwise than the raw arguments did (a
-		// value that reads "--profile"): the parsed one's site and catalog,
-		// before a fetch, the help or the command uses either.
-		rc = loadRunCatalogFor(o, p, true)
+	if f := parsedSiteFlags(rc.catalog(), o.Args); f != rc.siteFlags && !rc.reread {
+		// The flags read --profile or --base-url-v2 otherwise than the raw
+		// arguments did (a value that reads "--profile"): the parsed ones'
+		// site and catalog, before a fetch, the help or the command uses
+		// either.
+		rc = loadRunCatalogFor(o, f, true)
 	}
 	inv, found, err := start(ctx, o, rc, retried, append(builtins(), apiCommands(rc.catalog())...))
 	if !retried && inv.unknownMet(found, err) {
@@ -290,6 +301,7 @@ func newRoot(inv *Invocation, extra ...*cobra.Command) *cobra.Command {
 	g := root.PersistentFlags()
 	g.StringVar(&inv.Globals.Profile, "profile", "", "stored credential profile to use (default: the active one); refused when MESHY_API_KEY, --api-key-file or DSH_MESHY_CREDENTIAL supplies the credential")
 	g.StringVar(&inv.Globals.APIKeyFile, "api-key-file", "", "read MESHY_API_KEY from this dotenv-style file (only that key is read)")
+	g.StringVar(&inv.Globals.BaseURL, flagBaseURL, "", "the v2 API base, such as https://api.meshy.cn/openapi/v2, in place of MESHY_BASE_URL_V2; a base other than production keeps its logins in credentials.v2.dev.json")
 	g.StringVar(&inv.Globals.Format, "format", "", "output format: json, pretty or ndjson (default: pretty on a terminal, json otherwise)")
 	g.StringVar(&inv.Globals.Workspace, "workspace", "", "confine the files commands write as output to this directory (the configuration directory, with credentials and the operations journal, is not affected)")
 	g.BoolVar(&inv.Globals.Debug, "debug", false, "log debug details to stderr")

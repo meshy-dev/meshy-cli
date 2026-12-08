@@ -52,7 +52,7 @@ type runCatalog struct {
 	// then fails with a usage error.
 	envErr error
 	// runSite is the run's site, read once: the resolver of the --profile
-	// it was read for, and the API base with the read of the credentials
+	// and --base-url-v2 it was read for, and the API base with the read of the credentials
 	// file that chose it (auth.Site). The catalog is that site's, and the
 	// run sends with it (Invocation.adoptSite), so a login another process
 	// makes meanwhile cannot give the commands one site and the requests
@@ -64,21 +64,25 @@ type runSite struct {
 	resolver *auth.Resolver
 	site     *auth.Site
 	siteErr  error
-	// profile is the --profile the site was read for; reread is set when
-	// it came from the parsed flags rather than the raw arguments.
-	profile string
-	reread  bool
+	// siteFlags are the flags the site was read for; reread is set when
+	// they came from the parsed flags rather than the raw arguments.
+	siteFlags
+	reread bool
 }
+
+// siteFlags are the global flags that choose a run's site: --profile,
+// through the region of its login, and --base-url-v2.
+type siteFlags struct{ profile, baseURL string }
 
 // loadRunCatalog chooses the run's catalog from the spec cache of the
-// run's site, without the network. The site is read for --profile as the
-// raw arguments give it; a run whose parsed --profile differs is run
-// again on a catalog loaded for that one (loadRunCatalogFor).
+// run's site, without the network. The site is read for --profile and
+// --base-url-v2 as the raw arguments give them; a run whose parsed flags
+// differ is run again on a catalog loaded for those (loadRunCatalogFor).
 func loadRunCatalog(o Options) *runCatalog {
-	return loadRunCatalogFor(o, rawFlag(o.Args, "profile"), false)
+	return loadRunCatalogFor(o, siteFlags{rawFlag(o.Args, "profile"), rawFlag(o.Args, flagBaseURL)}, false)
 }
 
-func loadRunCatalogFor(o Options, profile string, reread bool) *runCatalog {
+func loadRunCatalogFor(o Options, flags siteFlags, reread bool) *runCatalog {
 	base, err := catalog.Load()
 	if err != nil {
 		// The catalog is embedded at build time and a test loads it, so
@@ -86,7 +90,7 @@ func loadRunCatalogFor(o Options, profile string, reread bool) *runCatalog {
 		panic(err)
 	}
 	opts := live.Options{Getenv: o.Getenv, Overlay: overlay.CLI, Base: base, Require: requiredCommands, Streams: streamCommands}
-	rc := &runCatalog{opts: opts, runSite: readRunSite(o.Getenv, profile, reread)}
+	rc := &runCatalog{opts: opts, runSite: readRunSite(o.Getenv, flags, reread)}
 	opts.Pinned, rc.envErr = live.PinnedTo(o.Getenv)
 	if dir, err := catalogDir(o.Getenv); err == nil {
 		opts.Dir = dir
@@ -97,12 +101,12 @@ func loadRunCatalogFor(o Options, profile string, reread bool) *runCatalog {
 	return rc
 }
 
-// parsedProfile is --profile as the flags parse it: the flags of the
-// command the arguments name in the command tree of cat, with flags that
-// tree does not know skipped. Unlike rawFlag it knows which flags take a
-// value, so a value that reads "--profile" is not taken for the flag. It
-// parses into a tree of its own, so nothing of the run is set.
-func parsedProfile(cat *catalog.Catalog, args []string) string {
+// parsedSiteFlags are --profile and --base-url-v2 as the flags parse them:
+// the flags of the command the arguments name in the command tree of cat,
+// with flags that tree does not know skipped. Unlike rawFlag it knows which
+// flags take a value, so a value that reads "--profile" is not taken for
+// the flag. It parses into a tree of its own, so nothing of the run is set.
+func parsedSiteFlags(cat *catalog.Catalog, args []string) siteFlags {
 	root := newRoot(&Invocation{}, append(builtins(), apiCommands(cat)...)...)
 	c, _, _ := root.Find(args)
 	if c == nil {
@@ -114,8 +118,9 @@ func parsedProfile(cat *catalog.Catalog, args []string) string {
 	fs := pflag.NewFlagSet("", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.ParseErrorsAllowlist.UnknownFlags = true
-	var profile string
-	fs.StringVar(&profile, "profile", "", "")
+	var flags siteFlags
+	fs.StringVar(&flags.profile, "profile", "", "")
+	fs.StringVar(&flags.baseURL, flagBaseURL, "", "")
 	add := func(f *pflag.Flag) {
 		if fs.Lookup(f.Name) == nil {
 			fs.AddFlag(&pflag.Flag{Name: f.Name, Shorthand: f.Shorthand, NoOptDefVal: f.NoOptDefVal, Value: anyValue(f.Value.Type())})
@@ -124,26 +129,27 @@ func parsedProfile(cat *catalog.Catalog, args []string) string {
 	c.LocalFlags().VisitAll(add)
 	c.InheritedFlags().VisitAll(add)
 	_ = fs.Parse(args)
-	return profile
+	return flags
 }
 
-// anyValue is a flag value that takes any text: parsedProfile reads only
-// --profile.
+// anyValue is a flag value that takes any text: parsedSiteFlags reads only
+// --profile and --base-url-v2.
 type anyValue string
 
 func (v anyValue) String() string   { return "" }
 func (v anyValue) Set(string) error { return nil }
 func (v anyValue) Type() string     { return string(v) }
 
-// readRunSite reads the run's site for profile, as Invocation.Auth would:
-// MESHY_REGION and the rest, else that profile's or the active one's
-// region, as auth.Resolver.Site decides. It reads the credentials file,
-// never a secret.
-func readRunSite(getenv func(string) string, profile string, reread bool) runSite {
-	r := auth.NewResolver(getenv, profile, "")
+// readRunSite reads the run's site for flags, as Invocation.Auth would:
+// --base-url-v2, MESHY_REGION and the rest, else the region of the profile
+// --profile names or of the active one, as auth.Resolver.Site decides. It
+// reads the credentials file, never a secret.
+func readRunSite(getenv func(string) string, flags siteFlags, reread bool) runSite {
+	r := auth.NewResolver(getenv, flags.profile, "")
+	r.BaseURLArg = flags.baseURL
 	configureResolver(r)
 	site, err := r.Site()
-	return runSite{resolver: r, site: site, siteErr: err, profile: profile, reread: reread}
+	return runSite{resolver: r, site: site, siteErr: err, siteFlags: flags, reread: reread}
 }
 
 // rawFlag is the last value of a global string flag in the raw arguments,

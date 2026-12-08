@@ -201,14 +201,25 @@ func nextWith(inv *Invocation, src *taskSource, id string, save *saveFiles) *nex
 	return n
 }
 
-// credentialFlags are the flags that chose this run's credential, for a
-// command it prints to be run again: --profile with the stored profile the
-// run's credentials come from, also when that was the active one, which
-// another run takes only while it stays active (a login made meanwhile can
-// make another account's profile active); and --api-key-file. Call it once
-// the run has resolved its credential.
+// credentialFlags are the flags that chose this run's site and credential,
+// for a command it prints to be run again: --base-url-v2 with the run's API
+// base when MESHY_BASE_URL_V2, MESHY_REGION or that flag chose it, since a
+// variable set for one command does not reach the shell that runs the
+// printed one (the region of a stored login comes with --profile, and the
+// default needs nothing); --profile with the stored profile the run's
+// credentials come from, also when that was the active one, which another
+// run takes only while it stays active (a login made meanwhile can make
+// another account's profile active); and --api-key-file. --profile comes
+// after --base-url-v2 (loginChangedHint replaces it). Call it once the run
+// has resolved its credential.
 func credentialFlags(inv *Invocation) []string {
 	var flags []string
+	if s, err := inv.runSiteOf(); err == nil {
+		switch s.From {
+		case auth.BaseURLFlag, auth.BaseURLEnv, auth.RegionEnv:
+			flags = append(flags, auth.BaseURLFlag, files.ShellWord(s.BaseURL))
+		}
+	}
 	stored, _ := inv.storedProfile()
 	if p := cmp.Or(inv.Globals.Profile, stored); p != "" {
 		flags = append(flags, "--profile", files.ShellWord(p))

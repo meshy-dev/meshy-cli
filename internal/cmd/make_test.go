@@ -383,7 +383,8 @@ func TestMakeWritesNothingAboveANewWorkspace(t *testing.T) {
 // names the route, the estimate and whatever task the create made, and the
 // create is never sent again.
 func TestMakeReportsTheTaskWhenItStops(t *testing.T) {
-	wait := "meshy tasks wait " + textTaskID
+	const baseMark = "<base>" // MESHY_BASE_URL_V2, known once the server is up
+	wait := "meshy tasks wait " + textTaskID + " --base-url-v2 " + baseMark
 	cases := map[string]struct {
 		status   string // the task's status; "" for no task
 		create   *reply
@@ -443,6 +444,12 @@ func TestMakeReportsTheTaskWhenItStops(t *testing.T) {
 			}
 			if field(out, "result.route") != "text" || field(out, "result.estimated_credits") != 30.0 {
 				t.Errorf("result %v", field(out, "result"))
+			}
+			if c.next == wait {
+				c.next = strings.ReplaceAll(wait, baseMark, env["MESHY_BASE_URL_V2"])
+			}
+			if c.recovery == wait {
+				c.recovery = strings.ReplaceAll(wait, baseMark, env["MESHY_BASE_URL_V2"])
 			}
 			if field(out, "result.submission.state") != c.state || field(out, "result.task_id") != c.taskID || field(out, "result.next.wait") != c.next {
 				t.Errorf("submission %v, task_id %v, next %v; want %s, %v, %v",

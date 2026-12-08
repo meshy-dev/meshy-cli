@@ -151,6 +151,10 @@ func (m *mockAPI) log() []string {
 
 // runMock runs the CLI's entry point, Execute, against h with an API key and
 // a fresh config dir, so the tests also prove Execute registers the commands.
+// mockWait is the wait command for taskID that a run against runMock's API
+// prints: MESHY_BASE_URL_V2 chose its site, so the command names it.
+const mockWait = "meshy tasks wait " + taskID + " --base-url-v2 http://api.test/v2"
+
 func runMock(t *testing.T, ctx context.Context, h http.Handler, args ...string) run {
 	t.Helper()
 	env := map[string]string{
@@ -252,7 +256,7 @@ func TestTasksDelete(t *testing.T) {
 					t.Errorf("exit %d, result %v; want exit %d, deleted %v", r.code, env["result"], c.code, c.deleted)
 				}
 				if c.code == output.ExitConflict {
-					if got := field(env, "error.recovery.command"); got != "meshy tasks wait "+taskID {
+					if got := field(env, "error.recovery.command"); got != mockWait {
 						t.Errorf("recovery command = %v, want tasks wait", got)
 					}
 					if got := field(env, "error.details.code"); got != "task_in_progress" {
@@ -303,7 +307,7 @@ func TestTasksWait(t *testing.T) {
 				if field(env, "result.wait.elapsed_seconds") != 12.0 || field(env, "result.wait.timed_out") != true {
 					t.Errorf("result.wait = %v, want timed out after exactly 12s", field(env, "result.wait"))
 				}
-				if field(env, "error.recovery.command") != "meshy tasks wait "+taskID || field(env, "result.next.wait") != "meshy tasks wait "+taskID {
+				if field(env, "error.recovery.command") != mockWait || field(env, "result.next.wait") != mockWait {
 					t.Errorf("recovery %v, next %v", field(env, "error.recovery"), field(env, "result.next"))
 				}
 			},
@@ -390,7 +394,7 @@ func TestTasksWaitInterrupted(t *testing.T) {
 		if r.code != output.ExitInterrupted || field(env, "error.code") != "interrupted" || field(env, "result.task.status") != "IN_PROGRESS" {
 			t.Errorf("exit %d, envelope %v", r.code, env)
 		}
-		if field(env, "error.recovery.command") != "meshy tasks wait "+taskID {
+		if field(env, "error.recovery.command") != mockWait {
 			t.Errorf("recovery = %v", field(env, "error.recovery"))
 		}
 		if n := len(m.log()); n != 1 {
@@ -500,7 +504,7 @@ func TestTasksStreamEnds(t *testing.T) {
 			script: func(ctx context.Context, w io.Writer) { io.WriteString(w, sse("message", task("IN_PROGRESS", 5, ""))) },
 			code:   output.ExitNetwork, errCode: "network", ended: "disconnected",
 			check: func(t *testing.T, env map[string]any) {
-				if field(env, "error.recovery.command") != "meshy tasks wait "+taskID || field(env, "result.next.wait") == nil {
+				if field(env, "error.recovery.command") != mockWait || field(env, "result.next.wait") == nil {
 					t.Errorf("recovery %v, next %v", field(env, "error.recovery"), field(env, "result.next"))
 				}
 			},
@@ -617,7 +621,7 @@ func TestCreateWait(t *testing.T) {
 			code: output.ExitTimedOut, errCode: "timed_out", status: "IN_PROGRESS",
 			requests: []string{"POST @0s", "GET @0s", "GET @5s", "GET @10s"},
 			check: func(t *testing.T, env map[string]any) {
-				if field(env, "result.wait.elapsed_seconds") != 12.0 || field(env, "result.next.wait") != "meshy tasks wait "+taskID {
+				if field(env, "result.wait.elapsed_seconds") != 12.0 || field(env, "result.next.wait") != mockWait {
 					t.Errorf("result.wait %v, next %v; want the 12s budget spent and the wait command", field(env, "result.wait"), field(env, "result.next"))
 				}
 			},
@@ -718,11 +722,11 @@ func TestCreateWaitCredentialFailsAfterTheCreate(t *testing.T) {
 		if field(env, "result.task_id") != taskID || field(env, "result.submission.task_id") != taskID || field(env, "result.submission.state") != "accepted" {
 			t.Errorf("result = %v, want the task id and the submission", field(env, "result"))
 		}
-		if field(env, "result.next.wait") != "meshy tasks wait "+taskID {
+		if field(env, "result.next.wait") != mockWait {
 			t.Errorf("result.next = %v, want the wait command", field(env, "result.next"))
 		}
 		// pretty prints only the message, on stderr as every format does.
-		if !strings.Contains(r.stderr, "`meshy tasks wait "+taskID+"`") {
+		if !strings.Contains(r.stderr, "`"+mockWait+"`") {
 			t.Errorf("stderr = %q, want the wait command for the task", r.stderr)
 		}
 		if got := m.log(); len(got) != 1 || !strings.HasPrefix(got[0], "POST /v2/rigging ") {
@@ -742,7 +746,6 @@ func hangUp(w http.ResponseWriter) {
 // create again would create, and pay for, another task.
 func TestCreateWaitSingleReadFailsAfterTheCreate(t *testing.T) {
 	const id = "0193a1b2-0000-7000-8000-000000000001"
-	wait := "meshy tasks wait " + id
 	cases := map[string]struct {
 		poll    func(w http.ResponseWriter)
 		save    bool // -o
@@ -783,6 +786,8 @@ func TestCreateWaitSingleReadFailsAfterTheCreate(t *testing.T) {
 			}
 			r := runEnv(t, a.env(t), args...)
 			env := r.envelope(t)
+			site := []string{"--base-url-v2", a.srv.URL + "/openapi/v2"} // MESHY_BASE_URL_V2 chose it
+			wait := strings.Join(append([]string{"meshy", "tasks", "wait", id}, site...), " ")
 			// The failure keeps its own code and exit code.
 			if r.code != c.code || field(env, "error.code") != c.errCode {
 				t.Fatalf("exit %d, error %v; want %d, %s", r.code, field(env, "error"), c.code, c.errCode)
@@ -792,7 +797,7 @@ func TestCreateWaitSingleReadFailsAfterTheCreate(t *testing.T) {
 			if c.save {
 				// The wait that also saves the files where -o said.
 				want = command
-				if words := splitCommand(t, command); !slices.Equal(words, []string{"meshy", "tasks", "wait", id, "-o", dir}) {
+				if words := splitCommand(t, command); !slices.Equal(words, append([]string{"meshy", "tasks", "wait", id, "-o", dir}, site...)) {
 					t.Errorf("recovery.command %q, want %s -o %s", command, wait, dir)
 				}
 			}

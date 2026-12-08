@@ -130,7 +130,7 @@ error (exit 2).
 | `--all-assets` | `meshy download <id> --all -o <dir>` |
 | `--page` | `--page-num` |
 | `-v`, `--verbose`, `--log-level` | `--debug` |
-| `--base-url-v1`, `--base-url-v2`, `--base-url-creative-lab` | `MESHY_BASE_URL_V2`; Creative Lab is reached beside it (`…/openapi/creative-lab/…` on the same host), so a separate Creative Lab host is not possible. A non-production base keeps its login in `credentials.v2.dev.json`, unless `MESHY_CREDENTIALS_PATH` names one file for every base |
+| `--base-url-v1`, `--base-url-creative-lab` | `--base-url-v2` or `MESHY_BASE_URL_V2`, the one base every request goes to; Creative Lab is reached beside it (`…/openapi/creative-lab/…` on the same host), so a separate Creative Lab host is not possible. A non-production base keeps its login in `credentials.v2.dev.json`, unless `MESHY_CREDENTIALS_PATH` names one file for every base |
 | `auth login --port`, `--device`, `--manual`, `--no-wait` | not needed: sign-in uses a device code (below) |
 | `auth status --offline` | not needed: `auth status` reads only, and never refreshes a login |
 | `download --resource`, `--task-id` | `meshy download <id>` |

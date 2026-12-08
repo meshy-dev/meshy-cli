@@ -345,6 +345,7 @@ and the balance (free).
 | `--format json\|pretty\|ndjson` | stdout rendering; `pretty` on a terminal, `json` everywhere else |
 | `--profile <name>` | the stored profile to use (default: the active one) |
 | `--api-key-file <path>` | read `MESHY_API_KEY` from this dotenv-style file |
+| `--base-url-v2 <url>` | the v2 API base, in place of `MESHY_BASE_URL_V2` (which it overrides), with the same effect on the credentials file |
 | `--workspace <dir>` | confine the files a command saves to this directory (not the configuration directory) |
 | `--debug` | log debug details to stderr |
 | `--no-update-check` | do not check npm for a newer release |
@@ -356,7 +357,7 @@ and the balance (free).
 |---|---|
 | `MESHY_API_KEY` | unset: an API key, used ahead of any stored login |
 | `MESHY_REGION` | the stored login's site, else `global`; `cn` is the China site |
-| `MESHY_BASE_URL_V2` | `https://api.meshy.ai/openapi/v2` (`https://api.meshy.cn/openapi/v2` for `cn`) |
+| `MESHY_BASE_URL_V2` | `https://api.meshy.ai/openapi/v2` (`https://api.meshy.cn/openapi/v2` for `cn`); `--base-url-v2` overrides it |
 | `MESHY_CONFIG_DIR` | `~/.config/meshy`: credentials, the operations journal, the update check, the copy of the API reference |
 | `MESHY_CREDENTIALS_PATH` | `<MESHY_CONFIG_DIR>/credentials.v2.json` (`credentials.v2.dev.json` for a non-production API base); when set, used for every API base |
 | `MESHY_KEYRING` | unset: the OS key store; `file` keeps the key in a `0600` file |

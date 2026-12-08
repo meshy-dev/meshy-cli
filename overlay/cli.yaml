@@ -13,6 +13,7 @@ cli_flags:
   - name: version
   - name: profile
   - name: api-key-file
+  - name: base-url-v2
   - name: format
   - name: workspace
   - name: debug
