@@ -42,27 +42,20 @@ func (inv *Invocation) site() func() (*auth.Site, error) {
 	return inv.runSite
 }
 
-// errSiteReread is adoptSite's answer when the parsed --profile is not the
-// one the run's site was read for: a flag's value was "--profile", which
-// the raw arguments took for the flag. The run goes again on the site and
-// catalog of the parsed one; nothing has run.
-var errSiteReread = errors.New("the run's site was read for another --profile")
-
 // adoptSite makes the run's site the one its catalog was chosen for
 // (runCatalog.runSite): the executors send to that API base with the
 // credential of the same read of the credentials file, and Auth is the
 // resolver that read it. A run without a run catalog (tests) reads its
-// site on first use, as site does.
+// site on first use, as site does. executeCatalog chose the site for the
+// --profile the flags parse (parsedProfile); a run whose flags parsed
+// another one fails rather than send to a site its catalog is not for.
 func (inv *Invocation) adoptSite() error {
 	rc := inv.catalog
 	if rc == nil || rc.resolver == nil {
 		return nil
 	}
 	if inv.Globals.Profile != rc.profile {
-		if rc.reread {
-			return output.Errorf(output.CodeUsage, "these arguments give --profile as %q and as %q; give it as --profile=<name>", rc.profile, inv.Globals.Profile)
-		}
-		return errSiteReread
+		return output.Errorf(output.CodeUsage, "--profile reads as %q, but the run's site was chosen for %q; give it as --profile=<name>", inv.Globals.Profile, rc.profile)
 	}
 	r := rc.resolver
 	r.APIKeyFile = inv.Globals.APIKeyFile

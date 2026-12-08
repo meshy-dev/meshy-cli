@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -905,42 +906,33 @@ func (b bySite) RoundTrip(r *http.Request) (*http.Response, error) {
 	return b.srv.Client().Transport.RoundTrip(r)
 }
 
-// A run's commands, its requests and meta.catalog follow one read of its
-// site: a login another process makes while the run fetches the spec, and
-// a flag whose value is "--profile", leave them on one site.
-func TestOneSitePerRun(t *testing.T) {
-	ai := specDoc(t)
-	ai["info"].(map[string]any)["version"] = "v-ai"
-	ai["components"].(map[string]any)["schemas"].(map[string]any)["RemeshRequest"].(map[string]any)["properties"].(map[string]any)["finish"] = map[string]any{"type": "string"}
-	cn := specDoc(t)
-	cn["info"].(map[string]any)["version"] = "v-cn"
-	env := map[string]string{"MESHY_CONFIG_DIR": t.TempDir(), "MESHY_KEYRING": "file"}
-	credentials := filepath.Join(env["MESHY_CONFIG_DIR"], "credentials.v2.json")
-	activate := func(profile string) {
-		b, err := os.ReadFile(credentials)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		var f map[string]any
-		if err := json.Unmarshal(b, &f); err != nil {
-			t.Error(err)
-			return
-		}
-		f["active_profile"] = profile
-		b, _ = json.Marshal(f)
-		if err := os.WriteFile(credentials, b, 0o600); err != nil {
-			t.Error(err)
-		}
-	}
-	var loginDuringFetch atomic.Bool
+// twoSites is a machine with a login on each site, profiles "cn" (China)
+// and "default" (global, active), whose docs sites serve the specs given;
+// hits counts the spec requests to each, and during, when set, runs inside
+// the next one.
+type twoSites struct {
+	env    map[string]string
+	hits   map[string]int
+	during func()
+	mu     sync.Mutex
+}
+
+func newTwoSites(t *testing.T, ai, cn map[string]any) *twoSites {
+	t.Helper()
+	ts := &twoSites{env: map[string]string{"MESHY_CONFIG_DIR": t.TempDir(), "MESHY_KEYRING": "file"}, hits: map[string]int{}}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		doc := ai
-		if r.Header.Get("X-Docs-Site") == "docs.meshy.cn" {
-			doc = cn
+		site := r.Header.Get("X-Docs-Site")
+		ts.mu.Lock()
+		ts.hits[site]++
+		during := ts.during
+		ts.during = nil
+		ts.mu.Unlock()
+		if during != nil {
+			during()
 		}
-		if loginDuringFetch.Swap(false) {
-			activate("cn") // another process signs in on the China site
+		doc := ai
+		if site == "docs.meshy.cn" {
+			doc = cn
 		}
 		w.Write(specJSON(t, doc))
 	}))
@@ -948,37 +940,178 @@ func TestOneSitePerRun(t *testing.T) {
 	orig := live.Transport
 	t.Cleanup(func() { live.Transport = orig })
 	live.Transport = func(func(string) string) http.RoundTripper { return bySite{srv} }
-
 	for _, args := range [][]string{
 		{"auth", "login", "--with-key", "msy_cn_key_0000000000", "--region", "cn", "--profile", "cn"},
 		{"auth", "login", "--with-key", "msy_ai_key_0000000000", "--region", "global", "--profile", "default"},
 	} {
-		if r := runEnv(t, env, args...); r.code != 0 {
+		if r := runEnv(t, ts.env, args...); r.code != 0 {
 			t.Fatalf("%v: exit %d\n%s", args, r.code, r.stdout)
 		}
 	}
-	sent := func(r run) (string, string) {
-		env := r.envelope(t)
-		url, _ := env["result"].(map[string]any)["request"].(map[string]any)["url"].(string)
-		return url, catalogMetaOf(t, r)["url"].(string)
+	return ts
+}
+
+// activate makes profile the active one, as a login in another process
+// does.
+func (ts *twoSites) activate(t *testing.T, profile string) {
+	path := filepath.Join(ts.env["MESHY_CONFIG_DIR"], "credentials.v2.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Error(err)
+		return
 	}
+	var f map[string]any
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Error(err)
+		return
+	}
+	f["active_profile"] = profile
+	b, _ = json.Marshal(f)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Error(err)
+	}
+}
+
+// cache fetches the spec of a site ("global" or "cn") into the cache.
+func (ts *twoSites) cache(t *testing.T, region string) {
+	t.Helper()
+	env := maps.Clone(ts.env)
+	env["MESHY_REGION"] = region
+	if r := runEnv(t, env, "catalog", "refresh"); r.code != 0 {
+		t.Fatalf("%s refresh: exit %d\n%s", region, r.code, r.stdout)
+	}
+	ts.mu.Lock()
+	clear(ts.hits)
+	ts.mu.Unlock()
+}
+
+// sent is the URL of a dry run's request and the spec its catalog came
+// from.
+func sent(t *testing.T, r run) (string, string) {
+	t.Helper()
+	env := r.envelope(t)
+	res, _ := env["result"].(map[string]any)
+	req, _ := res["request"].(map[string]any)
+	url, _ := req["url"].(string)
+	spec, _ := catalogMetaOf(t, r)["url"].(string)
+	return url, spec
+}
+
+// withField is the committed spec under another info.version, with a
+// string field added to a request schema when schema is set.
+func withField(t *testing.T, version, schema, field string) map[string]any {
+	t.Helper()
+	doc := specDoc(t)
+	doc["info"].(map[string]any)["version"] = version
+	if schema != "" {
+		doc["components"].(map[string]any)["schemas"].(map[string]any)[schema].(map[string]any)["properties"].(map[string]any)[field] = map[string]any{"type": "string"}
+	}
+	return doc
+}
+
+// A run's commands, its requests and meta.catalog follow one read of its
+// site: a login another process makes while the run fetches the spec, and
+// a flag whose value is "--profile", leave them on one site.
+func TestOneSitePerRun(t *testing.T) {
+	ts := newTwoSites(t, withField(t, "v-ai", "RemeshRequest", "finish"), withField(t, "v-cn", "", ""))
 
 	// A login during the fetch for --finish, which only the docs site's
 	// spec has: the run goes on with the site it started with.
-	loginDuringFetch.Store(true)
-	r := runEnv(t, env, "remesh", "create", "--input-task-id", "0193a1b2-0000-7000-8000-0000000000aa", "--target-polycount", "30000", "--finish", "matte", "--dry-run", "--format", "json")
-	if url, spec := sent(r); r.code != 0 || !strings.HasPrefix(url, "https://api.meshy.ai/") || spec != live.GlobalURL {
+	ts.during = func() { ts.activate(t, "cn") }
+	r := runEnv(t, ts.env, "remesh", "create", "--input-task-id", "0193a1b2-0000-7000-8000-0000000000aa", "--target-polycount", "30000", "--finish", "matte", "--dry-run", "--format", "json")
+	if url, spec := sent(t, r); r.code != 0 || !strings.HasPrefix(url, "https://api.meshy.ai/") || spec != live.GlobalURL {
 		t.Fatalf("exit %d, request %q, spec %q\n%s", r.code, url, spec, r.stdout)
 	}
 
 	// --prompt's value is "--profile": the raw arguments take the last
 	// --profile for another profile than the parsed flags do.
-	activate("default")
-	if r := runEnv(t, map[string]string{"MESHY_CONFIG_DIR": env["MESHY_CONFIG_DIR"], "MESHY_KEYRING": "file", "MESHY_REGION": "cn"}, "catalog", "refresh"); r.code != 0 {
-		t.Fatalf("cn refresh: exit %d\n%s", r.code, r.stdout)
-	}
-	r = runEnv(t, env, "--profile", "cn", "text-to-3d", "create", "--prompt", "--profile", "--texture-model", "meshy-7", "--dry-run", "--format", "json")
-	if url, spec := sent(r); r.code != 0 || !strings.HasPrefix(url, "https://api.meshy.cn/") || spec != live.CNURL {
+	ts.activate(t, "default")
+	ts.cache(t, "cn")
+	r = runEnv(t, ts.env, "--profile", "cn", "text-to-3d", "create", "--prompt", "--profile", "--texture-model", "meshy-7", "--dry-run", "--format", "json")
+	if url, spec := sent(t, r); r.code != 0 || !strings.HasPrefix(url, "https://api.meshy.cn/") || spec != live.CNURL {
 		t.Fatalf("exit %d, request %q, spec %q\n%s", r.code, url, spec, r.stdout)
+	}
+}
+
+// The parsed --profile chooses the site before anything uses it: the fetch
+// for a flag the catalog lacks goes to that site's docs site only, and
+// --help shows that site's flags.
+func TestTheParsedProfileChoosesTheSiteFirst(t *testing.T) {
+	ambiguous := []string{"--profile", "cn", "text-to-3d", "create", "--prompt", "--profile", "--texture-model", "meshy-7"}
+	for name, ai := range map[string]map[string]any{
+		"a flag only the China site has": withField(t, "v-ai", "", ""),
+		"a flag both sites have":         withField(t, "v-ai", "TextTo3DRequest", "finish"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ts := newTwoSites(t, ai, withField(t, "v-cn", "TextTo3DRequest", "finish"))
+			r := runEnv(t, ts.env, append(ambiguous, "--finish", "matte", "--dry-run", "--format", "json")...)
+			url, spec := sent(t, r)
+			if r.code != 0 || !strings.HasPrefix(url, "https://api.meshy.cn/") || spec != live.CNURL ||
+				ts.hits["docs.meshy.cn"] != 1 || ts.hits["docs.meshy.ai"] != 0 {
+				t.Fatalf("exit %d, request %q, spec %q, fetches %v\n%s", r.code, url, spec, ts.hits, r.stdout)
+			}
+		})
+	}
+
+	ts := newTwoSites(t, withField(t, "v-ai", "TextTo3DRequest", "ai-only"), withField(t, "v-cn", "TextTo3DRequest", "cn-only"))
+	ts.cache(t, "global")
+	ts.cache(t, "cn")
+	r := runEnv(t, ts.env, append(ambiguous, "--help")...)
+	if r.code != 0 || !strings.Contains(r.stdout, "--cn-only") || strings.Contains(r.stdout, "--ai-only") {
+		t.Fatalf("exit %d\n%s", r.code, r.stdout)
+	}
+	// A group's help, of a group only the China site's spec has.
+	cn := withField(t, "v-cn2", "", "")
+	gadget := map[string]any{}
+	for k, v := range cn["paths"].(map[string]any)["/v2/remesh"].(map[string]any)["post"].(map[string]any) {
+		gadget[k] = v
+	}
+	gadget["operationId"] = "createGadgetTask"
+	cn["paths"].(map[string]any)["/v2/gadgets"] = map[string]any{"post": gadget}
+	ts = newTwoSites(t, withField(t, "v-ai", "", ""), cn)
+	ts.cache(t, "global")
+	ts.cache(t, "cn")
+	r = runEnv(t, ts.env, "--profile", "cn", "--format", "--profile", "gadgets", "--help")
+	if r.code != 0 || !strings.Contains(r.stdout, "create") || ts.hits["docs.meshy.ai"]+ts.hits["docs.meshy.cn"] != 0 {
+		t.Fatalf("exit %d, fetches %v\n%s%s", r.code, ts.hits, r.stdout, r.stderr)
+	}
+}
+
+// doctor reports, and --check-api sends to, the run's site: the read its
+// catalog was chosen for, not a second read of the credentials file.
+func TestDoctorUsesTheRunsSite(t *testing.T) {
+	ts := newTwoSites(t, withField(t, "v-ai", "", ""), withField(t, "v-cn", "", ""))
+	inv := &Invocation{Getenv: func(k string) string { return ts.env[k] }, Log: newLogger(io.Discard, slog.LevelWarn)}
+	cn := &auth.Site{BaseURL: auth.RegionBaseURL(auth.RegionCN), From: "profile"}
+	inv.runSite = func() (*auth.Site, error) { return cn, nil } // the active profile became "default" since
+	res, _, _ := runDoctor(t.Context(), inv, false)
+	var detail string
+	for _, c := range res.(*doctorReport).Checks {
+		if c.ID == "base_url" {
+			detail = c.Detail
+		}
+	}
+	if !strings.Contains(detail, "api.meshy.cn") {
+		t.Fatalf("base_url: %q", detail)
+	}
+}
+
+// A run takes the site its catalog was chosen for, and refuses to run on
+// it with flags that parsed another --profile.
+func TestARunAdoptsItsSite(t *testing.T) {
+	env := map[string]string{"MESHY_CONFIG_DIR": t.TempDir()}
+	getenv := func(k string) string { return env[k] }
+	rc := loadRunCatalogFor(Options{Getenv: getenv}, "work", true)
+	inv := &Invocation{Getenv: getenv, Log: newLogger(io.Discard, slog.LevelWarn), catalog: rc}
+	inv.Globals.Profile = "home"
+	if err := inv.adoptSite(); err == nil || output.Classify(err).Code != output.CodeUsage {
+		t.Fatalf("another profile: %v", err)
+	}
+	inv.Globals.Profile = "work"
+	if err := inv.adoptSite(); err != nil || inv.Auth() != rc.resolver {
+		t.Fatalf("its profile: %v", err)
+	}
+	if site, _ := inv.site()(); site != rc.site {
+		t.Fatal("the run reads its site again")
 	}
 }

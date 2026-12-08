@@ -177,12 +177,13 @@ func Execute(ctx context.Context, o Options) int {
 }
 
 func executeCatalog(ctx context.Context, o Options, rc *runCatalog, retried bool) int {
-	inv, found, err := start(ctx, o, rc, retried, append(builtins(), apiCommands(rc.catalog())...))
-	if errors.Is(err, errSiteReread) {
-		// --profile parsed differently from how the raw arguments read it:
-		// again, on the catalog and site of the parsed one. Nothing ran.
-		return executeCatalog(ctx, o, loadRunCatalogFor(o, inv.Globals.Profile, true), retried)
+	if p := parsedProfile(rc.catalog(), o.Args); p != rc.profile && !rc.reread {
+		// The flags read --profile otherwise than the raw arguments did (a
+		// value that reads "--profile"): the parsed one's site and catalog,
+		// before a fetch, the help or the command uses either.
+		rc = loadRunCatalogFor(o, p, true)
 	}
+	inv, found, err := start(ctx, o, rc, retried, append(builtins(), apiCommands(rc.catalog())...))
 	if !retried && inv.unknownMet(found, err) {
 		level := slog.LevelWarn
 		if inv.Globals.Debug || debugAsked(o.Args) {

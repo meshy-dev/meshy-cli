@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -95,6 +96,41 @@ func loadRunCatalogFor(o Options, profile string, reread bool) *runCatalog {
 	rc.res = live.Load(opts)
 	return rc
 }
+
+// parsedProfile is --profile as the flags parse it: the flags of the
+// command the arguments name in the command tree of cat, with flags that
+// tree does not know skipped. Unlike rawFlag it knows which flags take a
+// value, so a value that reads "--profile" is not taken for the flag. It
+// parses into a tree of its own, so nothing of the run is set.
+func parsedProfile(cat *catalog.Catalog, args []string) string {
+	root := newRoot(&Invocation{}, append(builtins(), apiCommands(cat)...)...)
+	c, _, _ := root.Find(args)
+	if c == nil {
+		c = root
+	}
+	fs := pflag.NewFlagSet("", pflag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.ParseErrorsAllowlist.UnknownFlags = true
+	var profile string
+	fs.StringVar(&profile, "profile", "", "")
+	add := func(f *pflag.Flag) {
+		if fs.Lookup(f.Name) == nil {
+			fs.AddFlag(&pflag.Flag{Name: f.Name, Shorthand: f.Shorthand, NoOptDefVal: f.NoOptDefVal, Value: anyValue(f.Value.Type())})
+		}
+	}
+	c.LocalFlags().VisitAll(add)
+	c.InheritedFlags().VisitAll(add)
+	_ = fs.Parse(args)
+	return profile
+}
+
+// anyValue is a flag value that takes any text: parsedProfile reads only
+// --profile.
+type anyValue string
+
+func (v anyValue) String() string   { return "" }
+func (v anyValue) Set(string) error { return nil }
+func (v anyValue) Type() string     { return string(v) }
 
 // readRunSite reads the run's site for profile, as Invocation.Auth would:
 // MESHY_REGION and the rest, else that profile's or the active one's

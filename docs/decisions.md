@@ -1993,14 +1993,15 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   and the builder the binary carries (`build.Runtime`). A spec is read by
   the code that reads specs today, so no catalog format has to stay
   readable by older binaries.
-- A run reads its site once, before its flags are parsed (`--profile` as
-  the raw arguments give it): the catalog is that site's, and the run
-  sends to that site with the credential of the same read of the
-  credentials file, so a login another process makes meanwhile, even while
-  the run fetches the spec, cannot give its commands one site and its
-  requests another. When the parsed `--profile` is not the one read (a
-  flag's value was `--profile`), the run goes again on the parsed one's
-  site before anything ran.
+- A run reads its site once, before anything uses it: the catalog is that
+  site's, and the run sends to that site (`meshy doctor` reports and
+  checks it too) with the credential of the same read of the credentials
+  file, so a login another process makes meanwhile, even while the run
+  fetches the spec, cannot give its commands one site and its requests
+  another. The site is read for `--profile` as the command's flags parse
+  it: the raw arguments are read first, and when the flags parse another
+  value (a flag's value was `--profile`), the site and the catalog of that
+  one are taken, from the cache, before a fetch or the help.
 - The spec is cached under the configuration directory
   (`catalog/<host>-<digest of the URL>.spec`: a header line with the URL,
   digest, `info.version` and fetch time, then the bytes as fetched),
