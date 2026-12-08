@@ -28,8 +28,37 @@ permissions:
   contents: read
 
 jobs:
+  # The dist-tag is read once, here: every leg, and a rerun of only the legs
+  # that failed, installs the version this job found, even if the tag has
+  # moved since.
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+    env:
+      PACKAGE: ${{ inputs.package }}
+      SPEC: ${{ inputs.version }}
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Resolve ${{ inputs.package }}@${{ inputs.version }} to one version
+        id: resolve
+        run: |
+          case "$SPEC" in
+            *[!A-Za-z0-9.+-]* | "") echo "::error::not a dist-tag or version: $SPEC"; exit 1 ;;
+          esac
+          version="$(npm view "$PACKAGE@$SPEC" version)"
+          case "$version" in
+            *[!A-Za-z0-9.+-]* | "") echo "::error::$PACKAGE@$SPEC names no single version: $version"; exit 1 ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Checking $PACKAGE@$version"
+
   install:
     name: install (${{ matrix.platform }}, Node ${{ matrix.node }})
+    needs: resolve
     strategy:
       fail-fast: false
       matrix:
@@ -46,7 +75,7 @@ jobs:
         shell: bash
     env:
       PACKAGE: ${{ inputs.package }}
-      SPEC: ${{ inputs.version }}
+      VERSION: ${{ needs.resolve.outputs.version }}
     steps:
       # For scripts/check-install.sh only; the CLI comes from npmjs.org.
       - uses: actions/checkout@v7
@@ -55,27 +84,18 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: Resolve ${{ inputs.package }}@${{ inputs.version }}
-        run: |
-          case "$SPEC" in
-            *[!A-Za-z0-9.+-]* | "") echo "::error::not a dist-tag or version: $SPEC"; exit 1 ;;
-          esac
-          version="$(npm view "$PACKAGE@$SPEC" version)"
-          case "$version" in
-            *[!A-Za-z0-9.+-]* | "") echo "::error::$PACKAGE@$SPEC names no single version: $version"; exit 1 ;;
-          esac
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "Checking $PACKAGE@$version"
-
       # Before the global install, so a meshy already on PATH cannot answer
       # in place of the package npm exec fetched.
       - name: npm exec runs it without installing
         working-directory: ${{ runner.temp }}
         run: |
           if command -v meshy; then echo "::error::meshy is already on PATH"; exit 1; fi
-          # Assigned first, so a failing command fails the step.
-          got="$(npm exec --yes --package="$PACKAGE@$VERSION" -- meshy --version)"
-          test "$got" = "$VERSION" || { echo "::error::npm exec printed '$got', want '$VERSION'"; exit 1; }
+          code=0
+          got="$(npm exec --yes --package="$PACKAGE@$VERSION" -- meshy --version)" || code=$?
+          if [ "$code" != 0 ] || [ "$got" != "$VERSION" ]; then
+            echo "::error::'npm exec --yes --package=$PACKAGE@$VERSION -- meshy --version' exited $code and printed '$got', want exit 0 and '$VERSION'"
+            exit 1
+          fi
 
       - name: npm install -g
         run: npm install -g "$PACKAGE@$VERSION"
