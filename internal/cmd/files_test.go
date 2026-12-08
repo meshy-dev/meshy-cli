@@ -319,7 +319,10 @@ func TestDryRunNamesTheLocalFile(t *testing.T) {
 // F5: a local video for video-to-motion is sent inline, as a local model
 // is, and a path with no file is refused before anything is sent.
 func TestLocalVideo(t *testing.T) {
-	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) { t.Error("request sent") })
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, `{"result":"0193b2c4-0000-7000-8000-00000000f5f5"}`)
+	})
 	clip := filepath.Join(t.TempDir(), "clip 1.mp4")
 	mp4 := []byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom")
 	os.WriteFile(clip, mp4, 0o644)
@@ -333,6 +336,23 @@ func TestLocalVideo(t *testing.T) {
 	r = runEnv(t, a.env(t), "video-to-motion", "create", "--video-url", filepath.Join(t.TempDir(), "gone.mp4"), "--format", "json")
 	if r.code != 2 || !strings.Contains(r.stdout, "--video-url: no file") {
 		t.Errorf("a missing video: exit %d\n%s", r.code, r.stdout)
+	}
+	if reqs := a.requests(); len(reqs) != 0 {
+		t.Fatalf("sent by a dry run or a missing file: %q", reqs)
+	}
+
+	r = runEnv(t, a.env(t), "video-to-motion", "create", "--video-url", clip, "--format", "json")
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.stdout)
+	}
+	reqs := a.requests()
+	if len(reqs) != 1 || !strings.HasPrefix(reqs[0], "POST /openapi/v2/video-to-motion ") {
+		t.Fatalf("requests %q", reqs)
+	}
+	var posted map[string]any
+	json.Unmarshal([]byte(strings.TrimPrefix(reqs[0], "POST /openapi/v2/video-to-motion ")), &posted)
+	if want := "data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t"; posted["video_url"] != want {
+		t.Errorf("video_url = %v, want %s", posted["video_url"], want)
 	}
 }
 

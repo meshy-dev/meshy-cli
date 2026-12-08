@@ -343,7 +343,7 @@ func apiHelp(c *catalog.Command) (use, long string) {
 			}
 		}
 		long += "\n\nLocal files: " + strings.Join(flags, ", ") + " also take a local file path, which is sent inline as a data URI\n" +
-			"(--dry-run shows a placeholder naming the file). The API's formats and sizes are in each flag's description."
+			"(--dry-run shows a placeholder naming the file). The API's formats and sizes are in the full parameter descriptions."
 	}
 	// Only the catalog's commands, which come from the API spec and so have
 	// an operation id, are in meshy schema.

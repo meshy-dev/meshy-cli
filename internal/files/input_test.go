@@ -144,7 +144,8 @@ func TestInlineMediaRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Truncate(MaxInlineBytes + 1); err != nil {
+	// 200 MiB and one byte: one byte more than the CLI reads.
+	if err := f.Truncate(209_715_201); err != nil {
 		t.Fatal(err)
 	}
 	f.Close()
@@ -158,7 +159,7 @@ func TestInlineMediaRefuses(t *testing.T) {
 		"a URL scheme the API does not fetch":    {map[string]any{"image_url": "ftp://h.test/a.png"}, "a ftp: URL cannot be sent"},
 		"a directory":                            {map[string]any{"model_url": dir}, "is not a regular file"},
 		"an image field given something else":    {map[string]any{"image_url": text}, "is not an image the CLI recognizes"},
-		"a file larger than any inline request":  {map[string]any{"model_url": big}, "more than the CLI sends inline"},
+		"a file larger than any inline request":  {map[string]any{"model_url": big}, "more than the CLI sends inline (209715200)"},
 		"the item of a list, named by its place": {map[string]any{"image_urls": []any{"https://h.test/a.png", text}}, "--image-urls (item 2):"},
 	}
 	for name, c := range cases {

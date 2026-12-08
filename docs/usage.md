@@ -317,9 +317,10 @@ login.
 Flags that take an image, a model or a video (`--image-url`, `--image-urls`,
 `--texture-image-url`, `--model-url`, `--video-url`, …) take an http(s) URL, a
 `data:` URI or a local file path. A local file is sent inline as a `data:`
-URI; `--dry-run` shows a placeholder naming the file. Each flag's `--help`
-gives the formats and sizes the API takes; a local file over 200 MiB is
-refused before it is read, so give its URL instead.
+URI; `--dry-run` shows a placeholder naming the file. `meshy schema
+<command>` gives each flag's full description, with the formats and sizes the
+API takes; a local file over 200 MiB is refused before it is read, so give its
+URL instead.
 
 ## Saving files
 
