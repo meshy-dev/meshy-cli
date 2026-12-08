@@ -111,9 +111,19 @@ type Store struct {
 	beforeCreate func()
 }
 
-// Dir is the journal directory: operations under the configuration
-// directory.
+// StateDirEnv names the directory a host app gives the journal. DeepSeek
+// Harness runs its shell in a sandbox that cannot write the configuration
+// directory, and lets its plugin set only DSH_* variables; a create whose
+// operation cannot be recorded sends nothing, so the host points this at a
+// writable directory.
+const StateDirEnv = "DSH_MESHY_STATE_DIR"
+
+// Dir is the journal directory: operations under the host app's state
+// directory when it names one, else under the configuration directory.
 func Dir(getenv func(string) string) (string, error) {
+	if dir := strings.TrimSpace(getenv(StateDirEnv)); dir != "" {
+		return filepath.Join(dir, "operations"), nil
+	}
 	dir, err := config.Dir(getenv)
 	if err != nil {
 		return "", err

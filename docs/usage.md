@@ -88,8 +88,9 @@ every API base, so give a test site a file of its own.
 **Host apps:** a host app that keeps the login itself passes it to each command
 in `DSH_MESHY_CREDENTIAL` (used as is, never refreshed or stored), with
 `DSH_MESHY_REGION` (its site) and `DSH_MESHY_SUBJECT` (the account it belongs
-to). The operations journal stays under `MESHY_CONFIG_DIR`; 0.8's
-`DSH_MESHY_STATE_DIR` is not read.
+to). A host whose shell cannot write `MESHY_CONFIG_DIR` sets
+`DSH_MESHY_STATE_DIR` to a writable directory for the operations journal: a
+create sends nothing when its operation cannot be recorded.
 
 ## One model, one command
 
@@ -395,7 +396,7 @@ the balance (free).
 | `MESHY_API_KEY` | unset: an API key, used ahead of any stored login |
 | `MESHY_REGION` | the stored login's site, else `global`; `cn` is the China site |
 | `MESHY_BASE_URL_V2` | `https://api.meshy.ai/openapi/v2` (`https://api.meshy.cn/openapi/v2` for `cn`); `--base-url-v2` overrides it |
-| `MESHY_CONFIG_DIR` | `~/.config/meshy`: credentials, the operations journal, the update check, the copy of the API reference |
+| `MESHY_CONFIG_DIR` | `~/.config/meshy`: credentials, the operations journal (unless `DSH_MESHY_STATE_DIR` names another directory), the update check, the copy of the API reference |
 | `MESHY_CREDENTIALS_PATH` | `<MESHY_CONFIG_DIR>/credentials.v2.json` (`credentials.v2.dev.json` for a non-production API base); when set, used for every API base |
 | `MESHY_KEYRING` | unset: the OS key store; `file` keeps the key in a `0600` file |
 | `MESHY_CLI_NO_BROWSER` | unset; any value: `auth login` and `view` never open a browser |
@@ -407,7 +408,7 @@ the balance (free).
 | `MESHY_CLI_NO_UPDATE_NOTIFIER` | unset; any value turns the update check off |
 | `MESHY_CLI_CLIENT` | unset: a tool that runs meshy-cli for its users names itself here (for example `meshy-dcc/0.2.2 (blender)`); appended to the User-Agent of API, sign-in and download requests (not of the update check). Inside DeepSeek Harness (`DSH_SHELL=1`) it defaults to `dsh` |
 | `MESHY_CLI_AGENT` | unset: the AI agent running meshy-cli is detected from the variables it sets on its commands (Cursor, Claude Code, Codex, Copilot, Gemini CLI, Kiro CLI, OpenCode, Hermes, DeepSeek Harness, Cline, Roo Code, or any agent that sets `AI_AGENT`) and named in the User-Agent of API requests to Meshy (`meshy.ai`, `meshy.cn`) as `; agent <id>[/<surface>]` inside the parentheses; requests anywhere else, sign-in, downloads and the fetch of the API reference leave it out. Set a name (`grok-bot`, `claude-code/desktop`: lowercase letters, digits, `.` and `-`, each part starting with a letter or digit, the name at most 32 characters and the surface at most 16) to name it yourself, or `none` to leave it out. `meshy doctor` shows what was detected and from which variable |
-| `DSH_MESHY_CREDENTIAL`, `DSH_MESHY_REGION`, `DSH_MESHY_SUBJECT` | set by a host app (see Log in) |
+| `DSH_MESHY_CREDENTIAL`, `DSH_MESHY_REGION`, `DSH_MESHY_SUBJECT`, `DSH_MESHY_STATE_DIR` | set by a host app (see Log in) |
 
 ## Update notifications
 
