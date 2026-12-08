@@ -58,6 +58,10 @@ go generate ./internal/catalog
 ```
 
 `go test ./...` fails when `internal/catalog/catalog.json` is stale.
+That catalog is the one built into a release. At run time the CLI builds its
+catalog the same way from the spec the docs site publishes
+(`internal/catalog/live`, `build.Runtime`), with the overlay the binary
+carries; `MESHY_CATALOG=embedded` keeps to the built-in one (D-103).
 [spec/README.md](../spec/README.md) says how the spec is updated.
 
 ## Design decisions

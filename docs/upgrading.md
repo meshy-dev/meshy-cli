@@ -26,7 +26,8 @@ first.
 - **Output.** A command's result is `pretty` on a terminal and JSON everywhere
   else; help (`--help`, `meshy help …`, a command group run alone such as
   `meshy auth`) and `--version` are plain text. The envelope keeps its six
-  keys (`schema_version`, `command`, `ok`, `result`, `error`, `warnings`);
+  keys (`schema_version`, `command`, `ok`, `result`, `error`, `warnings`)
+  and adds `meta`, which names the API reference the commands came from;
   stdout is only the result. The exit-code table is unchanged, and
   `error.code` uses the same names.
 - **A create is not sent again when its outcome is unknown.**
@@ -224,9 +225,6 @@ migration guide at <https://docs.meshy.ai/en/api/migrate-to-v2>.
 
 - The User-Agent does not name the AI agent or the tool running the CLI yet:
   `MESHY_CLI_AGENT` and `MESHY_CLI_CLIENT` are not read.
-- The API commands are those of the v2 reference this build was made from
-  (`meshy schema` lists them); an endpoint published since is reached with
-  `meshy api`.
 - `DSH_MESHY_STATE_DIR` is not read: a host app's operations journal stays
   under `MESHY_CONFIG_DIR`.
 - These variables are not read: `MESHY_BASE_URL_V1`,

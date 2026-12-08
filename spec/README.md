@@ -11,7 +11,7 @@ ones a login also asks for because they change what a response holds.
 
 This is the spec the CLI is built with. At run time the CLI builds its
 commands from the spec the docs site publishes now, and falls back to this
-one (see `meshy catalog --help` and D-101 in `docs/decisions.md`).
+one (see `meshy catalog --help` and D-103 in `docs/decisions.md`).
 
 `lock.json` pins it: `version` is the spec's `info.version`, `sha256` the
 digest of `openapi.v2.json` as committed, and `sources` the versions it was
