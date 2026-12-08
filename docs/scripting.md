@@ -119,22 +119,21 @@ when there is one; `error.hint` says the same for a person.
   again; a different request under that id is refused (`operation_conflict`,
   exit 2). This is a local record, not a server-side idempotency key.
 - **Once the API has accepted a task**, its id is in
-  `result.submission.task_id`, whatever fails afterwards: a failure after the
-  create never reads as "no task was created". When the task may still be
-  running (a timeout, a failed read while waiting, Ctrl-C while waiting),
-  `result.task_id` and `result.next` are there too: `get` and `wait` commands
-  that pick it up (`meshy tasks …`, or the stage's own for Creative Lab), and
-  `stream` for an API v2 task. A recovery that would otherwise retry the
-  create waits for the task instead (`retryable: false`). A task that has
-  ended has no `next`: when it `SUCCEEDED` but saving its files failed, follow
-  that error's `error.recovery` (below). If the journal cannot be updated after
-  the API accepted the task, the error (`local_io`) has
-  `result.submission.task_id` and a hint with the `meshy operations resolve`
-  command to run once the journal is writable.
-  When the stored login was removed or replaced while the command ran, and
-  another run may not use the same account, profile and API base,
-  `result.next` is left out (its commands could read the task as another
-  account); the hint says which account and API base the task belongs to.
+  `result.submission.task_id` (of a create or `make`), whatever fails
+  afterwards: a failure after the create never reads as "no task was
+  created". That id is the field to rely on. For what to do next, follow
+  `error.recovery` when it is there (its `action`, and its `command` when it
+  has one), otherwise `error.hint` when there is one; a task that ended
+  `FAILED` or `CANCELED` has neither. A recovery that
+  would otherwise retry the create waits for the task instead
+  (`retryable: false`). The other fields depend on where the command stopped,
+  and may be missing or `null`. `result.next`, for one, is there only while
+  the task may still be running, and not even then when the stored login was
+  removed or replaced while the command ran (its commands could read the task
+  as another account; the hint says which account and API base the task
+  belongs to). If the journal cannot be updated after the API accepted the
+  task, the error is `local_io`, and its hint has the
+  `meshy operations resolve` command to run once the journal is writable.
 - **`tasks wait --timeout N`** polls with a deadline (default 600 seconds;
   `0` reads once) that also bounds each read: a response after the deadline is
   a timeout (exit 8), never a late success. Between reads it waits as long as
@@ -147,9 +146,12 @@ when there is one; `error.hint` says the same for a person.
   `--timeout` (in total) or `--idle-timeout` (no bytes at all). It is not
   reopened when it closes early: `tasks wait` picks the task up.
 - **Ctrl-C** stops waiting, streaming or downloading (exit 130) and deletes
-  nothing on the server. The envelope carries the task id; while the task may
-  still be running, also `result.next`, and once it has ended, the download's
-  own `error.recovery`.
+  nothing on the server. The envelope follows the rules above:
+  `result.submission.task_id` once a create was accepted, an unknown outcome
+  while it was in flight, and the rest depends on where it stopped. `result`
+  and `error.recovery` can both be `null`: when `download` or `tasks get -o`
+  is stopped during its first read of the task, the task id is the one you
+  passed.
 
 ## Saving files
 
@@ -173,7 +175,9 @@ transfer (exit 11). A failed transfer keeps the files already saved and exits
 with the file host's class (7 network, 5 not found, 4 a link that expired).
 The sidecar lists them when it could be written: there is none when nothing was
 saved, and files can be on disk without one when writing it failed.
-`error.recovery` says what to do next. `download`: run `error.recovery.command`,
+When `error.recovery` is there, its action says what to do next; when it is
+`null` (a task that `SUCCEEDED` without links to its files, for one),
+`error.hint` does. `download`: run `error.recovery.command`,
 the same download again. `choose_path`: a file is in the way, or files this
 download saved are in no sidecar; pick another `-o`, and delete files there
 only if you know this download saved them, never a file that was there
