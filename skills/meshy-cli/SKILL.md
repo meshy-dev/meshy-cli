@@ -83,7 +83,7 @@ meshy <resource> list [--page-size <n>]
   I/O, 8 timeout, 130 interrupt) before deciding anything, then `result.next`
   when it is there; never create again because a later step failed.
   `result.next` is left out when the stored login was removed or replaced
-  mid-run and another run may not use the same account, profile and API base:
+  mid-run and a run that names its profile may not use the same account and API base:
   wait for the task as the hint says, signed in as the account that created it,
   on the API base the hint names.
 - `-o <dir>` saves the primary files of a SUCCEEDED task (model formats it produced,

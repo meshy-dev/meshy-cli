@@ -551,27 +551,26 @@ func TestLaterReadsKeepTheRunsLogin(t *testing.T) {
 		change   func(t *testing.T, fx *oauthFixture)
 		want     string
 		wantCode output.Code
-		// sameAccount: the profile holds a login of the same account, and
-		// the way on is another run; else nothing runs before a person
-		// checks the account.
-		sameAccount bool
+		// way is how another run goes on after the error.
+		way goesOn
 	}{
 		"refreshed by another process": {func(t *testing.T, fx *oauthFixture) {
 			fx.clock.Advance(6 * time.Minute)
 			if _, err := fx.resolve(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-		}, "at_2", "", false},
-		"another profile made active": {otherActive, "at_1", "", false},
+		}, "at_2", "", checkFirst},
+		"another profile made active": {otherActive, "at_1", "", checkFirst},
 		"removed": {func(t *testing.T, fx *oauthFixture) {
 			if _, _, err := fx.store.RemoveProfile(t.Context(), DefaultProfile); err != nil {
 				t.Fatal(err)
 			}
-		}, "", output.CodeAuth, false},
-		"replaced by another login of the same account": {replaced("user-1", false), "", output.CodeAuth, true},
-		// Another run takes the active profile: another account.
-		"replaced by a login of the same account, another profile made active": {replaced("user-1", true), "", output.CodeAuth, false},
-		"replaced by a login of another account":                               {replaced("user-2", false), "", output.CodeAuth, false},
+		}, "", output.CodeAuth, checkFirst},
+		"replaced by another login of the same account": {replaced("user-1", false), "", output.CodeAuth, runAgain},
+		// Another run takes the active profile, another account's; one that
+		// names the profile takes the same account.
+		"replaced by a login of the same account, another profile made active": {replaced("user-1", true), "", output.CodeAuth, namingIt},
+		"replaced by a login of another account":                               {replaced("user-2", false), "", output.CodeAuth, checkFirst},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -593,7 +592,7 @@ func TestLaterReadsKeepTheRunsLogin(t *testing.T) {
 				if !ok || e.Code != c.wantCode || !errors.Is(err, ErrLoginChanged) {
 					t.Fatalf("%v, %v; want %s", cred, err, c.wantCode)
 				}
-				checkLoginGone(t, e, c.sameAccount)
+				checkLoginGone(t, e, c.way)
 				return
 			}
 			if err != nil || oauthtest.Name(cred.Token) != c.want || cred.Profile != DefaultProfile {
@@ -603,12 +602,31 @@ func TestLaterReadsKeepTheRunsLogin(t *testing.T) {
 	}
 }
 
+// goesOn is how another run goes on once a run's stored login was removed
+// or replaced (checkLoginGone).
+type goesOn int
+
+const (
+	// checkFirst: nothing runs before a person checks the account.
+	checkFirst goesOn = iota
+	// namingIt: the same, but a run that names the profile (--profile) is
+	// the same account on the same site.
+	namingIt
+	// runAgain: the command run again as it is, which names it or takes
+	// it as the active one.
+	runAgain
+)
+
 // checkLoginGone fails unless e is the error of a login replaced while a
 // command ran: another run when the profile holds a login of the same
-// account, else no recovery and a hint to check the account first.
-func checkLoginGone(t *testing.T, e *output.Error, sameAccount bool) {
+// account, else no recovery and a hint to check the account first;
+// ErrSameAccountLogin in its chain unless a person checks first.
+func checkLoginGone(t *testing.T, e *output.Error, way goesOn) {
 	t.Helper()
-	if sameAccount {
+	if got, want := errors.Is(e, ErrSameAccountLogin), way != checkFirst; got != want {
+		t.Errorf("ErrSameAccountLogin in the chain: %v, want %v", got, want)
+	}
+	if way == runAgain {
 		if !e.Retryable || e.Recovery == nil || e.Recovery.Action != "retry" || e.Hint != "Run the command again: profile 'default' now holds a new login of the same account." {
 			t.Errorf("retryable %v, recovery %v, hint %q; want another run", e.Retryable, e.Recovery, e.Hint)
 		}
@@ -623,23 +641,24 @@ func checkLoginGone(t *testing.T, e *output.Error, sameAccount bool) {
 // the refresh lock, by the read that chose the site, is not refreshed.
 // From that read alone, another run is the same one only with the same
 // account, the same profile and the same site: the region the profile is
-// stored for, unless MESHY_REGION chooses it for every run. Nothing is
-// sent: the check comes first.
+// stored for, unless MESHY_REGION chooses it for every run; one that names
+// the profile, with the same account and site. Nothing is sent: the check
+// comes first.
 func TestALoginReplacedOnTheProductionFile(t *testing.T) {
 	for name, c := range map[string]struct {
 		later       bool // found by a later read; else under the refresh lock
 		user        string
 		region, env Region
 		otherActive bool
-		sameAccount bool
+		way         goesOn
 	}{
-		"before its refresh, by a login of the same account":                                   {false, "user-1", "", "", false, true},
-		"before its refresh, by a login of another account":                                    {false, "user-2", "", "", false, false},
-		"before its refresh, by a login of the same account, with another profile made active": {false, "user-1", "", "", true, false},
-		"before its refresh, by a login of the same account on the other site":                 {false, "user-1", RegionCN, "", false, false},
-		"later, on the same site":                                                              {true, "user-1", "", "", false, true},
-		"later, on the other site":                                                             {true, "user-1", RegionCN, "", false, false},
-		"later, on the other site, MESHY_REGION chooses":                                       {true, "user-1", RegionCN, RegionGlobal, false, true},
+		"before its refresh, by a login of the same account":                                   {false, "user-1", "", "", false, runAgain},
+		"before its refresh, by a login of another account":                                    {false, "user-2", "", "", false, checkFirst},
+		"before its refresh, by a login of the same account, with another profile made active": {false, "user-1", "", "", true, namingIt},
+		"before its refresh, by a login of the same account on the other site":                 {false, "user-1", RegionCN, "", false, checkFirst},
+		"later, on the same site":                                                              {true, "user-1", "", "", false, runAgain},
+		"later, on the other site":                                                             {true, "user-1", RegionCN, "", false, checkFirst},
+		"later, on the other site, MESHY_REGION chooses":                                       {true, "user-1", RegionCN, RegionGlobal, false, runAgain},
 	} {
 		t.Run(name, func(t *testing.T) {
 			kv := []string{"HTTPS_PROXY", "http://127.0.0.1:9"}
@@ -680,7 +699,7 @@ func TestALoginReplacedOnTheProductionFile(t *testing.T) {
 			if !ok || e.Code != output.CodeAuth || !errors.Is(err, ErrLoginChanged) {
 				t.Fatalf("%v, %v; want auth", cred, err)
 			}
-			checkLoginGone(t, e, c.sameAccount)
+			checkLoginGone(t, e, c.way)
 		})
 	}
 }
