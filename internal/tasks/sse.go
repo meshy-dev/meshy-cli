@@ -8,7 +8,11 @@ import (
 
 // DefaultMaxEventBytes bounds one Server-Sent Event (its data lines, or one
 // line without an ending), so a broken stream cannot grow memory without end.
-const DefaultMaxEventBytes = 1 << 20
+// Each event is the whole task, and its input echoes the create request: a
+// model-edit selection of 500,000 face indices, each below 4,000,000, is up to
+// 4,000,000 bytes on its own. 16 MiB, also the bound on a response body, is
+// about four times that.
+const DefaultMaxEventBytes = 16 << 20
 
 // Event is one dispatched Server-Sent Event.
 type Event struct {
@@ -27,8 +31,11 @@ type Event struct {
 // never occur inside a UTF-8 multi-byte sequence, so splitting bytes is
 // splitting text.
 type sseParser struct {
-	max       int
-	buf       []byte
+	max int
+	buf []byte
+	// scanned is how much of buf holds no line ending, so the search for
+	// the next one resumes there instead of rereading a long line.
+	scanned   int
 	started   bool
 	event     string
 	data      []string
@@ -55,7 +62,7 @@ func (p *sseParser) end() ([]Event, error) {
 	}
 	if len(p.buf) > 0 {
 		line := string(p.buf)
-		p.buf = nil
+		p.buf, p.scanned = nil, 0
 		if err := p.line(line, &out); err != nil {
 			return out, err
 		}
@@ -75,14 +82,16 @@ func (p *sseParser) consume(final bool) ([]Event, error) {
 	}
 	start := 0
 	for {
-		i := bytes.IndexAny(p.buf[start:], "\r\n")
+		i := bytes.IndexAny(p.buf[p.scanned:], "\r\n")
 		if i < 0 {
+			p.scanned = len(p.buf)
 			break
 		}
-		end := start + i
+		end := p.scanned + i
 		next := end + 1
 		if p.buf[end] == '\r' {
 			if end == len(p.buf)-1 && !final {
+				p.scanned = end
 				break // half of a CRLF, maybe
 			}
 			if end+1 < len(p.buf) && p.buf[end+1] == '\n' {
@@ -92,9 +101,12 @@ func (p *sseParser) consume(final bool) ([]Event, error) {
 		if err := p.line(string(p.buf[start:end]), &out); err != nil {
 			return out, err
 		}
-		start = next
+		start, p.scanned = next, next
 	}
-	p.buf = append(p.buf[:0], p.buf[start:]...)
+	if start > 0 {
+		p.buf = append(p.buf[:0], p.buf[start:]...)
+		p.scanned -= start
+	}
 	if len(p.buf) > p.max {
 		return out, fmt.Errorf("an SSE line exceeds %d bytes without a line ending", p.max)
 	}

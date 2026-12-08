@@ -20,6 +20,24 @@ func taskEvent(status string) string {
 	return "event:message\ndata:{\"id\":\"t-1\",\"type\":\"rig\",\"status\":\"" + status + "\",\"progress\":10}\n\n"
 }
 
+// largestSelectionEvent is a final model-edit task whose input echoes the
+// largest selection the API takes: 500,000 face indices of a 4,000,000-face
+// model, about 4 MB.
+func largestSelectionEvent() string {
+	indices := strings.TrimSuffix(strings.Repeat("3999999,", 500_000), ",")
+	return "event:message\ndata:{\"id\":\"t-1\",\"type\":\"model-edit\",\"status\":\"SUCCEEDED\",\"progress\":100," +
+		"\"input\":{\"input_task_id\":\"t-0\",\"prompt\":\"make the handle longer\",\"selection_face_indices\":[" + indices + "]}," +
+		"\"model_urls\":{\"glb\":\"https://assets.example/t-1/model.glb\"}}\n\n"
+}
+
+// paddedTaskEvent is a final task event whose data is n bytes, a long prompt
+// in its input making up the size.
+func paddedTaskEvent(n int) string {
+	head := `{"id":"t-1","type":"model-edit","status":"SUCCEEDED","input":{"prompt":"`
+	tail := `"}}`
+	return "event:message\ndata:" + head + strings.Repeat("x", n-len(head)-len(tail)) + tail + "\n\n"
+}
+
 // pipeOpen is an Open whose response body script writes, in the same bubble.
 // As with net/http, canceling the request's context aborts a blocked read.
 // script returning closes the body cleanly; to hang, it waits on ctx.
@@ -145,9 +163,19 @@ func TestFollowEnds(t *testing.T) {
 			},
 			end: EndProtocol, errCode: output.CodeProtocol,
 		},
-		"event over the size limit": {
+		"model-edit task with the largest selection": {
 			script: func(ctx context.Context, w *io.PipeWriter) {
-				write(w, "data:"+strings.Repeat("x", DefaultMaxEventBytes)+"\n\n")
+				write(w, taskEvent("IN_PROGRESS"))
+				write(w, largestSelectionEvent())
+				<-ctx.Done()
+			},
+			end: EndTerminal, lastStatus: "SUCCEEDED",
+		},
+		"task event over the size limit": {
+			script: func(ctx context.Context, w *io.PipeWriter) {
+				// A literal, not DefaultMaxEventBytes: the data alone is
+				// the 16 MiB bound, over it once its line ending counts.
+				write(w, paddedTaskEvent(16<<20))
 				<-ctx.Done()
 			},
 			end: EndProtocol, errCode: output.CodeProtocol,
