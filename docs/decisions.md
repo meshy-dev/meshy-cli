@@ -2080,3 +2080,19 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   time into exactly the embedded catalog, and without its extensions into
   the same commands; `internal/cmd/catalog_test.go` runs the CLI against a
   mock docs site.
+
+## D-105 `-o` saves the low-poly model into a directory, and a file path picks the detailed one
+
+- text-to-3d, image-to-3d and multi-image-to-3d can make a low-poly model
+  besides their result (`add_low_poly`, 10 more credits); its files are under
+  `output.low_poly`. The request asked for it and paid for it, so the default
+  set of a directory (D-081) has its models, as `model.low_poly.<format>`.
+  Its preview is a preview besides the primary one and stays on the server.
+- A file path picks among the task's own files only: `-o car.glb` is the
+  detailed model, as before, and `-o car.fbx` is refused when only the
+  low-poly model came as FBX. `--asset low_poly.model_urls.<format>` saves a
+  low-poly file to a path. The textures of the detailed model are saved by
+  whether its own files carry them, whatever formats the low-poly model has.
+- A link under a `task_error` (`output.low_poly.task_error.doc_url` when the
+  low-poly model failed) is the error's documentation, not a file of the
+  task, and is not listed.

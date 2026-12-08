@@ -356,6 +356,7 @@ func TestFlagValueErrors(t *testing.T) {
 		"text after a JSON object":  {"animations", "create", "--rig-task-id", "r", "--action-id", "3", "--post-process", `{"operation_type":"change_fps","fps":24}}`},
 		"text after a JSON array":   {"convert", "create", "--model-url", "https://assets.test/m.glb", "--target-formats", `["glb"]]`},
 		"two exclusive fields":      {"rigging", "create", "--model-url", "https://assets.test/m.glb", "--input-task-id", "t"},
+		"both models to edit":       {"model-edit", "create", "--prompt", "taller", "--model-url", "https://assets.test/m.glb", "--input-task-id", "t"},
 		"missing argument":          {"tasks", "get"},
 		"blank operation id":        {"remesh", "create", "--model-url", "https://assets.test/m.glb", "--operation-id", " "},
 		"operation id with a space": {"remesh", "create", "--model-url", "https://assets.test/m.glb", "--operation-id", "draft batch"},

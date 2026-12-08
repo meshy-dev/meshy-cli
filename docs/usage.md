@@ -338,6 +338,10 @@ meshy download <id> -o out/ --all                # every file the task has
   preview, generated images, the depth map, motion clips and other results,
   and the GLB of a rig or animation. `--all` adds the rest; `--asset <key>`
   picks files (an OBJ comes with its MTL and textures).
+- **A low-poly model** (`--add-low-poly` on text-to-3d, image-to-3d and
+  multi-image-to-3d) is in the default set, as `model.low_poly.<format>`. A
+  file path such as `-o car.glb` picks the detailed model; the low-poly one
+  only by its key, `--asset low_poly.model_urls.glb`.
 - **Nothing is overwritten**, except the files an earlier download of the same
   task saved there: the sidecar (`meta.json`, or `<name>_meta.json` beside one
   file) records them, so running the same download again replaces them and
