@@ -23,13 +23,21 @@ first.
   outside the lock both share, which can end the login. `MESHY_API_KEY`,
   `--api-key-file`, `--profile`, `MESHY_REGION` and `auth login --region cn`
   work as before.
-- **Output.** `pretty` on a terminal, JSON everywhere else; the envelope keeps
-  its six keys (`schema_version`, `command`, `ok`, `result`, `error`,
-  `warnings`); stdout is only the result. The exit-code table is unchanged,
-  and `error.code` uses the same names.
+- **Output.** A command's result is `pretty` on a terminal and JSON everywhere
+  else; help (`--help`, `meshy help …`, a command group run alone such as
+  `meshy auth`) and `--version` are plain text. The envelope keeps its six
+  keys (`schema_version`, `command`, `ok`, `result`, `error`, `warnings`);
+  stdout is only the result. The exit-code table is unchanged, and
+  `error.code` uses the same names.
 - **A create is not sent again when its outcome is unknown.**
   `--operation-id`, `meshy operations` and `submission_unknown` (exit 10) work
-  as before, on the commands' own `create`.
+  as before, on the commands' own `create`, and `meshy operations list` and
+  `show` read what 0.8 recorded. A 1.0 create does not replay an operation id
+  0.8 recorded: it refuses it (`operation_conflict`, exit 2). Before a script
+  submits again, look the id up with `meshy operations show <id>`: if it was
+  accepted, carry on with its task id (`meshy tasks wait <task-id>`); if its
+  outcome is unknown, find out whether it made a task as
+  [scripting.md](scripting.md#create-wait-and-money) says.
 - **Local tools.** `make`, `view`, `inspect faces`, `mesh prepare-print`,
   `slicer`, `doctor`, `api`, `--workspace` (it confines the files a command
   saves, not the configuration directory) and the proxy variables
@@ -113,7 +121,7 @@ error (exit 2).
 | `--all-assets` | `meshy download <id> --all -o <dir>` |
 | `--page` | `--page-num` |
 | `-v`, `--verbose`, `--log-level` | `--debug` |
-| `--base-url-v1`, `--base-url-v2`, `--base-url-creative-lab` | `MESHY_BASE_URL_V2`; Creative Lab is reached beside it (`…/openapi/creative-lab/…` on the same host), so a separate Creative Lab host is not possible |
+| `--base-url-v1`, `--base-url-v2`, `--base-url-creative-lab` | `MESHY_BASE_URL_V2`; Creative Lab is reached beside it (`…/openapi/creative-lab/…` on the same host), so a separate Creative Lab host is not possible. A non-production base keeps its login in `credentials.v2.dev.json`, unless `MESHY_CREDENTIALS_PATH` names one file for every base |
 | `auth login --port`, `--device`, `--manual`, `--no-wait` | not needed: sign-in uses a device code (below) |
 | `auth status --offline` | not needed: `auth status` reads only, and never refreshes a login |
 | `download --resource`, `--task-id` | `meshy download <id>` |
@@ -122,7 +130,8 @@ error (exit 2).
 | `inspect faces --resource` | `--task-id` alone |
 | `doctor --check-slicers` | `meshy slicer detect` |
 | `animate create --post-process-operation`, `--post-process-fps` | `animations create --post-process <json>` |
-| `make --async`, `make --stop-after-first` | not needed: `make` runs one task |
+| `make --async` | not available: `make` waits for its task (`--timeout`, default 600 seconds). To submit and return, run the create `make` would run (`make --dry-run` names it and prints its request) without `--wait` |
+| `make --stop-after-first` | not needed: `make` runs one task |
 | `text-to-3d create --mode preview\|refine` | leave `--mode` out for one call; the API stops taking `mode` on 2027-03-15 |
 
 ## Signing in
@@ -142,9 +151,14 @@ revoke it in your Meshy account.
 0.8 calls API v1 (text-to-3d excepted). 1.0 calls v2 (and Creative Lab, which
 has no v2), so these follow:
 
-- **A create returns the task.** `result.task` is the new task (`PENDING`);
-  its id is `result.task.id` and `result.submission.task_id`.
-- **One task object.** `result.task` is the v2 task as the API sends it:
+- **A create returns the task.** `result.task` is the API's response as it
+  was sent: the new task, with the status the API gave it (usually `PENDING`;
+  a print analysis the API has already made for that model can come back
+  `SUCCEEDED`). A text-to-3d
+  create can still answer with only `{"result": "<id>"}`. Read the id from
+  `result.submission.task_id`, which every accepted create has.
+- **One task object.** A task the CLI reads (`tasks get`, `wait`) is the v2
+  task as the API sends it:
   `id`, `type`, `status`, `progress`, `input` (the request echoed) and
   `output`, which holds what used to sit at the top level under the same names
   (`output.model_urls`, `output.thumbnail_url`, `output.printability`, …).
@@ -154,9 +168,12 @@ has no v2), so these follow:
 - **Errors.** `error.code` keeps the CLI's names, so exit codes do not change;
   the API's own code (such as `parameter_invalid_value`) is in
   `error.details`.
-- **Fewer files by default.** Leaving out `--target-formats` gives a GLB only,
-  except on text-to-3d, which still makes every format but 3MF. Ask for
-  `--target-formats glb,fbx` (and so on) when you need more.
+- **Fewer files by default.** Leaving out `--target-formats` gives a GLB only
+  on image-to-3d, multi-image-to-3d, retexture, remesh, relief and print split
+  (which always returns a GLB, plus the formats you ask for). Text-to-3d still
+  makes every format but 3MF, `convert` needs `--target-formats`, and
+  multi-color print makes a 3MF. Ask for `--target-formats glb,fbx` (and so
+  on) when you need more.
 - **A textured model names its texture model.** `--texture-model` (`meshy-7`,
   `meshy-n1`, `meshy-6-lite`) is required for a textured image-to-3d,
   multi-image-to-3d, text-to-3d (one call) or retexture task.
@@ -170,9 +187,13 @@ has no v2), so these follow:
     `convert_format_only`: use `meshy resize create` and
     `meshy convert create`.
   - retexture: `--text-style-prompt` is `--texture-prompt`,
-    `--image-style-url` is `--texture-image-url`, `--enable-original-uv` is
-    `--uv-mode`, and `--ai-model` is `--texture-model`; `--alpha-thumbnail`
-    is gone, and v2 dropped `art_style` and `hd_texture`.
+    `--image-style-url` is `--texture-image-url`, and `--ai-model` is
+    `--texture-model`; `--alpha-thumbnail` is gone, and v2 dropped `art_style`
+    and `hd_texture`. `--enable-original-uv true` is `--uv-mode preserve`
+    (which fails when the model's UVs are too small to use) and `false` is
+    `--uv-mode regenerate`. Left out, 0.8 made new UVs; v2's default, `auto`,
+    keeps the model's UVs when they are usable: pass `--uv-mode regenerate`
+    for the old result.
   - rigging: `--texture-image-url` is gone.
   - text-to-image, image-to-image: `--remove-background` is
     `--background transparent|opaque` (default `transparent`).

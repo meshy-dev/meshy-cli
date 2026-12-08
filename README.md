@@ -93,8 +93,10 @@ does not have yet.
 stdout is the result and nothing else; progress and messages go to stderr.
 Whenever stdout is not a terminal, a command prints its result as one
 `meshy.cli/v2` envelope in JSON (`schema_version`, `command`, `ok`, `result`,
-`error`, `warnings`); a terminal gets a readable view of it. `--help`,
-`--version` and `tasks stream --format ndjson` print otherwise, as
+`error`, `warnings`); a terminal gets a readable view of it. Help (`--help`,
+`meshy help …`, a command group run alone such as `meshy auth`) and
+`--version` print plain text, and `tasks stream --format ndjson` prints a
+line per event, as
 [Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/refactor/docs/scripting.md)
 says. Say `--format json` and the shape never depends on how you are run:
 

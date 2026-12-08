@@ -73,7 +73,9 @@ are encrypted, and the key that opens them is kept by the OS: the Keychain on
 macOS, DPAPI on Windows, the Secret Service on a Linux desktop. Where none of
 those works (CI, containers, SSH), or with `MESHY_KEYRING=file`, it is a `0600`
 `master.key` file beside the credentials. A non-production `MESHY_BASE_URL_V2`
-uses `credentials.v2.dev.json`, so testing does not touch a production login.
+uses `credentials.v2.dev.json` instead, so testing does not touch a production
+login, unless `MESHY_CREDENTIALS_PATH` is set: the file it names is used for
+every API base, so give a test site a file of its own.
 
 **Host apps:** a host app that keeps the login itself passes it to each command
 in `DSH_MESHY_CREDENTIAL` (used as is, never refreshed or stored), with
@@ -334,7 +336,7 @@ and the balance (free).
 | `MESHY_REGION` | the stored login's site, else `global`; `cn` is the China site |
 | `MESHY_BASE_URL_V2` | `https://api.meshy.ai/openapi/v2` (`https://api.meshy.cn/openapi/v2` for `cn`) |
 | `MESHY_CONFIG_DIR` | `~/.config/meshy`: credentials, the operations journal, the update check |
-| `MESHY_CREDENTIALS_PATH` | `<MESHY_CONFIG_DIR>/credentials.v2.json` |
+| `MESHY_CREDENTIALS_PATH` | `<MESHY_CONFIG_DIR>/credentials.v2.json` (`credentials.v2.dev.json` for a non-production API base); when set, used for every API base |
 | `MESHY_KEYRING` | unset: the OS key store; `file` keeps the key in a `0600` file |
 | `MESHY_CLI_NO_BROWSER` | unset; any value: `auth login` and `view` never open a browser |
 | `MESHY_CONNECT_TIMEOUT_MS` | `10000` |

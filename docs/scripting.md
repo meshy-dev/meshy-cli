@@ -1,9 +1,9 @@
 # meshy-cli for scripts and agents
 
-The rule: **a terminal gets a readable view, everything else gets JSON.** An
-untyped `--format` is `pretty` when stdout is a terminal and `json` otherwise,
-so a pipe, a redirect, `$(...)`, CI and every agent subprocess read JSON
-without asking. Say it anyway (`--format json`) and the shape is yours however
+The rule: **a terminal gets a readable view of a result, everything else gets
+JSON.** An untyped `--format` is `pretty` when stdout is a terminal and `json`
+otherwise, so a pipe, a redirect, `$(...)`, CI and every agent subprocess read
+JSON without asking. Say it anyway (`--format json`) and the shape is yours however
 you are spawned. Progress and prose go to stderr; stdout is only the result.
 Never parse `pretty`: it is a view that drops fields.
 
@@ -12,7 +12,9 @@ Never parse `pretty`: it is a view that drops fields.
 In `json`, a command prints one envelope with six fixed keys on stdout;
 `pretty` is a view of it for a person, and `--format ndjson` prints it on one
 line (`tasks stream` prints each task event on a line of its own, and the
-outcome last). `--help` and `--version` print plain text.
+outcome last). Help prints plain text whatever `--format` says: `--help`,
+`meshy help …`, and a command group run alone (`meshy`, `meshy auth`), as
+does `--version`.
 
 ```json
 {
@@ -45,7 +47,11 @@ outcome last). `--help` and `--version` print plain text.
   `status`, `progress`, `input` and `output`, where the type's results live
   (`output.model_urls`, `output.thumbnail_url`, …). Its fields are in the
   [API reference](https://docs.meshy.ai/en/api/) and in
-  `meshy schema tasks get`.
+  `meshy schema tasks get`. A create's `result.task` is the API's response as
+  it came: its status is the API's (a print analysis can come back
+  `SUCCEEDED`), and a text-to-3d create can answer with only
+  `{"result": "<id>"}`. Take a created task's id from
+  `result.submission.task_id`.
 - A list is `{"data": [...], "has_more": ...}` in `result`; page on with
   `--page-num` while `has_more` is `true`.
 - `ok` says whether the CLI operation completed; `result.task.status` is the
@@ -117,7 +123,9 @@ when there is one; `error.hint` says the same for a person.
 - **`--operation-id <id>`** names the journal record. Running the same
   request with the same id returns the recorded outcome instead of creating
   again; a different request under that id is refused (`operation_conflict`,
-  exit 2). This is a local record, not a server-side idempotency key.
+  exit 2), and so is an id meshy-cli 0.8 recorded: `meshy operations show <id>`
+  says what happened to it. This is a local record, not a server-side
+  idempotency key.
 - **Once the API has accepted a task**, its id is in
   `result.submission.task_id` (of a create or `make`), whatever fails
   afterwards: a failure after the create never reads as "no task was
@@ -161,8 +169,12 @@ when there is one; `error.hint` says the same for a person.
 in `result.downloads`:
 
 - `state`: `completed`, `partial` (some files were saved before a failure),
-  `failed` (none was) or `not_ready` (the task has not succeeded, so has no
-  files yet).
+  `failed` (none was) or `not_ready` (only from `tasks get -o`, a read that
+  succeeds whatever the task's status: the task has not succeeded, so has no
+  files yet). `meshy download` (or a Creative Lab stage's `download`) of a
+  task still running exits 8 (`timed_out`) with an `error.recovery` that waits
+  for it, and of a task that `FAILED` or was `CANCELED`, exits 1
+  (`task_failed`); neither has `result.downloads`.
 - `files[]`: `{key, path, status, bytes, sha256}` per file; `key` is what
   `meshy download --asset` takes.
 - `skipped[]`: `{key, reason}` for the task's files that stayed on the server.
@@ -198,7 +210,7 @@ instead of downloading. Files are fetched without any Meshy credential.
 | 5 | `not_found` | `404` |
 | 6 | `rate_limit` | `429` |
 | 7 | `network` | the request or a download failed on the network |
-| 8 | `timed_out` | the wait or stream ran out of time; the task keeps running |
+| 8 | `timed_out` | the wait or stream ran out of time, or `download` found the task not finished; the task keeps running |
 | 9 | `credit` | not enough credits (`402`) |
 | 10 | `submission_unknown` | a create was sent, but whether it created a task is unknown |
 | 11 | `local_io` | a local file problem: a refused overwrite, a path outside `--workspace`, the journal |
