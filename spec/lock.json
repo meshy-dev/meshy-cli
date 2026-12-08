@@ -1,14 +1,7 @@
 {
-  "sha256": "67df0fdf2a38ffec9e08f597fbe403d223fb6fd86b439e6bc05cff71a74ed1ac",
+  "sha256": "80e79b782d3a68094bb611770a1f1de7444b13aa5bfa653c8ab7c172f73a5370",
   "sources": {
-    "contract": {
-      "sha256": "8d84959295f977a7b83281b53e1f51454dcd1e720f9153e94fde5fda78fef244",
-      "tag": "v0.232.0"
-    },
-    "docs": {
-      "commit": "3522c9b8f20c91bd6d617086afca6fb92cee35fb",
-      "sha256": "06f8025591d211b0a2f09ddb1743aeb04446ee2ea32f19fdf092a1eade2d2f8f"
-    }
+    "published": "https://docs.meshy.ai/api/v2/openapi.json"
   },
-  "version": "v0.232.0+3522c9b8f"
+  "version": "v0.275.0+39b815b54"
 }

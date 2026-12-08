@@ -395,7 +395,8 @@ func (r Request) layout(taskID string, assets []Asset) (*plan, []output.Warning,
 // pickOne is the file a file path asks for: the selected file in the
 // path's format; else the one alternate format in it (-o hero.fbx on a rig
 // saves the FBX); else the only selected file, when its format is unknown
-// or an image the path's format can be converted to.
+// or an image the path's format can be converted to. Without --asset or
+// --all, a file of the low-poly model is not picked.
 func (r Request) pickOne(taskID, out string, assets, selected []Asset, skipped []Skip) (Asset, error) {
 	ext := extOf(out)
 	if len(r.Keys) == 1 {
@@ -410,6 +411,7 @@ func (r Request) pickOne(taskID, out string, assets, selected []Asset, skipped [
 		return a, nil
 	}
 	if len(r.Keys) == 0 && !r.All {
+		selected = slices.DeleteFunc(slices.Clone(selected), lowPoly)
 		matches := func(a Asset) bool { return a.Format != "" && sameFormat(a.Format, ext) }
 		var direct []Asset
 		for _, a := range selected {

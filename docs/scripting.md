@@ -41,7 +41,7 @@ does `--version`.
   "meta": {
     "catalog": {
       "source": "remote",
-      "version": "2.0.0",
+      "version": "v0.275.0+39b815b54",
       "sha256": "…",
       "url": "https://docs.meshy.ai/api/v2/openapi.json"
     }
@@ -74,9 +74,10 @@ does `--version`.
 - `meta.catalog` names the API reference the run's commands and flags were
   built from: `source` is `remote`, the one the docs site publishes (`url`
   says where from), or `embedded`, the one this release was built with;
-  `version` is its `info.version` and `sha256` its digest. The commands can
-  gain flags, and new commands can appear, between two runs of the same
-  release ([API commands](usage.md#api-commands)): set
+  `version` is its `info.version` and `sha256` its digest; `url` is left out
+  for `embedded`. The commands can gain flags, and new commands can appear,
+  between two runs of the same release
+  ([Where the commands come from](usage.md#where-the-commands-come-from)): set
   `MESHY_CATALOG=embedded` when a script needs the same ones on every run.
 
 Errors are envelopes too:

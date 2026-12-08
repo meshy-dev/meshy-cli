@@ -65,8 +65,10 @@ const (
 var formatSuffixes = []string{"glb", "gltf", "fbx", "obj", "usdz", "stl", "3mf", "blend", "vox", "bvh", "png", "jpg", "jpeg", "webp"}
 
 // Assets lists the files of a task: every http(s) URL in its output, in
-// the order of their keys. Where a URL is decides its key, kind and file
-// name, so a field the CLI does not know yet is still listed, as a file.
+// the order of their keys, except those under a task_error, which link to
+// the documentation of an error. Where a URL is decides its key, kind and
+// file name, so a field the CLI does not know yet is still listed, as a
+// file.
 func Assets(task json.RawMessage) ([]Asset, error) {
 	var t struct {
 		Output json.RawMessage `json:"output"`
@@ -100,6 +102,9 @@ func Assets(task json.RawMessage) ([]Asset, error) {
 			}
 			slices.Sort(keys)
 			for _, k := range keys {
+				if k == "task_error" {
+					continue
+				}
 				walk(v[k], append(slices.Clone(at), k))
 			}
 		case []any:
@@ -136,6 +141,13 @@ func classify(at []string, u, motionFormat string) Asset {
 		// Named for real by nameTextures.
 		a.Kind, a.Format = KindTexture, "png"
 		a.Name = "texture_" + at[1] + "_" + safeName(last, "map") + ".png"
+	case at[0] == "low_poly" && len(at) == 3 && at[1] == "model_urls":
+		a.Kind, a.Name = KindModel, "model.low_poly."+safeName(last, "file")
+		if extOf(a.Name) == strings.ToLower(last) {
+			a.Format = strings.ToLower(last)
+		}
+	case a.Key == "low_poly.thumbnail_url":
+		a.Kind, a.Format, a.Name = KindThumbnail, "png", "thumbnail.low_poly.png"
 	case a.Key == "thumbnail_url":
 		a.Kind, a.Format, a.Name = KindThumbnail, "png", "thumbnail.png"
 	case a.Key == "alpha_thumbnail_url":
@@ -242,17 +254,21 @@ func linkOBJ(assets []Asset) {
 	assets[obj].Needs = needs
 }
 
+// lowPoly says whether a is a file of the low-poly model a 3D task made
+// besides its result (output.low_poly).
+func lowPoly(a Asset) bool { return strings.HasPrefix(a.Key, "low_poly.") }
+
 // selfContained are the model formats whose file carries its textures, or
 // has none to carry.
 var selfContained = map[string]bool{"glb": true, "usdz": true, "stl": true, "3mf": true, "vox": true}
 
 // DefaultSelection is what -o saves: every model format the task produced,
-// the primary preview, images, the depth map, motion and other results,
-// and the GLB of a rig or animation. It leaves on the server the walking
-// and running clips rigging adds, the FBX of a result that also came as
-// GLB, textures every saved model already carries, the model before
-// remeshing and the previews besides the primary one. A task with nothing
-// else keeps everything.
+// the low-poly model's included, the primary preview, images, the depth
+// map, motion and other results, and the GLB of a rig or animation. It
+// leaves on the server the walking and running clips rigging adds, the FBX
+// of a result that also came as GLB, textures every saved model already
+// carries, the model before remeshing and the previews besides the primary
+// one. A task with nothing else keeps everything.
 func DefaultSelection(assets []Asset) (selected []Asset, skipped []Skip) {
 	has := map[string]bool{}
 	for _, a := range assets {
@@ -260,7 +276,9 @@ func DefaultSelection(assets []Asset) (selected []Asset, skipped []Skip) {
 	}
 	var models []Asset
 	for _, a := range assets {
-		if a.Kind == KindModel && a.Key != "model_urls.pre_remeshed_glb" {
+		// The textures are the detailed model's: whether they are saved
+		// goes by its files alone.
+		if a.Kind == KindModel && a.Key != "model_urls.pre_remeshed_glb" && !lowPoly(a) {
 			models = append(models, a)
 		}
 	}
