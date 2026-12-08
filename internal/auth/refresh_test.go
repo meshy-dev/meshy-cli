@@ -449,10 +449,17 @@ func TestNoRefreshWhereTheFileCannotBeWritten(t *testing.T) {
 		"no lock can be taken, the token is still valid": {"locks", 6 * time.Minute, false},
 		"no lock can be taken, the token has expired":    {"locks", 16 * time.Minute, true},
 		"the lock, but not the file":                     {".", 16 * time.Minute, true},
+		// A directory a release before 1.0 wrote, with no lock directory.
+		"no lock directory, and none can be made": {".", 16 * time.Minute, true},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			fx := newOAuthFixture(t)
+			if name == "no lock directory, and none can be made" {
+				if err := os.RemoveAll(filepath.Join(filepath.Dir(fx.store.Path), "locks")); err != nil {
+					t.Fatal(err)
+				}
+			}
 			dir := filepath.Join(filepath.Dir(fx.store.Path), c.readOnly)
 			if err := os.Chmod(dir, 0o500); err != nil {
 				t.Fatal(err)
@@ -501,20 +508,60 @@ func TestNoRefreshWhereTheLockPathIsBroken(t *testing.T) {
 	}
 }
 
-// A refused write is a permission error or a read-only file system, as the
-// OS reports them under a path; nothing else is.
-func TestWriteRefused(t *testing.T) {
+// A read refused on the way to a refresh is not a write refused: the
+// credentials file becomes unreadable after the run read it, and the
+// re-read under the lock fails while the directory can still be written.
+// That stays local_io (exit 11), not a login to renew; no refresh is sent.
+func TestNoRefreshWhereTheReReadIsRefused(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes do not refuse reads on Windows")
+	}
+	fx := newOAuthFixture(t)
+	fx.clock.Advance(16 * time.Minute)
+	r := fx.resolver()
+	site, err := r.Site()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(fx.store.Path, 0o600) })
+	var once sync.Once
+	now := r.Now
+	r.Now = func() time.Time {
+		once.Do(func() {
+			if err := os.Chmod(fx.store.Path, 0o200); err != nil {
+				t.Error(err)
+			}
+		})
+		return now()
+	}
+	_, err = r.ResolveAt(t.Context(), site)
+	if refreshes, _, _, _, _ := fx.srv.Counts(); refreshes != 0 {
+		t.Errorf("%d refresh requests, want none", refreshes)
+	}
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok || e.Code != output.CodeLocalIO || !strings.Contains(e.Message, "reading the credentials file") {
+		t.Errorf("%v; want local_io from the re-read", err)
+	}
+}
+
+// A write the system refused is a permission error, a read-only file
+// system or, on Windows, a write-protected volume, as the OS reports them
+// under a path; nothing else is. The marked error reads as it did.
+func TestWriteFailedMarksARefusedWrite(t *testing.T) {
 	cases := map[error]bool{
-		syscall.EACCES:  true,
-		syscall.EPERM:   true,
-		syscall.EROFS:   true,
-		syscall.ENOTDIR: false,
-		errors.New("x"): false,
+		syscall.EACCES: true,
+		syscall.EPERM:  true,
+		syscall.EROFS:  true,
+		// ERROR_WRITE_PROTECT on Windows; ENODEV elsewhere.
+		syscall.Errno(19): runtime.GOOS == "windows",
+		syscall.ENOTDIR:   false,
+		errors.New("x"):   false,
 	}
 	for errno, want := range cases {
-		err := localIO(&fs.PathError{Op: "open", Path: "credentials.v2.json", Err: errno}, "writing")
-		if got := writeRefused(err.Err); got != want {
-			t.Errorf("writeRefused(%v) = %v, want %v", err, got, want)
+		err := &fs.PathError{Op: "open", Path: "credentials.v2.json", Err: errno}
+		got := writeFailed(err)
+		if errors.Is(got, errWriteRefused) != want || !errors.Is(got, errno) || got.Error() != err.Error() {
+			t.Errorf("writeFailed(%v) = %v, refused %v; want refused %v, the same error", err, got, errors.Is(got, errWriteRefused), want)
 		}
 	}
 }
