@@ -384,7 +384,7 @@ func Fetch(ctx context.Context, getenv func(string) string, rawURL string) ([]by
 		if err != nil {
 			return nil, err
 		}
-		if !isRedirect(resp.StatusCode) {
+		if !isRedirect(resp.StatusCode) || resp.Header.Get("Location") == "" {
 			defer resp.Body.Close()
 			return readSpec(resp, u)
 		}

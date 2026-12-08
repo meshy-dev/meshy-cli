@@ -245,6 +245,9 @@ func TestRefreshFailures(t *testing.T) {
 			w.Header().Set("Location", "https://mirror.example/%zz?token=SECRET-TOKEN")
 			w.WriteHeader(http.StatusFound)
 		}, true, "a Location that is not a URL"},
+		{"a redirect status without a Location", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusFound)
+		}, false, "HTTP 302"},
 		{"more than five redirects", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/again", http.StatusFound)
 		}, false, "more than 5 redirects"},

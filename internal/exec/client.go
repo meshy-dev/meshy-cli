@@ -188,6 +188,9 @@ func (x *Executor) send(ctx context.Context, cred credential.Credential, c Call)
 		req.Header.Set("Content-Type", "application/json")
 	}
 
+	if x.OnSend != nil {
+		x.OnSend()
+	}
 	start := time.Now()
 	resp, err := x.httpClient().Do(req)
 	if err != nil {

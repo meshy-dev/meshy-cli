@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 
 	"github.com/spf13/cobra"
 
@@ -96,6 +97,11 @@ type Invocation struct {
 	// unknownHelp is set when a group's help was asked with a subcommand it
 	// does not have, and nothing was printed so the run can try again.
 	unknownHelp bool
+	// calledAPI is set once a request of the run went to the API, and
+	// lookedUp once meshy schema listed or found commands: either one makes
+	// a due refresh of the spec cache start after the run.
+	calledAPI atomic.Bool
+	lookedUp  bool
 }
 
 // Catalog is the run's command catalog: built from the spec the docs site
@@ -242,7 +248,7 @@ func (inv *Invocation) finish(found *cobra.Command, err error) int {
 		code = inv.fail(found, err)
 	}
 	inv.noticeUpdate(found, err != nil)
-	inv.refreshLater(found)
+	inv.refreshLater()
 	return code
 }
 

@@ -46,6 +46,7 @@ var newExecutor = func(inv *Invocation) *exec.Executor {
 		return s.BaseURL, nil
 	}
 	x.Credentials = storedCredentials{inv.Auth(), site}
+	x.OnSend = func() { inv.calledAPI.Store(true) }
 	return x
 }
 

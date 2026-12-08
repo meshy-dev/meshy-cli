@@ -1927,10 +1927,10 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   (`catalog/<host>-<digest of the URL>.spec`: a header line with the URL,
   digest, `info.version` and fetch time, then the bytes as fetched),
   replaced whole. A run reads no network for it: a cache older than six
-  hours is refreshed by a detached child after a run that called the API
-  (as the update check is) or of `meshy schema`, where commands are looked
-  up; another local command or a dry run starts none. It is tried at most
-  every 15 minutes while it fails. A run that meets a command or flag
+  hours is refreshed by a detached child after a run that sent a request
+  to the API, or in which `meshy schema` listed or found commands; a run
+  that did neither (a local command, a dry run, a usage error) starts
+  none. It is tried at most every 15 minutes while it fails. A run that meets a command or flag
   its catalog lacks (an unknown command, a group's `--help` with one, an
   unknown flag of a generated command or a group, `meshy schema` of one)
   fetches once, for up to 5 seconds, and runs again on the new catalog
@@ -1946,9 +1946,9 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
 - The spec decides commands and flags, never where requests go: its
   `servers` are not read, only `/v2/` operations become commands, the URL
   and every redirect (followed by the CLI, at most five) must be https
-  without credentials, a query or a fragment, and no error names a
-  redirect it refused; a spec over 8 MiB is refused, and `$ref` expansion
-  is bounded.
+  without credentials, a query or a fragment; an error names a redirect it
+  refused only without those, and not at all when its `Location` does not
+  parse. A spec over 8 MiB is refused, and `$ref` expansion is bounded.
   A spec that lacks `tasks get`, `tasks list`, `tasks stream`,
   `balance get`, `text-to-3d create` or `image-to-3d create` is taken for
   a publish gone wrong and not used. `tasks stream` takes the parameters

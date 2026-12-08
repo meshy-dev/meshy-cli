@@ -424,9 +424,14 @@ func TestBackgroundRefresh(t *testing.T) {
 	t.Cleanup(func() { startCatalogRefresh = orig })
 	startCatalogRefresh = func(url string) error { started = append(started, url); return nil }
 
-	// Another local command or a dry run starts none.
+	// A run that neither sent a request to the API nor looked commands up
+	// in meshy schema starts none: a local command, a dry run, a usage
+	// error, doctor without --check-api.
 	runEnv(t, env, "operations", "list", "--format", "json")
 	runEnv(t, env, "remesh", "create", "--input-task-id", "x", "--dry-run", "--format", "json")
+	runEnv(t, env, "schema", "--format", "bogus")
+	runEnv(t, env, "balance", "get", "--format", "bogus")
+	runEnv(t, env, "doctor", "--format", "json")
 	if len(started) != 0 {
 		t.Fatalf("started %q", started)
 	}
@@ -458,6 +463,25 @@ func TestBackgroundRefresh(t *testing.T) {
 	runEnv(t, env, "balance", "get", "--format", "json")
 	if len(started) != 1 {
 		t.Fatalf("a pinned run started a refresh: %q", started)
+	}
+}
+
+// A hand-written command that sends a request to the API starts the
+// background refresh too: doctor --check-api reads the balance.
+func TestBackgroundRefreshAfterDoctorCheckAPI(t *testing.T) {
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"balance": 100}`)
+	})
+	s := newSpecServer(t, nextSpec(t))
+	env := catalogEnv(t, a, s)
+	var started []string
+	orig := startCatalogRefresh
+	t.Cleanup(func() { startCatalogRefresh = orig })
+	startCatalogRefresh = func(url string) error { started = append(started, url); return nil }
+	runEnv(t, env, "doctor", "--check-api", "--format", "json")
+	if !slices.Contains(a.requests(), "GET /openapi/v2/balance") || len(started) != 1 {
+		t.Fatalf("requests %q, started %q", a.requests(), started)
 	}
 }
 

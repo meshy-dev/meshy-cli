@@ -233,17 +233,14 @@ func (rc *runCatalog) fetchNow(ctx context.Context, log *slog.Logger) *runCatalo
 }
 
 // refreshLater starts the background refresh when the cache is due, after
-// a run of a command that called the API, as the update check does, or of
-// meshy schema, where a person or agent looks the commands up. Other local
-// commands and dry runs (doctor without --check-api, a refused login
-// among them) neither reach the network nor write to the configuration
-// directory for it.
-func (inv *Invocation) refreshLater(found *cobra.Command) {
+// a run that sent a request to the API (calledAPI, which the executor
+// sets) or in which meshy schema listed or found commands (lookedUp). A
+// run that did neither, such as a local command, a dry run, doctor
+// without --check-api, a refused login or a usage error, neither reaches
+// the network nor writes to the configuration directory for it.
+func (inv *Invocation) refreshLater() {
 	rc := inv.catalog
-	if rc == nil || rc.envErr != nil || !inv.started || found == nil || !live.Due(rc.opts) {
-		return
-	}
-	if sendsNothing(found) && inv.Command != "schema" {
+	if rc == nil || rc.envErr != nil || !(inv.calledAPI.Load() || inv.lookedUp) || !live.Due(rc.opts) {
 		return
 	}
 	// Marked before it starts, so the runs that follow do not start one

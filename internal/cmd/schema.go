@@ -40,6 +40,7 @@ func runSchema(_ context.Context, inv *Invocation, args []string) (any, []output
 		return nil, nil, err
 	}
 	if len(args) == 0 {
+		inv.lookedUp = true
 		return schemaList(cat), nil, nil
 	}
 	path := args
@@ -55,6 +56,7 @@ func runSchema(_ context.Context, inv *Invocation, args []string) (any, []output
 			Err:     errUnknownCommand,
 		}
 	}
+	inv.lookedUp = true
 	return schemaOf(c), nil, nil
 }
 
