@@ -226,10 +226,11 @@ func TestCreativeLabUnknownCreateNamesItsList(t *testing.T) {
 	if r.code != 10 {
 		t.Fatalf("exit %d\n%s", r.code, r.stdout)
 	}
-	if got := field(env, "error.recovery.command"); got != "meshy creative-lab figure prototype list" {
-		t.Errorf("recovery command %v", got)
+	list := "meshy creative-lab figure prototype list --base-url-v2 " + a.srv.URL + "/openapi/v2"
+	if got := field(env, "error.recovery.command"); got != list {
+		t.Errorf("recovery command %v, want %q", got, list)
 	}
-	if hint, _ := field(env, "error.hint").(string); !strings.Contains(hint, "`meshy creative-lab figure prototype list`") {
+	if hint, _ := field(env, "error.hint").(string); !strings.Contains(hint, "`"+list+"`") {
 		t.Errorf("hint %q", hint)
 	}
 }

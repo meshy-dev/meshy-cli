@@ -281,7 +281,7 @@ func writable(dir string) error {
 
 func siteSource(from string) string {
 	switch from {
-	case auth.BaseURLEnv, auth.RegionEnv, auth.HostRegionEnv:
+	case auth.BaseURLFlag, auth.BaseURLEnv, auth.RegionEnv, auth.HostRegionEnv:
 		return "from " + from
 	case "profile":
 		return "the region of the stored login in use"

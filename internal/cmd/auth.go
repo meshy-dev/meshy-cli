@@ -47,8 +47,9 @@ func (inv *Invocation) site() func() (*auth.Site, error) {
 // credential of the same read of the credentials file, and Auth is the
 // resolver that read it. A run without a run catalog (tests) reads its
 // site on first use, as site does. executeCatalog chose the site for the
-// --profile the flags parse (parsedProfile); a run whose flags parsed
-// another one fails rather than send to a site its catalog is not for.
+// --profile and --base-url-v2 the flags parse (parsedSiteFlags); a run
+// whose flags parsed others fails rather than send to a site its catalog is
+// not for.
 func (inv *Invocation) adoptSite() error {
 	rc := inv.catalog
 	if rc == nil || rc.resolver == nil {
@@ -56,6 +57,10 @@ func (inv *Invocation) adoptSite() error {
 	}
 	if inv.Globals.Profile != rc.profile {
 		return output.Errorf(output.CodeUsage, "--profile reads as %q, but the run's site was chosen for %q; give it as --profile=<name>", inv.Globals.Profile, rc.profile)
+	}
+	if inv.Globals.BaseURL != rc.baseURL {
+		// Neither value is echoed: a base may carry a password or token.
+		return output.Errorf(output.CodeUsage, "--%s reads otherwise than the run's site was chosen for; give it as --%s=<url>", flagBaseURL, flagBaseURL)
 	}
 	r := rc.resolver
 	r.APIKeyFile = inv.Globals.APIKeyFile
@@ -70,14 +75,21 @@ func (inv *Invocation) adoptSite() error {
 // "" before the run resolved a credential, or when it did not come from a
 // stored profile.
 func (inv *Invocation) storedProfile() (string, auth.Kind) {
-	if inv.runSite == nil {
-		return "", ""
-	}
-	s, err := inv.runSite()
+	s, err := inv.runSiteOf()
 	if err != nil {
 		return "", ""
 	}
 	return s.Profile(), s.Kind()
+}
+
+// runSiteOf is the run's site once something of the run read it, else an
+// error: what the run printed must describe the site it used, not one read
+// now.
+func (inv *Invocation) runSiteOf() (*auth.Site, error) {
+	if inv.runSite == nil {
+		return nil, errors.New("the run read no site")
+	}
+	return inv.runSite()
 }
 
 // configureResolver adjusts the resolver of a run; tests replace it.
@@ -88,7 +100,7 @@ func newAuthCommand() *cobra.Command {
 		Use:   "auth",
 		Short: "Manage stored credentials (login, status, logout)",
 		Long: "Manage the logins stored in the credentials file (~/.config/meshy/credentials.v2.json,\n" +
-			"credentials.v2.dev.json for a non-production MESHY_BASE_URL_V2). The 0.8 releases\n" +
+			"credentials.v2.dev.json for a non-production MESHY_BASE_URL_V2 or --base-url-v2). The 0.8 releases\n" +
 			"read and write the same file, so a login made by either works for both. To use one\n" +
 			"OAuth login from both at the same time, use 0.8.8 or later: earlier 0.8 releases refresh\n" +
 			"it on every command, and 0.8.0 sends its refresh outside the lock both share, which can\n" +

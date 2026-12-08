@@ -614,7 +614,7 @@ func TestAPIUnknownPostKeepsTheCredential(t *testing.T) {
 	keyFile := filepath.Join(t.TempDir(), "meshy.env")
 	os.WriteFile(keyFile, []byte("MESHY_API_KEY=msy_test_key\n"), 0o600)
 	r := runEnv(t, env, "api", "POST", "/v2/remesh", "--data", "{}", "--api-key-file", keyFile, "--format", "json")
-	if got, _ := field(r.envelope(t), "error.recovery.command").(string); r.code != 10 || !strings.HasPrefix(got, "meshy tasks list --api-key-file ") {
+	if got, _ := field(r.envelope(t), "error.recovery.command").(string); r.code != 10 || !strings.HasPrefix(got, "meshy tasks list --base-url-v2 "+env["MESHY_BASE_URL_V2"]+" --api-key-file ") {
 		t.Errorf("exit %d, recovery %q", r.code, got)
 	}
 	if hint, _ := field(r.envelope(t), "error.hint").(string); strings.Contains(hint, "MESHY_API_KEY") {

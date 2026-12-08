@@ -30,6 +30,11 @@ const (
 	HostSubjectEnv    = "DSH_MESHY_SUBJECT"
 )
 
+// BaseURLFlag is the global flag that names the v2 API base in place of
+// BaseURLEnv, which it overrides: a command the CLI prints carries it, since
+// a variable set for one command does not reach the shell that runs it.
+const BaseURLFlag = "--base-url-v2"
+
 // LoginHint is how to get a stored credential.
 const LoginHint = "Run: meshy auth login  (or export MESHY_API_KEY)"
 
@@ -102,6 +107,9 @@ type Resolver struct {
 	Profile string
 	// APIKeyFile is --api-key-file.
 	APIKeyFile string
+	// BaseURLArg is --base-url-v2: the v2 API base, as BaseURLEnv names
+	// it, which it overrides.
+	BaseURLArg string
 	Keyring    *Keyring
 	// HTTPClient sends the OAuth requests (login, refresh, revocation);
 	// nil is a client that follows no redirect and goes through the proxy
@@ -164,8 +172,9 @@ func (r *Resolver) hostCredential() string {
 type Site struct {
 	// BaseURL is the v2 API base.
 	BaseURL string
-	// From says what chose it: BaseURLEnv, RegionEnv, HostRegionEnv,
-	// "profile" (the region of the stored login in use) or "default".
+	// From says what chose it: BaseURLFlag, BaseURLEnv, RegionEnv,
+	// HostRegionEnv, "profile" (the region of the stored login in use) or
+	// "default".
 	From string
 	// read is set when choosing the base read the production credentials
 	// file: file is what it held (nil when nothing) and readErr why it
@@ -207,15 +216,15 @@ func (s *Site) Kind() Kind {
 	return s.pin.Kind
 }
 
-// Site chooses the v2 API base of a run: MESHY_BASE_URL_V2 when set, else
-// the site of MESHY_REGION, else of a host credential's region, else of the
-// profile in use in the production file (the one --profile names, or the
-// active one), else global.
+// Site chooses the v2 API base of a run: --base-url-v2 or MESHY_BASE_URL_V2
+// when set, else the site of MESHY_REGION, else of a host credential's
+// region, else of the profile in use in the production file (the one
+// --profile names, or the active one), else global.
 func (r *Resolver) Site() (*Site, error) {
-	if explicit, err := r.explicitBaseURL(); err != nil {
+	if explicit, from, err := r.explicitBaseURL(); err != nil {
 		return nil, err
 	} else if explicit != "" {
-		return &Site{BaseURL: explicit, From: BaseURLEnv}, nil
+		return &Site{BaseURL: explicit, From: from}, nil
 	}
 	if raw := strings.TrimSpace(r.Getenv(RegionEnv)); raw != "" {
 		region, err := ParseRegion(raw, RegionEnv)
@@ -259,29 +268,36 @@ func (r *Resolver) BaseURL() (string, error) {
 }
 
 // BaseURLIn is the v2 API base for a region named outright (auth login
-// --region): MESHY_BASE_URL_V2 when set, else the region's base.
+// --region): --base-url-v2 or MESHY_BASE_URL_V2 when set, else the region's
+// base.
 func (r *Resolver) BaseURLIn(region Region) (string, error) {
-	if explicit, err := r.explicitBaseURL(); explicit != "" || err != nil {
+	if explicit, _, err := r.explicitBaseURL(); explicit != "" || err != nil {
 		return explicit, err
 	}
 	return RegionBaseURL(region), nil
 }
 
-// explicitBaseURL is MESHY_BASE_URL_V2 without trailing slashes, or "" when
-// it is unset. A value that is not an http(s) URL is a usage error, not a
-// fall-back to the default: the base selects the credentials file, and a
-// typo must not land on the production login.
-func (r *Resolver) explicitBaseURL() (string, error) {
-	raw := strings.TrimSpace(r.Getenv(BaseURLEnv))
+// explicitBaseURL is the API base --base-url-v2 names, else
+// MESHY_BASE_URL_V2, without trailing slashes, and which of the two it came
+// from; "" when neither is set. A value that is not an http(s) URL is a
+// usage error, not a fall-back to the default: the base selects the
+// credentials file, and a typo must not land on the production login.
+func (r *Resolver) explicitBaseURL() (base, from string, err error) {
+	raw, from := strings.TrimSpace(r.BaseURLArg), BaseURLFlag
 	if raw == "" {
-		return "", nil
+		raw, from = strings.TrimSpace(r.Getenv(BaseURLEnv)), BaseURLEnv
+	}
+	if raw == "" {
+		return "", "", nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	// A bare ? or # leaves RawQuery and Fragment empty, and a path joined to
+	// the base would land after it.
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || strings.ContainsAny(raw, "?#") {
 		// The value itself is not echoed: it may carry a password or token.
-		return "", output.Errorf(output.CodeUsage, "%s must be an http(s) URL such as https://api.meshy.ai/openapi/v2, without credentials, a query or a fragment", BaseURLEnv)
+		return "", "", output.Errorf(output.CodeUsage, "%s must be an http(s) URL such as https://api.meshy.ai/openapi/v2, without credentials, a query or a fragment", from)
 	}
-	return strings.TrimRight(raw, "/"), nil
+	return strings.TrimRight(raw, "/"), from, nil
 }
 
 // RegionOf is the region a stored login on baseURL belongs to: cn for the
@@ -554,10 +570,10 @@ func (r *Resolver) loginGone(f *File, siteBase, name string, p *Profile, sameAcc
 }
 
 // nextSite is the API base another run takes with the stored profile p, as
-// Site chooses it: MESHY_BASE_URL_V2 or MESHY_REGION when set (they hold
-// for this run too), else the region p is stored for.
+// Site chooses it: --base-url-v2, MESHY_BASE_URL_V2 or MESHY_REGION when
+// set (they hold for this run too), else the region p is stored for.
 func (r *Resolver) nextSite(p *Profile) string {
-	if explicit, err := r.explicitBaseURL(); explicit != "" || err != nil {
+	if explicit, _, err := r.explicitBaseURL(); explicit != "" || err != nil {
 		return explicit
 	}
 	if raw := strings.TrimSpace(r.Getenv(RegionEnv)); raw != "" {

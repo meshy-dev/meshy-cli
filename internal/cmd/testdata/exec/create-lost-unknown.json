@@ -18,9 +18,9 @@
     "recovery": {
       "action": "reconcile",
       "automatic": false,
-      "command": "meshy tasks list"
+      "command": "meshy tasks list --base-url-v2 http://api.test/openapi/v2"
     },
-    "hint": "This request was sent with the API key in MESHY_API_KEY, which no flag carries: run the commands here with the same MESHY_API_KEY set, or the list shows another account's tasks. Look for a task created around 2026-11-30T12:00:00.000Z in `meshy tasks list`, which lists the newest first, 10 to a page: page on with --page-num 2, 3, … until the tasks are older than that. If it is there, `meshy operations resolve op-create-lost-unknown --task-id <task-id>` binds it (a replay of this --operation-id returns it). A miss right away does not prove the request created nothing: the server may still be finishing it. Release the id with `meshy operations resolve op-create-lost-unknown --not-created` only if, several minutes after it was sent, a fresh look paged back the same way still shows no such task. While you cannot tell, leave the operation as it is and do not create again."
+    "hint": "This request was sent with the API key in MESHY_API_KEY, which no flag carries: run the commands here with the same MESHY_API_KEY set, or the list shows another account's tasks. Look for a task created around 2026-11-30T12:00:00.000Z in `meshy tasks list --base-url-v2 http://api.test/openapi/v2`, which lists the newest first, 10 to a page: page on with --page-num 2, 3, … until the tasks are older than that. If it is there, `meshy operations resolve op-create-lost-unknown --task-id <task-id>` binds it (a replay of this --operation-id returns it). A miss right away does not prove the request created nothing: the server may still be finishing it. Release the id with `meshy operations resolve op-create-lost-unknown --not-created` only if, several minutes after it was sent, a fresh look paged back the same way still shows no such task. While you cannot tell, leave the operation as it is and do not create again."
   },
   "warnings": [],
   "meta": {

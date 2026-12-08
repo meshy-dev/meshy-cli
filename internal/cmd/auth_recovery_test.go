@@ -298,10 +298,11 @@ func TestALoginReplacedBeforeACreateIsSent(t *testing.T) {
 // another profile became active; another account cannot (the task is the
 // first account's), so the hint says to wait signed in as it.
 func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
-	// Also the active profile when the run took it: another may be active
-	// by the time the command runs.
-	wait := "meshy tasks wait " + taskID + " --profile work"
 	const baseMark = "<base>" // the run's API base, known once the server is up
+	// The run's API base, which MESHY_BASE_URL_V2 chose; the profile also
+	// when it was the active one: another may be active by the time the
+	// command runs.
+	wait := "meshy tasks wait " + taskID + " --base-url-v2 " + baseMark + " --profile work"
 	sameWait := recoveryOf{exit: 3, hint: "Run: " + wait + "  (running the create again could create another task)", action: "wait", command: wait}
 	// The run's profile no longer holds the login: the hint says what reads
 	// the task (that account, on the run's site, under a profile of its own,
@@ -309,7 +310,7 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 	// standing for it.
 	belongs := "Task " + taskID + " belongs to the account this command started with, on " + baseMark +
 		", and profile 'work' no longer holds that login. To wait for it, sign that account in on that site, under a profile of its own, " +
-		"with the kind of credential this command used (a sign-in through the browser), then run: meshy tasks wait " + taskID + " --profile <name>"
+		"with the kind of credential this command used (a sign-in through the browser), then run: meshy tasks wait " + taskID + " --base-url-v2 " + baseMark + " --profile <name>"
 	cases := map[string]struct {
 		was, user string // the user id of the run's login and of the new one
 		// otherActive also makes another profile active; active runs
@@ -349,6 +350,7 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 			r, env := e.run(t, args...)
 			want := c.want
 			want.hint = strings.ReplaceAll(want.hint, baseMark, e["MESHY_BASE_URL_V2"])
+			want.command = strings.ReplaceAll(want.command, baseMark, e["MESHY_BASE_URL_V2"])
 			checkRecovery(t, r, env, want)
 			// Only an outcome that waits as the same account carries a
 			// command to run as it is, in the message as anywhere else.
@@ -362,7 +364,7 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 			// The commands that read the task on, only where they run as
 			// the account that created it.
 			withNext := c.want.action == "wait"
-			if (field(env, "result.next") != nil) != withNext || (withNext && field(env, "result.next.wait") != c.want.command) {
+			if (field(env, "result.next") != nil) != withNext || (withNext && field(env, "result.next.wait") != want.command) {
 				t.Errorf("result.next %v, want it only with the wait recovery", field(env, "result.next"))
 			}
 			if strings.Contains(r.stderr, "Run the command again") {
@@ -379,7 +381,6 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 // task is retryable: running the create again could create another task, so
 // the way on is waiting for it.
 func TestCreateWaitRefreshRateLimitedAfterTheCreate(t *testing.T) {
-	wait := "meshy tasks wait " + taskID + " --profile work"
 	var e authEnv
 	var origin string
 	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
@@ -410,6 +411,7 @@ func TestCreateWaitRefreshRateLimitedAfterTheCreate(t *testing.T) {
 	e["MESHY_BASE_URL_V2"] = origin + "/openapi/v2"
 	oauthLogin(t.Context(), t, e, "work", "login-1", "user-1")
 	r, env := e.run(t, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait", "--profile", "work")
+	wait := "meshy tasks wait " + taskID + " --base-url-v2 " + e["MESHY_BASE_URL_V2"] + " --profile work"
 	checkRecovery(t, r, env, recoveryOf{exit: output.ExitRateLimit,
 		hint: "Run: " + wait + "  (running the create again could create another task)", action: "wait", command: wait})
 	if field(env, "result.task_id") != taskID || field(env, "result.next.wait") != wait {
@@ -435,7 +437,6 @@ func TestCreateWaitWhoseRefreshLeftThePre08File(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("only macOS lets a user keep a file from being deleted in a directory they can write (chflags uchg)")
 	}
-	wait := "meshy tasks wait " + taskID + " --profile work"
 	var e authEnv
 	var origin, legacy string
 	plain := func(access string, expires time.Time) string {
@@ -483,6 +484,7 @@ func TestCreateWaitWhoseRefreshLeftThePre08File(t *testing.T) {
 		}
 	})
 	r, env := e.run(t, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait", "--profile", "work")
+	wait := "meshy tasks wait " + taskID + " --base-url-v2 " + e["MESHY_BASE_URL_V2"] + " --profile work"
 	want := "Delete " + legacy + " by hand: it may still hold the login in plain text, and the CLI no longer reads it once " +
 		filepath.Join(dir, "credentials.v2.dev.json") + " exists."
 	if hint, _ := field(env, "error.hint").(string); r.code != output.ExitLocalIO || field(env, "error.code") != "local_io" || hint != want {

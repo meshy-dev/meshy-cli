@@ -611,7 +611,7 @@ func TestRawFlag(t *testing.T) {
 		{[]string{"api", "GET", "/v2/x", "--", "--profile", "x"}, ""},
 		{[]string{"--profiles", "x"}, ""},
 	} {
-		if got := rawFlag(tc.args, "profile"); got != tc.want {
+		if got, _ := rawFlag(tc.args, "profile"); got != tc.want {
 			t.Errorf("rawFlag(%q) = %q, want %q", tc.args, got, tc.want)
 		}
 	}
@@ -1124,6 +1124,13 @@ func TestOneSitePerRun(t *testing.T) {
 	if url, spec := sent(t, r); r.code != 0 || !strings.HasPrefix(url, "https://api.meshy.cn/") || spec != live.CNURL {
 		t.Fatalf("exit %d, request %q, spec %q\n%s", r.code, url, spec, r.stdout)
 	}
+
+	// --prompt's value is "--base-url-v2": the raw arguments take
+	// "--texture-model" for the base, the parsed flags the China site.
+	r = runEnv(t, ts.env, "--base-url-v2=https://api.meshy.cn/openapi/v2", "text-to-3d", "create", "--prompt", "--base-url-v2", "--texture-model", "meshy-7", "--dry-run", "--format", "json")
+	if url, spec := sent(t, r); r.code != 0 || !strings.HasPrefix(url, "https://api.meshy.cn/") || spec != live.CNURL {
+		t.Fatalf("--base-url-v2: exit %d, request %q, spec %q\n%s", r.code, url, spec, r.stdout)
+	}
 }
 
 // The parsed --profile chooses the site before anything uses it: the fetch
@@ -1212,17 +1219,21 @@ func TestDoctorUsesTheRunsSite(t *testing.T) {
 }
 
 // A run takes the site its catalog was chosen for, and refuses to run on
-// it with flags that parsed another --profile.
+// it with flags that parsed another --profile or --base-url-v2.
 func TestARunAdoptsItsSite(t *testing.T) {
 	env := map[string]string{"MESHY_CONFIG_DIR": t.TempDir()}
 	getenv := func(k string) string { return env[k] }
-	rc := loadRunCatalogFor(Options{Getenv: getenv}, "work", true)
+	rc := loadRunCatalogFor(Options{Getenv: getenv}, siteFlags{profile: "work"}, true)
 	inv := &Invocation{Getenv: getenv, Log: newLogger(io.Discard, slog.LevelWarn), catalog: rc}
 	inv.Globals.Profile = "home"
 	if err := inv.adoptSite(); err == nil || output.Classify(err).Code != output.CodeUsage {
 		t.Fatalf("another profile: %v", err)
 	}
-	inv.Globals.Profile = "work"
+	inv.Globals.Profile, inv.Globals.BaseURL = "work", "https://api.meshy.cn/openapi/v2"
+	if err := inv.adoptSite(); err == nil || output.Classify(err).Code != output.CodeUsage {
+		t.Fatalf("another --base-url-v2: %v", err)
+	}
+	inv.Globals.BaseURL = ""
 	if err := inv.adoptSite(); err != nil || inv.Auth() != rc.resolver {
 		t.Fatalf("its profile: %v", err)
 	}

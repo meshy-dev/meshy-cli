@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -101,9 +102,15 @@ func withheldFrom(inv *Invocation, x *exec.Executor, id, rerun string, e *output
 		command, login := signInAgain(inv, x, c.Profile)
 		signIn += " with " + login
 		e.Recovery.Command = command
-		// The variable chose the site that answered; the login and the save
-		// go there only while it stays.
-		if strings.TrimSpace(inv.Getenv(auth.BaseURLEnv)) != "" {
+		switch s, err := inv.runSiteOf(); {
+		case err == nil && s.From == auth.BaseURLFlag && command == "":
+			// --base-url-v2 chose the site that answered. The login does not
+			// carry it, and without the variable set to that site it would
+			// sign in elsewhere (the production file, under the same name).
+			signIn = "With " + auth.BaseURLEnv + " set to " + s.BaseURL + ", sign in again with " + login
+		case strings.TrimSpace(inv.Getenv(auth.BaseURLEnv)) != "":
+			// The variable chose the site that answered; the login and the
+			// save go there only while it stays.
 			keep = auth.BaseURLEnv + " as it is and " + keep
 		}
 	case string(auth.SourceHost):
@@ -201,14 +208,25 @@ func nextWith(inv *Invocation, src *taskSource, id string, save *saveFiles) *nex
 	return n
 }
 
-// credentialFlags are the flags that chose this run's credential, for a
-// command it prints to be run again: --profile with the stored profile the
-// run's credentials come from, also when that was the active one, which
-// another run takes only while it stays active (a login made meanwhile can
-// make another account's profile active); and --api-key-file. Call it once
-// the run has resolved its credential.
+// credentialFlags are the flags that chose this run's site and credential,
+// for a command it prints to be run again: --base-url-v2 with the run's API
+// base when MESHY_BASE_URL_V2, MESHY_REGION or that flag chose it, since a
+// variable set for one command does not reach the shell that runs the
+// printed one (the region of a stored login comes with --profile, and the
+// default needs nothing); --profile with the stored profile the run's
+// credentials come from, also when that was the active one, which another
+// run takes only while it stays active (a login made meanwhile can make
+// another account's profile active); and --api-key-file. --profile comes
+// after --base-url-v2 (loginChangedHint replaces it). Call it once the run
+// has resolved its credential.
 func credentialFlags(inv *Invocation) []string {
 	var flags []string
+	if s, err := inv.runSiteOf(); err == nil {
+		switch s.From {
+		case auth.BaseURLFlag, auth.BaseURLEnv, auth.RegionEnv:
+			flags = append(flags, auth.BaseURLFlag, baseWord(s.BaseURL))
+		}
+	}
 	stored, _ := inv.storedProfile()
 	if p := cmp.Or(inv.Globals.Profile, stored); p != "" {
 		flags = append(flags, "--profile", files.ShellWord(p))
@@ -217,6 +235,37 @@ func credentialFlags(inv *Invocation) []string {
 		flags = append(flags, "--api-key-file", files.ShellWord(absPath(inv.Globals.APIKeyFile)))
 	}
 	return flags
+}
+
+// plainWindowsBase is an API base that cmd and PowerShell both read as it
+// is: letters, digits, _ . / : ~ - %, and the brackets of an IPv6 host. A %
+// stays as typed at a cmd prompt unless it and the next one name a variable
+// that is set.
+var plainWindowsBase = regexp.MustCompile(`^[A-Za-z0-9_./:~%\[\]-]+$`)
+
+// cmdVariable is a % pair around a variable every cmd prompt sets, which cmd
+// reads as its value inside double quotes too: %CD%81, an escape of a base,
+// would become the current directory and 81.
+var cmdVariable = regexp.MustCompile(`(?i)%(cd|date|time|random|errorlevel|cmdextversion|cmdcmdline|highestnumanodenumber)(:[^%]*)?%`)
+
+// baseWord is base as a printed command carries it: as files.ShellWord
+// writes it, except on Windows, where the PowerShell quotes ShellWord adds
+// would reach the CLI from cmd as part of the value. There a base
+// plainWindowsBase matches stays bare, and one with & ' ( ) , ; or the like
+// goes in double quotes, which cmd and PowerShell both keep it whole in and
+// the CLI's argument parser takes off. A base with a $ or a backtick, which
+// PowerShell expands in double quotes, with a " or \, which end or escape
+// them, with one PowerShell takes for a " (“ ” „), or with a cmdVariable
+// keeps the PowerShell quotes: no quoting carries it in both.
+func baseWord(base string) string {
+	switch {
+	case filepath.Separator != '\\' || cmdVariable.MatchString(base):
+	case plainWindowsBase.MatchString(base):
+		return base
+	case !strings.ContainsAny(base, "$`\"\\\u201c\u201d\u201e"):
+		return `"` + base + `"`
+	}
+	return files.ShellWord(base)
 }
 
 // reconcileCommand is the list a create of src whose outcome is unknown is
