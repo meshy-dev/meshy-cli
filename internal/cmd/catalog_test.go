@@ -611,7 +611,7 @@ func TestRawFlag(t *testing.T) {
 		{[]string{"api", "GET", "/v2/x", "--", "--profile", "x"}, ""},
 		{[]string{"--profiles", "x"}, ""},
 	} {
-		if got := rawFlag(tc.args, "profile"); got != tc.want {
+		if got, _ := rawFlag(tc.args, "profile"); got != tc.want {
 			t.Errorf("rawFlag(%q) = %q, want %q", tc.args, got, tc.want)
 		}
 	}

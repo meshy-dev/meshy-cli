@@ -71,15 +71,22 @@ type runSite struct {
 }
 
 // siteFlags are the global flags that choose a run's site: --profile,
-// through the region of its login, and --base-url-v2.
-type siteFlags struct{ profile, baseURL string }
+// through the region of its login, and --base-url-v2. baseURLSet is set
+// when the arguments give --base-url-v2, with or without a value.
+type siteFlags struct {
+	profile, baseURL string
+	baseURLSet       bool
+}
 
 // loadRunCatalog chooses the run's catalog from the spec cache of the
 // run's site, without the network. The site is read for --profile and
 // --base-url-v2 as the raw arguments give them; a run whose parsed flags
 // differ is run again on a catalog loaded for those (loadRunCatalogFor).
 func loadRunCatalog(o Options) *runCatalog {
-	return loadRunCatalogFor(o, siteFlags{rawFlag(o.Args, "profile"), rawFlag(o.Args, flagBaseURL)}, false)
+	f := siteFlags{}
+	f.profile, _ = rawFlag(o.Args, "profile")
+	f.baseURL, f.baseURLSet = rawFlag(o.Args, flagBaseURL)
+	return loadRunCatalogFor(o, f, false)
 }
 
 func loadRunCatalogFor(o Options, flags siteFlags, reread bool) *runCatalog {
@@ -96,10 +103,18 @@ func loadRunCatalogFor(o Options, flags siteFlags, reread bool) *runCatalog {
 		opts.Dir = dir
 	}
 	opts.URL, opts.URLErr = live.URL(o.Getenv, rc.siteErr == nil && auth.RegionOf(rc.site.BaseURL) == auth.RegionCN)
-	if flags.baseURL != "" && rc.siteErr != nil {
+	if flags.baseURLSet {
 		// A --base-url-v2 the run refuses names no site: no site's spec is
-		// fetched or cached for it, and the command fails on it (RunE).
-		opts.URL, opts.URLErr = "", rc.siteErr
+		// fetched or cached for it, and the command fails on it (RunE). An
+		// empty or missing value reads as unset to the resolver, so it is
+		// refused here.
+		err := rc.siteErr
+		if strings.TrimSpace(flags.baseURL) == "" {
+			err = emptyBaseURL()
+		}
+		if err != nil {
+			opts.URL, opts.URLErr = "", err
+		}
 	}
 	rc.opts = opts
 	rc.res = live.Load(opts)
@@ -133,7 +148,9 @@ func parsedSiteFlags(cat *catalog.Catalog, args []string) siteFlags {
 	}
 	c.LocalFlags().VisitAll(add)
 	c.InheritedFlags().VisitAll(add)
-	_ = fs.Parse(args)
+	var missing *pflag.ValueRequiredError
+	err := fs.Parse(args)
+	flags.baseURLSet = fs.Changed(flagBaseURL) || errors.As(err, &missing) && missing.GetFlag().Name == flagBaseURL
 	return flags
 }
 
@@ -158,9 +175,10 @@ func readRunSite(getenv func(string) string, flags siteFlags, reread bool) runSi
 }
 
 // rawFlag is the last value of a global string flag in the raw arguments,
-// up to "--": --name value or --name=value.
-func rawFlag(args []string, name string) string {
-	var v string
+// up to "--": --name value or --name=value. set reports whether one is
+// there; a --name that ends the arguments, without a value, is left to the
+// parsed flags (parsedSiteFlags).
+func rawFlag(args []string, name string) (v string, set bool) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -169,14 +187,14 @@ func rawFlag(args []string, name string) string {
 		if rest, ok := strings.CutPrefix(a, "--"+name); ok {
 			switch {
 			case strings.HasPrefix(rest, "="):
-				v = rest[1:]
+				v, set = rest[1:], true
 			case rest == "" && i+1 < len(args):
-				v = args[i+1]
+				v, set = args[i+1], true
 				i++
 			}
 		}
 	}
-	return v
+	return v, set
 }
 
 func (rc *runCatalog) catalog() *catalog.Catalog { return rc.res.Catalog }

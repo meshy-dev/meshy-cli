@@ -29,6 +29,11 @@ const rootName = "meshy"
 // flagBaseURL is the global flag of the v2 API base (auth.BaseURLFlag).
 const flagBaseURL = "base-url-v2"
 
+// emptyBaseURL is the error of a --base-url-v2 with an empty value.
+func emptyBaseURL() error {
+	return output.Errorf(output.CodeUsage, "--%s is empty; give the v2 API base, such as https://api.meshy.ai/openapi/v2, or leave it out", flagBaseURL)
+}
+
 // Globals are the flags every command accepts, at any position.
 type Globals struct {
 	// Profile names the stored credential profile to use; empty means the
@@ -151,7 +156,7 @@ func RunE(action Action) func(*cobra.Command, []string) error {
 		}
 		if c.Flags().Changed(flagBaseURL) && strings.TrimSpace(inv.Globals.BaseURL) == "" {
 			// Read as unset, it would send to production instead.
-			return output.Errorf(output.CodeUsage, "--%s is empty; give the v2 API base, such as https://api.meshy.ai/openapi/v2, or leave it out", flagBaseURL)
+			return emptyBaseURL()
 		}
 		if err := inv.adoptSite(); err != nil {
 			return err

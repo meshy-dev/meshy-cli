@@ -238,16 +238,26 @@ func credentialFlags(inv *Invocation) []string {
 }
 
 // plainWindowsBase is an API base that cmd and PowerShell both read as it
-// is: files.ShellWord's plain Windows word, and the brackets of an IPv6 host.
-var plainWindowsBase = regexp.MustCompile(`^[A-Za-z0-9_./:\[\]-]+$`)
+// is: letters, digits, _ . / : ~ - %, and the brackets of an IPv6 host. A %
+// stays as typed at a cmd prompt unless it and the next one name a variable
+// that is set.
+var plainWindowsBase = regexp.MustCompile(`^[A-Za-z0-9_./:~%\[\]-]+$`)
 
 // baseWord is base as a printed command carries it: as files.ShellWord
-// writes it, except on Windows for a base plainWindowsBase matches, which
-// stays bare. The PowerShell quotes ShellWord adds there would reach the CLI
-// from cmd as part of the value.
+// writes it, except on Windows, where the PowerShell quotes ShellWord adds
+// would reach the CLI from cmd as part of the value. There a base
+// plainWindowsBase matches stays bare, and one with & ' ( ) , ; or the like
+// goes in double quotes, which cmd and PowerShell both keep it whole in and
+// the CLI's argument parser takes off. Only a base with a $ or a backtick,
+// which PowerShell expands in double quotes, or with a " or \, which end or
+// escape them, keeps the PowerShell quotes: no quoting carries it in both.
 func baseWord(base string) string {
-	if filepath.Separator == '\\' && plainWindowsBase.MatchString(base) {
+	switch {
+	case filepath.Separator != '\\':
+	case plainWindowsBase.MatchString(base):
 		return base
+	case !strings.ContainsAny(base, "$`\"\\"):
+		return `"` + base + `"`
 	}
 	return files.ShellWord(base)
 }

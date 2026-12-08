@@ -161,8 +161,10 @@ when there is one; `error.hint` says the same for a person.
   `--base-url-v2`) chose the API base, they also name it with `--base-url-v2`,
   so they read the task on its own site from a shell where that variable is
   not set; without it they could read another site, whose 404 reads as "no
-  such task". A base the stored login's region chose comes back with
-  `--profile`, and a host app's region with the host's credential. The other
+  such task". On Windows they run in cmd and PowerShell alike, unless the
+  base has a `$`, a backtick, a `"` or a `\`: then PowerShell. A base the
+  stored login's region chose comes back with `--profile`, and a host app's
+  region with the host's credential. The other
   fields depend on where the command stopped, and
   may be missing or `null`. `result.next`, for one, is there only while the
   task may still be running, and not even then when the stored login was

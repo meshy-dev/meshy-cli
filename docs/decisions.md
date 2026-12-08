@@ -2099,10 +2099,11 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   from the docs site, a task's files from the links in the task). It is
   checked as the variable is, a bare `?` or `#` included, and the errors of
   that check, of an empty flag and of a run whose parsed flags differ name
-  the flag, not the value. Given empty it is a usage error: read as unset,
-  it would send to production. Given a value it refuses, a command fails on
-  it before it runs (help and `--version` still print), and no site's spec
-  is fetched or cached for it. The
+  the flag, not the value. Given empty, blank or without a value it is a
+  usage error: read as unset, it would send to production. Given any value
+  it refuses, a command fails on it before it runs (help and `--version`
+  still print), and no site's spec is fetched or cached for it, not even
+  for a command, flag or help the catalog lacks. The
   run reads its site before the flags are parsed (D-103), so the flag is read
   from the raw arguments with `--profile`, and the run is read again when
   the parsed flags differ.
@@ -2110,9 +2111,12 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   `--base-url-v2` with the run's base when `MESHY_BASE_URL_V2`,
   `MESHY_REGION` or the flag chose it, before `--profile`, which the hint of
   a replaced login takes off the end. On Windows a base of letters, digits,
-  `.`, `/`, `:`, `-`, `_` and the brackets of an IPv6 host is printed bare,
-  which cmd and PowerShell both read as it is; any other base gets the
-  PowerShell quotes `files.ShellWord` gives a path. A base the stored login's region chose
+  `.`, `/`, `:`, `~`, `-`, `_`, `%` and the brackets of an IPv6 host is
+  printed bare, and any other in double quotes: cmd and PowerShell both
+  hand either to the CLI as it is. A base with a `$` or a backtick, which
+  PowerShell expands inside double quotes, or with a `"` or `\`, gets the
+  PowerShell quotes `files.ShellWord` gives a path, and its commands run
+  in PowerShell only: no quoting carries it in both. A base the stored login's region chose
   comes back with `--profile`; the default needs nothing; a host app hands
   its region (`DSH_MESHY_REGION`) with its credential on every call, and
   outside the host that credential is gone too. Those print as before.
@@ -2144,6 +2148,7 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   command without `MESHY_BASE_URL_V2`, and
   `TestPrintedCommandsKeepTheSiteAVariableChose` checks which sites are named
   and that the printed command reads the task on its site, without the
-  variable that chose it. On Windows, `TestAPrintedIPv6BaseRunsInCmdAndPowerShell`
-  runs one through cmd and PowerShell. `TestABadBaseURLFlagFetchesNoSpec` and
+  variable that chose it. On Windows, `TestAPrintedBaseRunsInCmdAndPowerShell`
+  runs one through cmd and PowerShell, for an IPv6 host, an encoded path
+  and a path with `&` and `'`. `TestABadBaseURLFlagFetchesNoSpec` and
   `TestOneSitePerRun` cover a refused flag and the second read of the site.

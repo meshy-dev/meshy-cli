@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"io"
 	"maps"
 	"net/http"
@@ -297,17 +298,40 @@ func TestABadBaseURLFlagSendsNothing(t *testing.T) {
 	}
 }
 
-// A bad --base-url-v2 chooses no site's catalog: the commands that read or
-// refresh the catalog fail on it as the others do, and nothing fetches a
-// spec, which would be another site's, or caches one.
+// A bad --base-url-v2, an empty or missing value included, chooses no
+// site's catalog: the commands that read or refresh the catalog fail on it
+// as the others do, and nothing fetches a spec, which would be another
+// site's, or caches one, not even for an unknown command, flag or help.
 func TestABadBaseURLFlagFetchesNoSpec(t *testing.T) {
 	s := newSpecServer(t, specJSON(t, specDoc(t)))
 	env := newAuthEnv(t)
 	env[live.URLEnv] = s.srv.URL + "/api/v2/openapi.json"
-	for _, args := range [][]string{{"catalog", "refresh"}, {"catalog", "status"}, {"schema"}, {"no-such-command"}} {
-		r, out := env.run(t, append(args, "--base-url-v2=ftp://api.staging.test/openapi/v2")...)
-		if r.code != 2 || field(out, "error.code") != "usage" {
-			t.Errorf("%v: exit %d, error %v; want 2 and a usage error", args, r.code, field(out, "error"))
+	const bad = "--base-url-v2=ftp://api.staging.test/openapi/v2"
+	for name, c := range map[string]struct {
+		args []string
+		code int
+	}{
+		"catalog refresh":                 {[]string{"catalog", "refresh", bad}, 2},
+		"catalog status":                  {[]string{"catalog", "status", bad}, 2},
+		"schema":                          {[]string{"schema", bad}, 2},
+		"an unknown command":              {[]string{"no-such-command", bad}, 2},
+		"an unknown command, empty":       {[]string{"no-such-command", "--base-url-v2="}, 2},
+		"an unknown command, blank":       {[]string{"no-such-command", "--base-url-v2", "  "}, 2},
+		"an unknown flag, empty":          {[]string{"text-to-3d", "create", "--no-such-flag", "--base-url-v2="}, 2},
+		"an unknown flag, no value":       {[]string{"text-to-3d", "create", "--no-such-flag", "--base-url-v2"}, 2},
+		"an unknown subcommand's help":    {[]string{"text-to-3d", "no-such", "--help", "--base-url-v2="}, 0},
+		"an unknown command, value later": {[]string{"--base-url-v2", "", "no-such-command"}, 2},
+	} {
+		// The format goes first: a --base-url-v2 at the end has no value.
+		var out bytes.Buffer
+		r := run{code: Execute(t.Context(), Options{
+			Args:   append([]string{"--format", "json"}, c.args...),
+			Stdout: &out,
+			Stderr: io.Discard,
+			Getenv: func(k string) string { return env[k] },
+		}), stdout: out.String()}
+		if r.code != c.code || c.code != 0 && field(r.envelope(t), "error.code") != "usage" {
+			t.Errorf("%s: exit %d; want %d and a usage error\n%s", name, r.code, c.code, r.stdout)
 		}
 	}
 	if n := s.hits.Load(); n != 0 {
