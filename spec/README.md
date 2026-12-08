@@ -36,7 +36,8 @@ curl -fsSL https://docs.meshy.ai/api/v2/openapi.json -o spec/openapi.v2.json &&
 ```
 
 Each step runs only when the one before it worked. After a failed download,
-`git checkout spec/` puts the committed copy back.
+`git restore --source=HEAD --staged --worktree spec/openapi.v2.json spec/lock.json`
+puts the committed copy back.
 
 `go generate` refuses the spec when a create has no `billing` in
 `overlay/cli.yaml`: add one for each new create, with a hint taken from the
