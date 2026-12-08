@@ -48,6 +48,14 @@ or for `MESHY_API_KEY`.
 `--api-key-file` (only `MESHY_API_KEY` is read from it; nothing is run).
 Creative Lab takes an API key only.
 
+**Scopes:** a browser login asks for the OAuth scopes the API commands need,
+as the reference of the site it signs in on lists them (the CLI's copy, else
+the one this release was built with). The API refuses a command whose scope
+the login lacks (`scope_not_granted`): run `meshy catalog refresh`, so the
+copy has that command, then log in again. Should the list
+grow past the 512 characters the sign-in server keeps, the login asks for the
+scopes of the built-in commands and warns which it left out.
+
 **Which credential is used:** the first that is set of `MESHY_API_KEY`,
 `--api-key-file`, a host app's credential (`DSH_MESHY_CREDENTIAL`) and the
 stored profile (`--profile`, else the active one). The variable comes first on
@@ -183,27 +191,47 @@ know yet are still sent: the API decides. A create sends only the flags you
 give, so the API's defaults apply to the rest; `--dry-run` prints the request
 and sends nothing.
 
+### Where the commands come from
+
 The commands and their flags come from the API reference the docs site
 publishes (`https://docs.meshy.ai/api/v2/openapi.json`, or `docs.meshy.cn` on
 the China site), so a flag or command the API added works without upgrading
-the CLI. The CLI keeps a copy under the configuration directory. Without a
-copy, or once it is six hours old, a command that sent a request to the API,
-or `meshy schema`, fetches one in the background, without delaying that
-command. A command, or a flag of an API command, that the copy lacks makes
-the CLI fetch the reference once (for up to 5 seconds, and not within a
-minute of the last fetch) before it says it does not know it. Give such a
-new flag a value that starts with `-` as `--flag=value`: until the copy has
-the flag, the CLI cannot tell that it takes one. When the
-reference cannot be fetched, the CLI uses its copy, and without one the
-reference this release was built with. The hand-written
-commands (`make`, `doctor`, Creative Lab, waiting and downloads) and what the
-CLI adds to the reference (billing, local files) come with a release.
-`meshy catalog status` says which reference the commands come from, when it
-was fetched and what differs from the built-in commands;
-`meshy catalog refresh` fetches it now. `MESHY_CATALOG=embedded` keeps to the
-built-in reference, for a script or an agent that must see the same commands
-on every run; every envelope names the reference its run used under
-`meta.catalog`.
+the CLI. The reference decides commands and flags only: requests still go to
+the CLI's API base. The hand-written commands (`make`, `doctor`, Creative Lab,
+waiting and downloads) and what the CLI adds to the reference (billing, hints,
+local files) come with a release.
+
+- **The copy:** the CLI keeps the reference it last fetched under
+  `<MESHY_CONFIG_DIR>/catalog/`, one per address. Without a copy, or once it
+  is six hours old, a command that sent a request to the API, or
+  `meshy schema`, fetches one in the background, without delaying that
+  command. A background fetch is not started within 15 minutes of the last
+  one that started or ended, so an offline machine is not asked on every run;
+  runs that end at the same moment may still each start one.
+- **Something new:** a command, or a flag of an API command, that the copy
+  lacks makes the CLI fetch the reference once (for up to 5 seconds, and not
+  within a minute of the last fetch that ended) before it says it does not
+  know it. Give
+  such a new flag a value that starts with `-` as `--flag=value`: until the
+  copy has the flag, the CLI cannot tell that it takes one.
+- **Fallback:** a reference that cannot be fetched, or is not usable (over
+  8 MiB, or one the CLI cannot build its commands from), leaves the copy as it
+  was; without a usable copy the CLI uses the reference this release was built
+  with. An operation of a newer reference that the CLI cannot build keeps its
+  built-in command, or is left out when it is new.
+- **`meshy catalog status`** says which reference the commands come from
+  (`remote`, or `embedded` and why), where it is fetched from and kept, when a
+  fetch was last tried and how it went, whether one is due, the commands that
+  differ from the built-in ones and what the build left out. It reads no
+  network. **`meshy catalog refresh`** fetches the reference now, for up to 30
+  seconds.
+- **`MESHY_CATALOG=embedded`** keeps to the reference this release was built
+  with, for a script or an agent that must see the same commands on every run;
+  any other value is a usage error. **`MESHY_SPEC_URL`** fetches the reference
+  from another https address, without credentials, a query or a fragment
+  (redirects are followed only to such addresses). Every envelope names the
+  reference its run used under `meta.catalog`
+  ([scripting.md](scripting.md#the-envelope)).
 
 ### Create, wait and read
 
@@ -365,7 +393,7 @@ and the balance (free).
 | `MESHY_READ_TIMEOUT_MS` | `120000`, for a whole request, the response body included |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | unset; when set, every request goes through the proxy, as 0.8 does, and this machine (`localhost`, `127.0.0.0/8`, `::1`) is always reached directly |
 | `MESHY_CATALOG` | unset: the API commands follow the reference the docs site publishes; `embedded` keeps to the one this release was built with |
-| `MESHY_SPEC_URL` | `https://docs.meshy.ai/api/v2/openapi.json` (`https://docs.meshy.cn/api/v2/openapi.json` for `cn`); an https URL |
+| `MESHY_SPEC_URL` | `https://docs.meshy.ai/api/v2/openapi.json` (`https://docs.meshy.cn/api/v2/openapi.json` for `cn`); an https URL without credentials, a query or a fragment |
 | `MESHY_CLI_NO_UPDATE_NOTIFIER` | unset; any value turns the update check off |
 | `DSH_MESHY_CREDENTIAL`, `DSH_MESHY_REGION`, `DSH_MESHY_SUBJECT` | set by a host app (see Log in) |
 
