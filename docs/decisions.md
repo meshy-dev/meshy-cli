@@ -2173,3 +2173,19 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
 - A link under a `task_error` (`output.low_poly.task_error.doc_url` when the
   low-poly model failed) is the error's documentation, not a file of the
   task, and is not listed.
+
+## D-106 The Go CLI's stream takes an event up to 16 MiB
+
+- D-018's 1 MiB bound on one Server-Sent Event is too small for the Go CLI:
+  every stream event is the whole task, whose `input` echoes the create
+  request, and a model-edit selection of 500,000 face indices of a
+  4,000,000-face model is up to 4,000,000 bytes. With 1 MiB, `tasks stream`
+  stopped with a protocol error once a selection passed roughly 130,000 faces
+  (seven-digit indices) to 150,000 (six-digit ones); `tasks wait` and
+  `create --wait` poll and were not affected.
+- The bound is 16 MiB, the one a JSON response gets, so the stream reads any
+  task `tasks get` reads. It stays finite, so a broken stream still cannot
+  grow memory without end.
+- The parser resumes its search for a line ending where the last read left
+  it, so a long event costs time in proportion to its size rather than to its
+  size squared over the read size.
