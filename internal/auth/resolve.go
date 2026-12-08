@@ -291,7 +291,9 @@ func (r *Resolver) explicitBaseURL() (base, from string, err error) {
 		return "", "", nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	// A bare ? or # leaves RawQuery and Fragment empty, and a path joined to
+	// the base would land after it.
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || strings.ContainsAny(raw, "?#") {
 		// The value itself is not echoed: it may carry a password or token.
 		return "", "", output.Errorf(output.CodeUsage, "%s must be an http(s) URL such as https://api.meshy.ai/openapi/v2, without credentials, a query or a fragment", from)
 	}

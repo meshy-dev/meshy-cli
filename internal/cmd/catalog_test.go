@@ -1031,6 +1031,13 @@ func TestOneSitePerRun(t *testing.T) {
 	if url, spec := sent(t, r); r.code != 0 || !strings.HasPrefix(url, "https://api.meshy.cn/") || spec != live.CNURL {
 		t.Fatalf("exit %d, request %q, spec %q\n%s", r.code, url, spec, r.stdout)
 	}
+
+	// --prompt's value is "--base-url-v2": the raw arguments take
+	// "--texture-model" for the base, the parsed flags the China site.
+	r = runEnv(t, ts.env, "--base-url-v2=https://api.meshy.cn/openapi/v2", "text-to-3d", "create", "--prompt", "--base-url-v2", "--texture-model", "meshy-7", "--dry-run", "--format", "json")
+	if url, spec := sent(t, r); r.code != 0 || !strings.HasPrefix(url, "https://api.meshy.cn/") || spec != live.CNURL {
+		t.Fatalf("--base-url-v2: exit %d, request %q, spec %q\n%s", r.code, url, spec, r.stdout)
+	}
 }
 
 // The parsed --profile chooses the site before anything uses it: the fetch

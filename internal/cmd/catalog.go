@@ -96,6 +96,11 @@ func loadRunCatalogFor(o Options, flags siteFlags, reread bool) *runCatalog {
 		opts.Dir = dir
 	}
 	opts.URL, opts.URLErr = live.URL(o.Getenv, rc.siteErr == nil && auth.RegionOf(rc.site.BaseURL) == auth.RegionCN)
+	if flags.baseURL != "" && rc.siteErr != nil {
+		// A --base-url-v2 the run refuses names no site: no site's spec is
+		// fetched or cached for it, and the command fails on it (RunE).
+		opts.URL, opts.URLErr = "", rc.siteErr
+	}
 	rc.opts = opts
 	rc.res = live.Load(opts)
 	return rc

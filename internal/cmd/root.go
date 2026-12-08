@@ -156,6 +156,13 @@ func RunE(action Action) func(*cobra.Command, []string) error {
 		if err := inv.adoptSite(); err != nil {
 			return err
 		}
+		if c.Flags().Changed(flagBaseURL) {
+			// Like any flag value it cannot take: a command that does not send
+			// to the API, such as catalog status, fails on it too.
+			if _, err := inv.site()(); err != nil {
+				return err
+			}
+		}
 		inv.Log.Debug("run", "command", inv.Command, "version", version.Version,
 			"user_agent", version.UserAgent(), "format", string(format))
 		if inv.catalog != nil {

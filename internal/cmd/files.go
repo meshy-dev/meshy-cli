@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -223,7 +224,7 @@ func credentialFlags(inv *Invocation) []string {
 	if s, err := inv.runSiteOf(); err == nil {
 		switch s.From {
 		case auth.BaseURLFlag, auth.BaseURLEnv, auth.RegionEnv:
-			flags = append(flags, auth.BaseURLFlag, files.ShellWord(s.BaseURL))
+			flags = append(flags, auth.BaseURLFlag, baseWord(s.BaseURL))
 		}
 	}
 	stored, _ := inv.storedProfile()
@@ -234,6 +235,21 @@ func credentialFlags(inv *Invocation) []string {
 		flags = append(flags, "--api-key-file", files.ShellWord(absPath(inv.Globals.APIKeyFile)))
 	}
 	return flags
+}
+
+// plainWindowsBase is an API base that cmd and PowerShell both read as it
+// is: files.ShellWord's plain Windows word, and the brackets of an IPv6 host.
+var plainWindowsBase = regexp.MustCompile(`^[A-Za-z0-9_./:\[\]-]+$`)
+
+// baseWord is base as a printed command carries it: as files.ShellWord
+// writes it, except on Windows for a base plainWindowsBase matches, which
+// stays bare. The PowerShell quotes ShellWord adds there would reach the CLI
+// from cmd as part of the value.
+func baseWord(base string) string {
+	if filepath.Separator == '\\' && plainWindowsBase.MatchString(base) {
+		return base
+	}
+	return files.ShellWord(base)
 }
 
 // reconcileCommand is the list a create of src whose outcome is unknown is

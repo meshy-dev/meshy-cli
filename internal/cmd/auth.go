@@ -26,7 +26,6 @@ import (
 func (inv *Invocation) Auth() *auth.Resolver {
 	if inv.auth == nil {
 		inv.auth = auth.NewResolver(inv.Getenv, inv.Globals.Profile, inv.Globals.APIKeyFile)
-		inv.auth.BaseURLArg = inv.Globals.BaseURL
 		inv.auth.Keyring.Log = inv.Log
 		configureResolver(inv.auth)
 	}

@@ -4,12 +4,14 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/meshy-dev/meshy-cli/internal/auth"
+	"github.com/meshy-dev/meshy-cli/internal/catalog/live"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
 )
 
@@ -277,6 +279,8 @@ func TestABadBaseURLFlagSendsNothing(t *testing.T) {
 		"empty":        "--base-url-v2=",
 		"not http(s)":  "--base-url-v2=ftp://api.staging.test/openapi/v2",
 		"a credential": "--base-url-v2=https://user:secret@api.staging.test/openapi/v2",
+		"a bare ?":     "--base-url-v2=https://api.staging.test/openapi/v2?",
+		"a bare #":     "--base-url-v2=https://api.staging.test/openapi/v2#",
 		"spaces only":  "--base-url-v2=  ",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -290,6 +294,27 @@ func TestABadBaseURLFlagSendsNothing(t *testing.T) {
 				t.Errorf("exit %d, error %q; want 2 and a message about --base-url-v2 alone", r.code, msg)
 			}
 		})
+	}
+}
+
+// A bad --base-url-v2 chooses no site's catalog: the commands that read or
+// refresh the catalog fail on it as the others do, and nothing fetches a
+// spec, which would be another site's, or caches one.
+func TestABadBaseURLFlagFetchesNoSpec(t *testing.T) {
+	s := newSpecServer(t, specJSON(t, specDoc(t)))
+	env := newAuthEnv(t)
+	env[live.URLEnv] = s.srv.URL + "/api/v2/openapi.json"
+	for _, args := range [][]string{{"catalog", "refresh"}, {"catalog", "status"}, {"schema"}, {"no-such-command"}} {
+		r, out := env.run(t, append(args, "--base-url-v2=ftp://api.staging.test/openapi/v2")...)
+		if r.code != 2 || field(out, "error.code") != "usage" {
+			t.Errorf("%v: exit %d, error %v; want 2 and a usage error", args, r.code, field(out, "error"))
+		}
+	}
+	if n := s.hits.Load(); n != 0 {
+		t.Errorf("the docs site got %d requests, want none", n)
+	}
+	if specs, _ := filepath.Glob(filepath.Join(env["MESHY_CONFIG_DIR"], "catalog", "*")); len(specs) != 0 {
+		t.Errorf("cached %v", specs)
 	}
 }
 
