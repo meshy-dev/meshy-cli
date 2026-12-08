@@ -163,9 +163,12 @@ when there is one; `error.hint` says the same for a person.
   `--base-url-v2`) chose the API base, they also name it with `--base-url-v2`,
   so they read the task on its own site from a shell where that variable is
   not set; without it they could read another site, whose 404 reads as "no
-  such task". On Windows they run in cmd and PowerShell alike, unless the
-  base has a `$`, a backtick, a straight or typographic `"`, a `\` or a `%`
-  pair cmd reads as a variable (`%CD%`): then PowerShell. A base the stored
+  such task". On Windows they run in cmd and PowerShell alike, unless a path
+  or name in them needs quotes (an `-o` path with a space, say), which they
+  quote for PowerShell, or the base has a `$`, a backtick, a straight or
+  typographic `"`, a `\` or a `%` pair cmd reads as a variable (`%CD%`): then
+  PowerShell. The pretty format shows a failure's recovery command as its
+  hint (`hint: Run: …`) when it has no other. A base the stored
   login's region chose comes back with `--profile`, and a host app's region
   with the host's credential. The other
   fields depend on where the command stopped, and

@@ -107,10 +107,12 @@ Creative Lab keeps its commands (`meshy creative-lab <product> prototype|build
 create|get|list|wait|download|delete`) and still takes an API key only. It is
 not part of API v2, so `meshy tasks` does not read its tasks.
 
-A downloaded OBJ still comes with its MTL and textures, but they are saved
-under the names the server gives them and the MTL is not rewritten.
-`result.downloads.material_links`, `result.downloads.files[].relinked` and the
-`material_reference_unresolved` warning are gone.
+A downloaded OBJ still comes with its MTL and textures, and the MTL is not
+rewritten: a texture is saved under the name the server gives it when that is
+a plain image file name no other texture has (otherwise under a name of the
+CLI's own, which the MTL may not use). `result.downloads.material_links`,
+`result.downloads.files[].relinked` and the `material_reference_unresolved`
+warning are gone.
 
 ## Flags
 
