@@ -580,14 +580,16 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 		// that pick it up, so that nobody creates it again. A recovery
 		// that runs the same command again (a login of the same account
 		// replaced it meanwhile, the credentials lock) could create it
-		// again: it waits for it instead. A login that may be another
+		// again: it waits for it instead. So does a login of the same
+		// account on the same site whose profile is no longer the active
+		// one: wait names that profile. A login that may be another
 		// account's, or on another site, cannot wait for it: the task is
 		// the first account's, on the first site.
 		wait := waitCommand(inv, src, id, save)
 		next := nextWith(inv, src, id, save)
 		e := output.Classify(err)
 		switch {
-		case rerunsCreate(e):
+		case rerunsCreate(e) || errors.Is(err, auth.ErrSameAccountLogin):
 			waitInstead(e, wait)
 		case errors.Is(err, auth.ErrLoginChanged):
 			// The login changed, and another run may not be the account

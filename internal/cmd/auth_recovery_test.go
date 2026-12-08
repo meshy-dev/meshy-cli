@@ -294,8 +294,9 @@ func TestALoginReplacedBeforeACreateIsSent(t *testing.T) {
 
 // A login replaced under the same profile after create --wait created its
 // task: nothing says to run the create again, which could create another
-// task. The same account waits for the task; another account cannot (the
-// task is the first account's), so the hint says to wait signed in as it.
+// task. The same account waits for the task with that profile, also when
+// another profile became active; another account cannot (the task is the
+// first account's), so the hint says to wait signed in as it.
 func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 	// Also the active profile when the run took it: another may be active
 	// by the time the command runs.
@@ -312,7 +313,7 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 	cases := map[string]struct {
 		was, user string // the user id of the run's login and of the new one
 		// otherActive also makes another profile active; active runs
-		// without --profile, so a wait would take the active profile.
+		// without --profile, which the wait names all the same.
 		otherActive, active bool
 		want                recoveryOf
 	}{
@@ -320,8 +321,7 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 		"by a login of another account":    {"user-1", "user-2", false, false, recoveryOf{exit: 3, hint: belongs}},
 		"by a login of an unknown account": {"", "", false, false, recoveryOf{exit: 3, hint: belongs}},
 		"by a login of the same account, with another profile made active, under --profile": {"user-1", "user-1", true, false, sameWait},
-		"by a login of the same account, with another profile made active": {"user-1", "user-1", true, true, recoveryOf{exit: 3,
-			hint: belongs}},
+		"by a login of the same account, with another profile made active":                  {"user-1", "user-1", true, true, sameWait},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
