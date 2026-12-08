@@ -431,7 +431,8 @@ func TestIssuerBase(t *testing.T) {
 
 // Where the credentials file cannot be written (a sandbox), no refresh is
 // sent: its result could not be stored. The access token is used while it
-// is valid; after that the error says where the login can be refreshed.
+// is valid; after that the error is an auth one (exit 3, as for any login
+// that has to be renewed) and says where the login can be refreshed.
 // The lock has a directory of its own, so a writable lock proves nothing.
 func TestNoRefreshWhereTheFileCannotBeWritten(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -466,8 +467,8 @@ func TestNoRefreshWhereTheFileCannotBeWritten(t *testing.T) {
 				return
 			}
 			e, ok := errors.AsType[*output.Error](err)
-			if !ok || e.Code != output.CodeLocalIO || !strings.Contains(e.Hint, filepath.Dir(fx.store.Path)) {
-				t.Errorf("%v; want local_io naming the directory to refresh from", err)
+			if !ok || e.Code != output.CodeAuth || !strings.Contains(e.Hint, filepath.Dir(fx.store.Path)) {
+				t.Errorf("%v; want auth naming the directory to refresh from", err)
 			}
 		})
 	}
