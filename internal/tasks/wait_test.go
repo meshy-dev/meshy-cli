@@ -25,6 +25,9 @@ type step struct {
 	// readTimeout: no answer, and the fetch gives up after this long with
 	// a network error, unless its context ends first.
 	readTimeout time.Duration
+	// slow: the answer comes after this long even when the context ended
+	// first, as a response read in full before its timer fired does.
+	slow time.Duration
 }
 
 // call is what one request looked like: when it started (since the wait
@@ -61,6 +64,7 @@ func (s *fakeServer) fetch(ctx context.Context) ([]byte, time.Duration, error) {
 			return nil, 0, &output.Error{Code: output.CodeNetwork, Message: "no response within " + st.readTimeout.String()}
 		}
 	}
+	time.Sleep(st.slow)
 	if st.err != nil {
 		return nil, st.hint, st.err
 	}
@@ -250,6 +254,37 @@ func TestWaitRequestCutByTheDeadlineIsATimeout(t *testing.T) {
 				}
 				if got := time.Since(s.start); got != 30*time.Second {
 					t.Errorf("returned after %v, want 30s", got)
+				}
+			})
+		})
+	}
+}
+
+// The request's timer can fire late, so an answer may be read in full at
+// or after the deadline. It is a timeout all the same: never a late
+// success, and never a late failure in place of the timeout. The result
+// keeps the last task read in time.
+func TestWaitAnswerAtOrAfterTheDeadlineIsATimeout(t *testing.T) {
+	cases := map[string]step{
+		"SUCCEEDED after the deadline": {status: "SUCCEEDED", slow: 15 * time.Second},
+		"SUCCEEDED at the deadline":    {status: "SUCCEEDED", slow: 10 * time.Second},
+		"404 after the deadline":       {err: httpError(404), slow: 15 * time.Second},
+		"404 at the deadline":          {err: httpError(404), slow: 10 * time.Second},
+	}
+	for name, late := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// Read at 0s, again at 20s; the budget ends at 30s.
+				s := newFake(step{status: "IN_PROGRESS", hint: 20 * time.Second}, late)
+				var seen []string
+				res, err := Wait(t.Context(), s.fetch, WaitOptions{Timeout: 30 * time.Second, OnTask: func(task *Task) {
+					seen = append(seen, task.Status)
+				}})
+				if err != nil {
+					t.Fatalf("Wait = %v, want a timeout result", err)
+				}
+				if !res.TimedOut || res.Task == nil || res.Task.Status != "IN_PROGRESS" || res.Polls != 1 || !slices.Equal(seen, []string{"IN_PROGRESS"}) {
+					t.Errorf("result = %+v, tasks seen %v; want a timeout with the task read at 0s", res, seen)
 				}
 			})
 		})
