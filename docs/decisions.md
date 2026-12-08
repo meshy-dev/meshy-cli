@@ -2100,8 +2100,9 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   checked as the variable is, a bare `?` or `#` included, and the errors of
   that check, of an empty flag and of a run whose parsed flags differ name
   the flag, not the value. Given empty it is a usage error: read as unset,
-  it would send to production. Given a value it refuses, every command fails
-  on it before it runs, and no site's spec is fetched or cached for it. The
+  it would send to production. Given a value it refuses, a command fails on
+  it before it runs (help and `--version` still print), and no site's spec
+  is fetched or cached for it. The
   run reads its site before the flags are parsed (D-103), so the flag is read
   from the raw arguments with `--profile`, and the run is read again when
   the parsed flags differ.
