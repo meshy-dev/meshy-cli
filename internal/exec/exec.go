@@ -124,15 +124,16 @@ type Options struct {
 	// create: nothing is sent or recorded.
 	BeforeSubmit func() error
 	// Reconcile is the command that lists the tasks a create makes, which
-	// a create whose outcome is unknown points to; "" is meshy tasks list.
-	Reconcile string
+	// a create whose outcome is unknown points to; it is asked for once the
+	// credential is resolved. nil is meshy tasks list.
+	Reconcile func() string
 }
 
 func (o Options) reconcile() string {
-	if o.Reconcile == "" {
+	if o.Reconcile == nil {
 		return "meshy tasks list"
 	}
-	return o.Reconcile
+	return o.Reconcile()
 }
 
 // Plan is the result of --dry-run: the request as it would be sent, without
@@ -204,7 +205,7 @@ func (x *Executor) read(ctx context.Context, c *catalog.Command, call Call, cred
 	if err != nil {
 		return nil, warnings, Failure(call, err)
 	}
-	result, err := decode(c, call, cred, resp)
+	result, err := x.decode(c, call, cred, resp)
 	return result, warnings, err
 }
 
@@ -214,14 +215,14 @@ func (x *Executor) once(ctx context.Context, c *catalog.Command, call Call, cred
 	if err != nil {
 		return nil, Failure(call, err)
 	}
-	return decode(c, call, cred, resp)
+	return x.decode(c, call, cred, resp)
 }
 
 // decode turns a response into the command's result: the JSON body as the
 // API sent it, or null for an empty one.
-func decode(c *catalog.Command, call Call, cred credential.Credential, resp *Response) (any, error) {
+func (x *Executor) decode(c *catalog.Command, call Call, cred credential.Credential, resp *Response) (any, error) {
 	if resp.Status < 200 || resp.Status > 299 {
-		return nil, ResponseError(call, resp, cred, SpecRoute)
+		return nil, x.ResponseError(call, resp, cred, SpecRoute)
 	}
 	if c.Response.Kind == catalog.ResponseEmpty && len(strings.TrimSpace(string(resp.Body))) == 0 {
 		return nil, nil

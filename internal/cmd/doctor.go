@@ -42,6 +42,11 @@ type doctorCheck struct {
 	// (auth.ErrRefreshNotStored): Detail and Fix say to sign in, and a
 	// login writes the same file.
 	unwritable string
+	// moved, when set, replaces Detail, and Fix is dropped, once a refresh
+	// moved the stored login to the v2 file but the pre-0.8 file it came
+	// from could not be deleted (auth.ErrLegacyNotRemoved): a login would
+	// not delete it either.
+	moved string
 }
 
 type doctorCLI struct {
@@ -147,13 +152,15 @@ func runDoctor(ctx context.Context, inv *Invocation, checkAPI bool) (any, []outp
 	api = err == nil
 	add(balance)
 	if err != nil {
-		if errors.Is(err, auth.ErrRefreshNotStored) {
-			// Like the error, a check that says to sign in (unwritable)
-			// says to fix what stopped that write first.
-			for i := range rep.Checks {
-				if c := &rep.Checks[i]; c.unwritable != "" {
-					c.Detail, c.Fix = c.unwritable, ""
-				}
+		for i := range rep.Checks {
+			c := &rep.Checks[i]
+			switch {
+			case errors.Is(err, auth.ErrRefreshNotStored) && c.unwritable != "":
+				// Like the error, a check that says to sign in says to fix
+				// what stopped that write first.
+				c.Detail, c.Fix = c.unwritable, ""
+			case errors.Is(err, auth.ErrLegacyNotRemoved) && c.moved != "":
+				c.Detail, c.Fix = c.moved, ""
 			}
 		}
 		// Run puts the read's warnings in its error.
@@ -362,6 +369,7 @@ func keyStoreCheck(ctx context.Context, inv *Invocation, site *auth.Site) doctor
 			c.Detail += ". " + hint
 		}
 		c.unwritable = fmt.Sprintf("the stored login %q is in plain text, in the credentials file a release before 0.8 wrote; first fix what kept %s from being written (see api), then sign in again to move it there, encrypted. %s", name, store.Path, hint)
+		c.moved = fmt.Sprintf("the stored login %q is now in %s, but the credentials file a release before 0.8 wrote could not be deleted (see api): delete it by hand, since it may still hold the login in plain text", name, store.Path)
 	case p.NeedsLoginAt != 0 || p.Secret == "":
 		c.Status, c.Detail = checkSkipped, fmt.Sprintf("the stored login %q holds no token: it needs a new login (see credential)", name)
 	default:

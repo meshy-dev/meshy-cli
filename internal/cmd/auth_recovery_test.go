@@ -5,8 +5,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -295,11 +297,18 @@ func TestALoginReplacedBeforeACreateIsSent(t *testing.T) {
 // task. The same account waits for the task; another account cannot (the
 // task is the first account's), so the hint says to wait signed in as it.
 func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
+	// Also the active profile when the run took it: another may be active
+	// by the time the command runs.
 	wait := "meshy tasks wait " + taskID + " --profile work"
-	waitActive := "meshy tasks wait " + taskID
 	const baseMark = "<base>" // the run's API base, known once the server is up
 	sameWait := recoveryOf{exit: 3, hint: "Run: " + wait + "  (running the create again could create another task)", action: "wait", command: wait}
-	belongs := "Task " + taskID + " belongs to the account this command started with, on " + baseMark + ": signed in as that account there, run: "
+	// The run's profile no longer holds the login: the hint says what reads
+	// the task (that account, on the run's site, under a profile of its own,
+	// with a sign-in as the run's login was) and waits with it, <name>
+	// standing for it.
+	belongs := "Task " + taskID + " belongs to the account this command started with, on " + baseMark +
+		", and profile 'work' no longer holds that login. To wait for it, sign that account in on that site, under a profile of its own, " +
+		"with the kind of credential this command used (a sign-in through the browser), then run: meshy tasks wait " + taskID + " --profile <name>"
 	cases := map[string]struct {
 		was, user string // the user id of the run's login and of the new one
 		// otherActive also makes another profile active; active runs
@@ -308,11 +317,11 @@ func TestCreateWaitAfterALoginWasReplaced(t *testing.T) {
 		want                recoveryOf
 	}{
 		"by a login of the same account":   {"user-1", "user-1", false, false, sameWait},
-		"by a login of another account":    {"user-1", "user-2", false, false, recoveryOf{exit: 3, hint: belongs + wait}},
-		"by a login of an unknown account": {"", "", false, false, recoveryOf{exit: 3, hint: belongs + wait}},
+		"by a login of another account":    {"user-1", "user-2", false, false, recoveryOf{exit: 3, hint: belongs}},
+		"by a login of an unknown account": {"", "", false, false, recoveryOf{exit: 3, hint: belongs}},
 		"by a login of the same account, with another profile made active, under --profile": {"user-1", "user-1", true, false, sameWait},
 		"by a login of the same account, with another profile made active": {"user-1", "user-1", true, true, recoveryOf{exit: 3,
-			hint: belongs + waitActive}},
+			hint: belongs}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -405,6 +414,88 @@ func TestCreateWaitRefreshRateLimitedAfterTheCreate(t *testing.T) {
 		hint: "Run: " + wait + "  (running the create again could create another task)", action: "wait", command: wait})
 	if field(env, "result.task_id") != taskID || field(env, "result.next.wait") != wait {
 		t.Errorf("result %v, want the task and the wait command", field(env, "result"))
+	}
+	posts := 0
+	for _, l := range a.requests() {
+		if strings.HasPrefix(l, "POST /openapi/v2/") {
+			posts++
+		}
+	}
+	if posts != 1 {
+		t.Errorf("requests %v, want one create", a.requests())
+	}
+}
+
+// A refresh after create --wait created its task, which moved a pre-0.8
+// plain-text login to the v2 file but could not delete the old one: the
+// error says to delete it by hand and nothing about running the command
+// again, which would create another task; the task, the commands that pick
+// it up and the one create stay.
+func TestCreateWaitWhoseRefreshLeftThePre08File(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only macOS lets a user keep a file from being deleted in a directory they can write (chflags uchg)")
+	}
+	wait := "meshy tasks wait " + taskID + " --profile work"
+	var e authEnv
+	var origin, legacy string
+	plain := func(access string, expires time.Time) string {
+		return `{"active_profile":"work","profiles":{"work":{"kind":"oauth","access_token":"` + access +
+			`","refresh_token":"rt_login-1","user_id":"user-1","login_id":"login-1","expires_at":` + strconv.FormatInt(expires.UnixMilli(), 10) + `}}}`
+	}
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case auth.MetadataPath:
+			io.WriteString(w, `{"issuer":"`+origin+`","token_endpoint":"`+origin+`/openapi/oauth/token","grant_types_supported":["refresh_token"]}`)
+		case "/openapi/oauth/token":
+			now := time.Now()
+			io.WriteString(w, `{"access_token":"`+oauthtest.MintAt(origin, "login-1", now, now.Add(15*time.Minute))+
+				`","refresh_token":"rt_login-2","expires_in":900,"token_type":"Bearer"}`)
+		case "/openapi/v2/rigging":
+			// The same login, its access token expired once the task was
+			// accepted, still in the pre-0.8 file, which is now locked.
+			past := time.Now().Add(-time.Hour)
+			if err := os.WriteFile(legacy, []byte(plain(oauthtest.MintAt(origin, "login-1", past, past.Add(15*time.Minute)), past.Add(15*time.Minute))), 0o600); err != nil {
+				t.Error(err)
+			}
+			if out, err := osexec.Command("chflags", "uchg", legacy).CombinedOutput(); err != nil {
+				t.Errorf("chflags: %v %s", err, out)
+			}
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, task("PENDING", 0, ""))
+		default:
+			t.Errorf("%s %s", r.Method, r.URL)
+		}
+	})
+	origin = a.srv.URL
+	e = newAuthEnv(t)
+	e["MESHY_BASE_URL_V2"] = origin + "/openapi/v2"
+	dir := e["MESHY_CONFIG_DIR"]
+	legacy = filepath.Join(dir, "credentials.dev.json")
+	os.MkdirAll(dir, 0o700)
+	now := time.Now()
+	if err := os.WriteFile(legacy, []byte(plain(oauthtest.MintAt(origin, "login-1", now, now.Add(time.Hour)), now.Add(time.Hour))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if out, err := osexec.Command("chflags", "nouchg", legacy).CombinedOutput(); err != nil {
+			t.Errorf("chflags nouchg: %v %s", err, out)
+		}
+	})
+	r, env := e.run(t, "rigging", "create", "--model-url", "https://assets.test/m.glb", "--wait", "--profile", "work")
+	want := "Delete " + legacy + " by hand: it may still hold the login in plain text, and the CLI no longer reads it once " +
+		filepath.Join(dir, "credentials.v2.dev.json") + " exists."
+	if hint, _ := field(env, "error.hint").(string); r.code != output.ExitLocalIO || field(env, "error.code") != "local_io" || hint != want {
+		t.Errorf("exit %d, error %v; want %d, local_io and the hint %q", r.code, field(env, "error"), output.ExitLocalIO, want)
+	}
+	if rec := field(env, "error.recovery"); rec != nil {
+		t.Errorf("error.recovery %v, want null", rec)
+	}
+	if msg, _ := field(env, "error.message").(string); !strings.Contains(msg, "`"+wait+"` waits for it") {
+		t.Errorf("error.message %q, want it to name %q", msg, wait)
+	}
+	if field(env, "result.task_id") != taskID || field(env, "result.submission.state") != "accepted" || field(env, "result.next.wait") != wait {
+		t.Errorf("result %v, want the created task and its wait command", field(env, "result"))
 	}
 	posts := 0
 	for _, l := range a.requests() {

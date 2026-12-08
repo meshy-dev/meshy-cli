@@ -77,6 +77,9 @@ type Invocation struct {
 	stdinIsTerminal  bool
 	args             []string
 	auth             *auth.Resolver
+	// runSite is the API base of the run and the read of the credentials
+	// file that chose it, made once (site).
+	runSite func() (*auth.Site, error)
 	// started is set once a command's action runs; an untyped error before
 	// that came from parsing the command line.
 	started bool

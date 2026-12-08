@@ -358,7 +358,13 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   `result.submission` stay; `result.next` is left out, because its commands would
   read the task as another account, whose 404 reads as "no such task". The hint
   says the task belongs to the account the command started with, on the API base
-  it names.
+  it names. The profile the command ran with no longer holds that login, and a
+  plain `meshy auth login` writes the default profile, on the active profile's
+  site, by the browser: the hint says another profile reads the task with that
+  account, on the task's site, under a profile of its own and with the kind of
+  credential the command used (the Creative Lab API refuses a login's token),
+  and waits with it, `<name>` standing for that profile. It gives no login to
+  copy: one with `--with-key` would leave the key in the shell's history.
 
 ## D-035 Nested option objects merge field by field
 
@@ -1912,7 +1918,71 @@ behind it, and what a reviewer should check. IDs are stable; append, do not renu
   built outside `internal/proxy`. A new client takes
   `proxy.Transport(getenv)` with the run's getenv.
 
-## D-101 The API commands follow the spec the docs site publishes, without a release
+## D-100 A printed command names the profile the run used
+
+- A run without `--profile` takes the active profile, and keeps to that
+  login for its whole run even when a login made meanwhile in another
+  process makes another account's profile active (D-034's exception covers
+  the login itself being removed or replaced). The commands it printed to
+  pick its task up did not say which profile: run as printed, another run
+  took whichever profile was active then, and read the task as the other
+  account, whose 404 reads as "no such task".
+- Every command the Go CLI prints to read a task on, or to find what a
+  create made, carries `--profile` with the stored profile the run's
+  credentials came from (`credentialFlags`, from `auth.Site.Profile`),
+  also when that was the active one: `result.next`, the `wait` recovery of
+  a timeout, an interrupt, a dropped stream or the one read of
+  `--timeout 0`, the `wait` of a task still running or a delete refused,
+  the save of a task's files again (`-o`, `download`), and the `list` a
+  create, `make` or `meshy api` POST whose outcome is unknown points to.
+  The list is built once the credential is resolved
+  (`exec.Options.Reconcile` is a function). A credential from
+  `MESHY_API_KEY` or a host app names no profile; `--api-key-file` is
+  carried as before.
+- This was chosen over leaving the commands out when the active profile
+  changed: the profile the run used is known without reading the
+  credentials file again, and a command that names it stays right however
+  the active profile changes after it was printed.
+
+## D-101 A refresh that moved the login but left the pre-0.8 file says so
+
+- The first write of a default v2 credentials file starts from the
+  pre-0.8 file and then deletes it. When a token refresh made that write
+  and only the delete failed (on macOS, a file locked with `chflags uchg`),
+  the error said the new tokens could not be stored and that the login
+  would have to be signed in again, and `doctor`'s `key_store` check still
+  offered a login to move it. The tokens were stored, and a login would
+  not delete the old file: it writes the v2 file, which now exists.
+- The error now says the tokens (or, for `invalid_grant`, the mark that the
+  login needs a new one) are stored in the v2 file, and its hint says to
+  delete the pre-0.8 file by hand, since it may still hold the login in
+  plain text and the CLI no longer reads it. It keeps `local_io`, exit 11
+  and no recovery: the run that met it stops once, and the next one reads
+  the v2 file. `auth.ErrLegacyNotRemoved` is in its chain, and `doctor`
+  then reports the login as moved, with the old file to delete and no fix.
+- A login or logout that met the same delete failure is unchanged: its
+  error names the file it could not delete and claims nothing else.
+
+## D-102 Creative Lab's 403 to a login says to use an API key
+
+- The Creative Lab API has no v2 and refuses a login's token with a 403
+  `scope_not_granted` ("only API v2 honors" its permissions). That was a
+  plain `server` error with no recovery, though only an API key works
+  there.
+- That refusal (a 403 with code `scope_not_granted` from a `/creative-lab/`
+  path to an OAuth credential) now has the `use_api_key` recovery and a
+  hint; other 403s there (a banned account, a moderated image) keep their
+  plain error. The hint says to run the command again with `MESHY_API_KEY`,
+  on the run's site: with `MESHY_REGION` set to the site's region, or on
+  another API base with `MESHY_BASE_URL_V2` still set, and without
+  `--profile`, which `MESHY_API_KEY` refuses. It names no saved key: `meshy
+  auth login --with-key` would also make that profile the active one, and
+  the login's other commands run without `--profile` would then use the
+  key. For a host app's credential, `MESHY_API_KEY` too, which takes
+  precedence over it. The code stays `server` and the exit code 1, as for
+  any 403.
+
+## D-103 The API commands follow the spec the docs site publishes, without a release
 
 - The catalog was built from `spec/openapi.v2.json` when the binary was
   built, so a parameter or operation the API added reached users only with

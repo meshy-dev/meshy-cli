@@ -96,7 +96,71 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 			e.Hint = "No such v2 route: check the method and path against the API reference."
 		}
 	}
+	if resp.Status == http.StatusForbidden && cred.Kind == credential.OAuth && strings.HasPrefix(c.Path, "/creative-lab/") && body.Code == scopeNotGranted {
+		// A login's token holds the permissions it was granted, which only
+		// the v2 API honors: Creative Lab, which has no v2, refuses it.
+		e.Recovery = &output.Recovery{Action: "use_api_key"}
+		e.Hint = creativeLabKeyHint(cred, "", "")
+	}
 	return e
+}
+
+// scopeNotGranted is the code of the API's refusal of a credential for its
+// permissions. Outside the v2 API it refuses every credential restricted to
+// some, which a login's token is; other refusals there (a banned account, a
+// moderated image) have other codes.
+const scopeNotGranted = "scope_not_granted"
+
+// ResponseError is ResponseError for a response to a request x sent: the
+// hint of a Creative Lab refusal of a login keeps to x's site and says what
+// to do with x's --profile.
+func (x *Executor) ResponseError(c Call, resp *Response, cred credential.Credential, route RouteNotFound) *output.Error {
+	e := ResponseError(c, resp, cred, route)
+	if e.Recovery != nil && e.Recovery.Action == "use_api_key" && strings.HasPrefix(c.Path, "/creative-lab/") {
+		if base, err := x.BaseURL(); err == nil {
+			e.Hint = creativeLabKeyHint(cred, base, x.Profile)
+		}
+	}
+	return e
+}
+
+// creativeLabKeyHint is what a Creative Lab refusal of a login (cred) tells
+// the caller: run the command again with an API key in MESHY_API_KEY, on
+// the same site base ("" when not known). MESHY_API_KEY wins over every
+// other credential, but --profile next to it is refused, and without
+// --profile the site follows the active profile unless MESHY_REGION or
+// MESHY_BASE_URL_V2 says. It holds for that run alone: a key saved under a
+// profile (auth login --with-key) would also make that profile the active
+// one, which commands run without --profile would then use. A host app's
+// credential takes no --profile and keeps its site.
+func creativeLabKeyHint(cred credential.Credential, base, profile string) string {
+	const lead = "The Creative Lab API takes an API key, not a sign-in: run the command again with " + credential.APIKeyEnv + "=<msy_...>"
+	switch {
+	case cred.Source == credential.SourceHost:
+		return lead + " set, which takes precedence over the host app's credential."
+	case base == "":
+		return lead + " set, on the same site."
+	}
+	hint := lead + " set"
+	if region := regionOf(base); region != "" {
+		hint = lead + " and " + RegionEnv + "=" + region + " set"
+	} else {
+		hint += ", keeping " + BaseURLEnv + " set to this API base"
+	}
+	if profile != "" {
+		hint += ", without --profile"
+	}
+	return hint + "."
+}
+
+// regionOf is the region whose site base is, or "" for another API base.
+func regionOf(base string) string {
+	for region, api := range regionAPIs {
+		if base == api+"/openapi/v2" {
+			return region
+		}
+	}
+	return ""
 }
 
 // SendFailure is the envelope error for a read that got no response: a

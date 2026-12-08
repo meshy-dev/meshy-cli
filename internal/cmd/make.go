@@ -252,7 +252,7 @@ func runMake(ctx context.Context, inv *Invocation, cat *catalog.Catalog, x *exec
 	if err != nil {
 		return nil, nil, err
 	}
-	var o exec.Options
+	o := exec.Options{Reconcile: reconcileCommand(inv, &v2Tasks)}
 	if save != nil {
 		// A path that would be refused once the task is paid for is
 		// refused before the create.
