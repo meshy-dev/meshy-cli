@@ -3,12 +3,17 @@ name: release
 # Manual npm publish. Run it by hand from the Actions tab ("Run workflow") —
 # there is no tag-driven trigger, so a push or tag never publishes on its own.
 # It typechecks, tests, builds, and publishes `meshy-cli` plus its scoped alias
-# `@meshy-ai/cli` at whatever version package.json currently declares.
+# `@meshy-ai/cli` at whatever version package.json currently declares, under
+# the `legacy` dist-tag: `latest` belongs to meshy-cli 1.0, and npm refuses to
+# put a lower version on it. `npm i -g meshy-cli@legacy`, or any 0.8 range,
+# installs the newest 0.8.
 #
 # No npm token is stored anywhere: both packages publish through npm trusted
 # publishing (GitHub OIDC), with provenance. On npmjs.com each package trusts
 # meshy-dev/meshy-cli, this workflow file (release.yml) and the `release`
-# environment, which only `main` may deploy to. Renaming the file or the
+# environment, which only `main` may deploy to. Once meshy-cli 1.0 is on
+# `main`, 0.8 releases run from the `release/0.8` branch, which the
+# environment then has to allow as well. Renaming the file or the
 # environment breaks publishing until both npm settings are recreated.
 
 on:
@@ -56,7 +61,7 @@ jobs:
           if npm view "meshy-cli@$v" version >/dev/null 2>&1; then
             echo "meshy-cli@$v already published — skipping"
           else
-            npm publish --access public
+            npm publish --access public --tag legacy
           fi
 
       - name: Publish scoped alias @meshy-ai/cli (same version)
@@ -66,5 +71,5 @@ jobs:
           if npm view "@meshy-ai/cli@$v" version >/dev/null 2>&1; then
             echo "@meshy-ai/cli@$v already published — skipping"
           else
-            npm publish --access public
+            npm publish --access public --tag legacy
           fi

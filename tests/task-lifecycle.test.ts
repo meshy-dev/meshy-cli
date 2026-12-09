@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { jsonReply, parseNdjson, parseSingleJson, runCli, startMockApi, tmpDir, type MockApi } from "./helpers/cli.js";
+import { jsonReply, parseNdjson, parseSingleJson, runCli, startMockApi, tmpDir, V1_NOTICE, type MockApi } from "./helpers/cli.js";
 
 const SIX = ["schema_version", "command", "ok", "result", "error", "warnings"];
 
@@ -334,7 +334,7 @@ test("T-053 stream: ndjson emits task events + one outcome; json emits one envel
     assert.equal(lines[2]!.ok, true);
     assert.equal(lines[2]!.result.task.status, "SUCCEEDED");
     for (const l of lines) assert.deepEqual(Object.keys(l).slice(0, 6), SIX);
-    assert.equal(nd.stderr.trim(), "", "ndjson keeps stderr quiet");
+    assert.equal(nd.stderr, V1_NOTICE, "ndjson keeps progress off stderr: the v1 notice is all it prints");
 
     const js = await runCli(["text-to-3d", "stream", "task-1"], { env: envOf(api) });
     assert.equal(js.code, 0, js.stderr);
