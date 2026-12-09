@@ -308,6 +308,77 @@ func TestInspectGLBReadsMeshoptFallbackData(t *testing.T) {
 	}
 }
 
+func TestInspectGLBBoundsSayWhatTheyLeaveOut(t *testing.T) {
+	tri := [][3]float32{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}
+	// Default morph weights that move the shape: the box is of the base
+	// shape, and a warning says so; zero weights move nothing.
+	for name, c := range map[string]struct {
+		weights []any
+		warned  bool
+	}{"weights 0.5": {[]any{0.5}, true}, "weights 0": {[]any{0}, false}} {
+		var f fixture
+		a := f.points(tri...)
+		js := oneMesh(map[string]any{}, pos(a))
+		js["meshes"].([]any)[0].(map[string]any)["weights"] = c.weights
+		got, warnings := inspectFile(t, "m.glb", f.glb(js))
+		if got.Bounds == nil || got.Bounds.Max != vec(1, 1, 0) || (len(warnings) == 1 && warnings[0].Code == WarnBoundsApproximate) != c.warned || len(warnings) > 1 {
+			t.Errorf("%s: bounds %s, warnings %v", name, jsonOf(t, got.Bounds), warnings)
+		}
+	}
+	// Quantized positions that cannot be read: the declared min and max
+	// are stored as integers and normalized before they are placed.
+	var f fixture
+	a := f.accessor(map[string]any{"componentType": 5122, "normalized": true, "type": "VEC3", "count": 3,
+		"min": []any{-32767, 0, 0}, "max": []any{32767, 16384, 0}}, le([]int16{0, 0, 0, 0, 0, 0, 0, 0, 0}), 0)
+	delete(f.accessors[a].(map[string]any), "bufferView")
+	got, _ := inspectFile(t, "m.glb", f.glb(oneMesh(map[string]any{}, pos(a))))
+	if b := got.Bounds; b == nil || b.Method != BoundsAccessor || b.Min != vec(-1, 0, 0) || b.Max != vec(1, 0.500015, 0) {
+		t.Errorf("quantized declared box: %s", jsonOf(t, b))
+	}
+}
+
+func TestInspectGLBByteRanges(t *testing.T) {
+	// A byte offset past 2 GiB, or one that is not a whole non-negative
+	// number, is read as it is, never as 0 or rounded: the positions are
+	// then not read, and the declared box is used. The view holds more
+	// than the accessor, so an offset moved by a few bytes still fits.
+	tri := [][3]float32{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}
+	for len(tri) < 4097 {
+		tri = append(tri, [3]float32{0, 0, 0})
+	}
+	cases := map[string]struct {
+		set func(view, acc map[string]any)
+		why string // in the warning; "" when the positions are read
+	}{
+		"as written":                 {func(view, acc map[string]any) {}, ""},
+		"accessor offset past 2 GiB": {func(view, acc map[string]any) { acc["byteOffset"] = 1 << 31 }, "does not fit its buffer view"},
+		"accessor offset negative":   {func(view, acc map[string]any) { acc["byteOffset"] = -4 }, "invalid byteOffset"},
+		"accessor offset fractional": {func(view, acc map[string]any) { acc["byteOffset"] = 4.5 }, "invalid byteOffset"},
+		"view offset past 2 GiB":     {func(view, acc map[string]any) { view["byteOffset"] = 1 << 31 }, "does not fit buffer 0"},
+		// 4,096 strides of 2^52 bytes wrap around an int64.
+		"view stride past 252":    {func(view, acc map[string]any) { view["byteStride"] = 1 << 52 }, "is malformed"},
+		"view without byteLength": {func(view, acc map[string]any) { delete(view, "byteLength") }, "does not fit its buffer view"},
+	}
+	for name, c := range cases {
+		var f fixture
+		a := f.points(tri...)
+		acc := f.accessors[a].(map[string]any)
+		c.set(f.views[acc["bufferView"].(int)].(map[string]any), acc)
+		if name != "view stride past 252" {
+			acc["count"] = 3
+		}
+		got, w := inspectFile(t, "m.glb", f.glb(oneMesh(map[string]any{}, pos(a))))
+		method := BoundsVertices
+		if c.why != "" {
+			method = BoundsAccessor
+		}
+		if b := got.Bounds; b == nil || b.Method != method || b.Max != vec(1, 1, 0) ||
+			c.why != "" && (len(w) != 1 || !strings.Contains(w[0].Message, c.why)) {
+			t.Errorf("%s: bounds %s, warnings %v; want %s (%s)", name, jsonOf(t, b), w, method, c.why)
+		}
+	}
+}
+
 func TestInspectGLBSkinsPoseTheMesh(t *testing.T) {
 	// Joint 0 at (1, 0, 0); joint 1 its child, bound at (1, 1, 0). The
 	// inverse bind matrices undo each joint's bind position. Vertex 0
@@ -352,8 +423,8 @@ func TestInspectGLBSkinsPoseTheMesh(t *testing.T) {
 			if got.Bounds == nil || got.Bounds.Min != c.min || got.Bounds.Max != c.max || got.Bounds.Method != BoundsVertices {
 				t.Errorf("bounds %+v, warnings %v; want %v..%v", got.Bounds, w, c.min, c.max)
 			}
-			if len(got.Skins) != 1 || *got.Skins[0].Name != "Armature" || got.Skins[0].Joints != 2 || got.Joints != 2 {
-				t.Errorf("skins %+v joints %d", got.Skins, got.Joints)
+			if len(got.Skins) != 1 || *got.Skins[0].Name != "Armature" || *got.Skins[0].Joints != 2 || *got.Joints != 2 {
+				t.Errorf("skins %s joints %v", jsonOf(t, got.Skins), got.Joints)
 			}
 		})
 	}
@@ -451,6 +522,9 @@ func TestImageSize(t *testing.T) {
 	// An APP1 segment before the frame header is skipped by its length.
 	exif := append([]byte{0xff, 0xd8, 0xff, 0xe1, 0x00, 0x08}, []byte("Exif\x00\x00")...)
 	jpgWithApp1 := append(exif, jpg.Bytes()[2:]...)
+	// Identifier, then vkFormat, typeSize, pixelWidth, pixelHeight and the
+	// rest of the 80-byte header and index.
+	ktx2 := append(append([]byte("\xabKTX 20\xbb\r\n\x1a\n"), le(uint32(37), uint32(1), uint32(512), uint32(128))...), make([]byte, 52)...)
 	riff := func(chunk string, body []byte) []byte {
 		b := le([]byte("RIFF"), uint32(4+8+len(body)), []byte("WEBP"), []byte(chunk), uint32(len(body)))
 		return append(b, append(body, make([]byte, 16)...)...)
@@ -466,10 +540,19 @@ func TestImageSize(t *testing.T) {
 		"webp lossy":    {riff("VP8 ", append([]byte{0, 0, 0, 0x9d, 0x01, 0x2a}, le(uint16(1024), uint16(512))...)), "webp", 1024, 512},
 		"webp lossless": {riff("VP8L", append([]byte{0x2f}, le(uint32((2048-1)|(256-1)<<14))...)), "webp", 2048, 256},
 		"webp extended": {riff("VP8X", []byte{0, 0, 0, 0, 0xff, 0x0f, 0, 0xff, 0x07, 0}), "webp", 4096, 2048},
-		"ktx2":          {append(append([]byte("\xabKTX 20\xbb\r\n\x1a\n"), le(uint32(37), uint32(1), uint32(512), uint32(128))...), make([]byte, 8)...), "ktx2", 512, 128},
+		"ktx2":          {ktx2, "ktx2", 512, 128},
 		"gif":           {[]byte("GIF89a\x10\x00\x10\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"), "", 0, 0},
 		"truncated":     {pngOf(t, 8, 8)[:20], "", 0, 0},
 		"jpeg no sof":   {[]byte{0xff, 0xd8, 0xff, 0xda, 0, 2, 0, 0}, "", 0, 0},
+		// Headers that are not all there: the sides may be in the bytes,
+		// but nothing says they are a whole header.
+		"png cut in its IHDR":    {pngOf(t, 3, 2)[:24], "", 0, 0},
+		"png without IHDR's CRC": {pngOf(t, 3, 2)[:29], "", 0, 0},
+		"ktx2 without its index": {ktx2[:48], "", 0, 0},
+		"webp chunk too short": {append(le([]byte("RIFF"), uint32(4+8+5), []byte("WEBP"), []byte("VP8L"), uint32(2)),
+			append([]byte{0x2f}, le(uint32((2048-1)|(256-1)<<14))...)...), "", 0, 0},
+		"jpeg sof cut":       {[]byte{0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x01, 0xe0, 0x02, 0x80, 0x03}, "", 0, 0},
+		"jpeg sof too short": {[]byte{0xff, 0xd8, 0xff, 0xc0, 0x00, 0x05, 0x08, 0x01, 0xe0, 0x02, 0x80, 0x03, 0, 0, 0, 0}, "", 0, 0},
 	}
 	for name, c := range cases {
 		format, w, h, ok := imageSize(bytes.NewReader(c.b), int64(len(c.b)))
@@ -505,7 +588,7 @@ func TestInspectGLBEmbeddedImagesAndAnimations(t *testing.T) {
 		t.Errorf("images %s max %v", jsonOf(t, im), got.Textures.MaxDimension)
 	}
 	an := got.Animations
-	if len(an) != 3 || *an[0].Name != "Walk" || *an[0].DurationS != 2.5 || an[0].Channels != 2 ||
+	if len(an) != 3 || *an[0].Name != "Walk" || *an[0].DurationS != 2.5 || *an[0].Channels != 2 ||
 		*an[1].Name != "Run" || *an[1].DurationS != 1.25 || an[2].Name != nil || an[2].DurationS != nil {
 		t.Errorf("animations %s", jsonOf(t, an))
 	}
@@ -549,6 +632,46 @@ func TestInspectGLBUnmeasurable(t *testing.T) {
 		}
 		if _, err := json.Marshal(got); err != nil {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestInspectGLBInvalidRigClipsAndImages(t *testing.T) {
+	// A list that is not one, a skin without nodes for joints and a clip
+	// without channels are unknown, not none: their counts are null with a
+	// warning, and the rest of the model is measured.
+	valid := map[string]any{"joints": []any{0}}
+	cases := map[string]struct {
+		skins, animations, images any
+		check                     func(f *ModelFacts) bool
+		warning                   string
+	}{
+		"skins not a list": {"x", nil, nil, func(f *ModelFacts) bool { return f.Skins == nil && f.Joints == nil }, WarnJointsUnknown},
+		"skins without joints": {[]any{valid, map[string]any{}, map[string]any{"joints": []any{}}}, nil, nil, func(f *ModelFacts) bool {
+			return len(f.Skins) == 3 && *f.Skins[0].Joints == 1 && f.Skins[1].Joints == nil && f.Skins[2].Joints == nil && f.Joints == nil
+		}, WarnJointsUnknown},
+		"joint that is no node": {[]any{map[string]any{"joints": []any{0, 7}}}, nil, nil, func(f *ModelFacts) bool {
+			return len(f.Skins) == 1 && f.Skins[0].Joints == nil && f.Joints == nil
+		}, WarnJointsUnknown},
+		"animations not a list": {nil, map[string]any{}, nil, func(f *ModelFacts) bool { return f.Animations == nil }, WarnDurationUnknown},
+		"clip without channels": {nil, []any{map[string]any{"name": "Idle"}}, nil, func(f *ModelFacts) bool {
+			return len(f.Animations) == 1 && *f.Animations[0].Name == "Idle" && f.Animations[0].Channels == nil && f.Animations[0].DurationS == nil
+		}, WarnDurationUnknown},
+		"images not a list": {nil, nil, 5, func(f *ModelFacts) bool {
+			return f.Textures.Count == nil && f.Textures.MaxDimension == nil && len(f.Textures.Images) == 0
+		}, WarnImageUnmeasured},
+	}
+	for name, c := range cases {
+		var f fixture
+		js := oneMesh(map[string]any{}, pos(f.points([3]float32{0, 0, 0}, [3]float32{0, 1, 0}, [3]float32{1, 0, 0})))
+		for key, v := range map[string]any{"skins": c.skins, "animations": c.animations, "images": c.images} {
+			if v != nil {
+				js[key] = v
+			}
+		}
+		got, warnings := inspectFile(t, "m.glb", f.glb(js))
+		if !c.check(got) || len(warnings) == 0 || warnings[0].Code != c.warning || got.Bounds == nil || *got.Bounds.Height != 1 {
+			t.Errorf("%s: %s, warnings %v; want %s", name, jsonOf(t, got), warnings, c.warning)
 		}
 	}
 }

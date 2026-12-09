@@ -141,6 +141,14 @@ func (g *gltf) list(key string) []any {
 	return a
 }
 
+// listOrAbsent is root[key] as a list; ok is false when it is there but
+// not a list, which is not the same as no entries.
+func (g *gltf) listOrAbsent(key string) ([]any, bool) {
+	v, present := g.root[key]
+	a, isList := v.([]any)
+	return a, isList || !present
+}
+
 // object is the element index of root[key] as an object.
 func (g *gltf) object(key string, index int) map[string]any {
 	a := g.list(key)
@@ -747,12 +755,15 @@ func (g *gltf) accessor(index int, wantType string) (*accessorData, string) {
 	if !ok {
 		return a, "no buffer view"
 	}
-	offset, _ := intOf(acc["byteOffset"])
+	offset, ok := byteField(acc, "byteOffset")
+	if !ok {
+		return a, fmt.Sprintf("accessor %d has an invalid byteOffset", index)
+	}
 	view, length, stride, why := g.bufferView(viewIndex)
 	if why != "" {
 		return a, why
 	}
-	a.view, a.offset, a.stride = view, int64(offset), stride
+	a.view, a.offset, a.stride = view, offset, stride
 	if a.stride == 0 {
 		a.stride = a.elemSize
 	}
@@ -830,21 +841,42 @@ func (g *gltf) bufferView(index int) (io.ReaderAt, int64, int64, string) {
 	// name its uncompressed data, which is read when the buffer holds it,
 	// whether or not the buffer is marked fallback; a placeholder without
 	// data is not read (loadBuffer). The compressed stream is not decoded.
-	bufIndex, ok1 := intOf(bv["buffer"])
-	length, ok2 := intOf(bv["byteLength"])
-	offset, _ := intOf(bv["byteOffset"])
-	stride, _ := intOf(bv["byteStride"])
-	if !ok1 || !ok2 {
+	bufIndex, ok := intOf(bv["buffer"])
+	length, okLength := byteField(bv, "byteLength")
+	offset, okOffset := byteField(bv, "byteOffset")
+	stride, okStride := byteField(bv, "byteStride")
+	// A stride above the specification's 252 could overflow the reads'
+	// arithmetic.
+	if !ok || !okLength || !okOffset || !okStride || stride > 252 {
 		return nil, 0, 0, fmt.Sprintf("buffer view %d is malformed", index)
 	}
 	buf := g.buffer(bufIndex)
 	if buf.why != "" {
 		return nil, 0, 0, buf.why
 	}
-	if int64(offset)+int64(length) > buf.length {
+	if offset+length > buf.length {
 		return nil, 0, 0, fmt.Sprintf("buffer view %d does not fit buffer %d", index, bufIndex)
 	}
-	return io.NewSectionReader(buf.r, int64(offset), int64(length)), int64(length), int64(stride), ""
+	return io.NewSectionReader(buf.r, offset, length), length, stride, ""
+}
+
+// byteField is a byte offset, length or stride of obj: 0 when it is
+// absent, and not ok when it is there but not a whole number from 0 to
+// 2^53 − 1 (a file's offsets can pass 2 GiB).
+func byteField(obj map[string]any, key string) (int64, bool) {
+	v, present := obj[key]
+	if !present {
+		return 0, true
+	}
+	n, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	f := numberValue(n)
+	if f != math.Trunc(f) || f < 0 || f > MaxSafeInteger {
+		return 0, false
+	}
+	return int64(f), true
 }
 
 type bufferData struct {
@@ -924,7 +956,11 @@ func (g *gltf) openURI(uri string) (r io.ReaderAt, n int64, location, why string
 
 // images measures every image of the file.
 func (g *gltf) images() Textures {
-	list := g.list("images")
+	list, ok := g.listOrAbsent("images")
+	if !ok {
+		g.warn(WarnImageUnmeasured, "the file's images are not a list; its textures are unknown")
+		return Textures{Images: []Image{}}
+	}
 	t := Textures{Count: ptr(len(list)), Images: []Image{}}
 	for i, v := range list {
 		obj, _ := v.(map[string]any)
@@ -961,31 +997,70 @@ func (g *gltf) images() Textures {
 	return t
 }
 
-// skins lists the skins and counts the distinct joint nodes.
-func (g *gltf) skins() ([]Skin, int) {
+// skins lists the skins and counts the distinct joint nodes. A list that
+// is not one, or a skin whose joints are not a list of the file's nodes,
+// is not counted as no joints: its count is null, with a warning.
+func (g *gltf) skins() ([]Skin, *int) {
+	list, ok := g.listOrAbsent("skins")
+	if !ok {
+		g.warn(WarnJointsUnknown, "the file's skins are not a list; its skins and joints are unknown")
+		return nil, nil
+	}
+	nodes := len(g.list("nodes"))
 	out := []Skin{}
 	joints := map[int]bool{}
-	for _, v := range g.list("skins") {
+	known := true
+	for i, v := range list {
 		obj, _ := v.(map[string]any)
-		list, _ := obj["joints"].([]any)
-		for _, j := range list {
-			if n, ok := intOf(j); ok {
+		js, valid := obj["joints"].([]any)
+		valid = valid && len(js) > 0
+		var ns []int
+		for _, j := range js {
+			n, ok := intOf(j)
+			if !ok || n >= nodes {
+				valid = false
+				break
+			}
+			ns = append(ns, n)
+		}
+		s := Skin{Name: stringOf(obj["name"])}
+		if valid {
+			s.Joints = ptr(len(js))
+			for _, n := range ns {
 				joints[n] = true
 			}
+		} else {
+			known = false
+			g.warn(WarnJointsUnknown, "skin %d's joints are not a list of the file's nodes; its joints are unknown", i)
 		}
-		out = append(out, Skin{Name: stringOf(obj["name"]), Joints: len(list)})
+		out = append(out, s)
 	}
-	return out, len(joints)
+	if !known {
+		return out, nil
+	}
+	return out, ptr(len(joints))
 }
 
-// animations lists the clips, each with the time of its last keyframe.
+// animations lists the clips. A list that is not one is null, and a clip
+// without a list of channels has neither a channel count nor a duration.
 func (g *gltf) animations() []Animation {
+	list, ok := g.listOrAbsent("animations")
+	if !ok {
+		g.warn(WarnDurationUnknown, "the file's animations are not a list; its clips are unknown")
+		return nil
+	}
 	out := []Animation{}
-	for i, v := range g.list("animations") {
+	for i, v := range list {
 		obj, _ := v.(map[string]any)
 		channels, _ := obj["channels"].([]any)
 		samplers, _ := obj["samplers"].([]any)
-		a := Animation{Name: stringOf(obj["name"]), Channels: len(channels)}
+		a := Animation{Name: stringOf(obj["name"])}
+		if len(channels) == 0 {
+			g.warn(WarnDurationUnknown, "animation %d has no channels; its channels and duration are unknown", i)
+			out = append(out, a)
+			continue
+		}
+		a.Channels = ptr(len(channels))
 		// Only the samplers a channel uses play.
 		end, known, used := 0.0, true, map[int]bool{}
 		for _, ch := range channels {

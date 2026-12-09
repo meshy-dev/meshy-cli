@@ -2279,20 +2279,27 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   indices, the ones they reference, since a vertex no triangle uses would
   move the lowest point. Every such vertex is read when it can be (float, or
   normalized integers as `KHR_mesh_quantization` stores them, any stride), so
-  a rotation does not inflate the box. A meshopt-compressed view is read
-  through its uncompressed data wherever a buffer holds it, a buffer marked
-  `fallback: true` included (gltfpack `-cf` writes real data there); only a
-  placeholder buffer without data is not. Positions or indices that cannot
-  be read (Draco, meshopt without uncompressed data, sparse) are not decoded:
-  the accessor's declared `min`/`max` (stored unnormalized, as the
-  specification says) is placed as a box instead, by every joint matrix of a
-  skin, which contains every blend of them. `bounds.method` says
-  `accessor_bounds` and a warning names the meshes. Morph target weights are
-  not applied (a warning says the box is of the base shape), and a
-  node with `EXT_mesh_gpu_instancing`, or a skin whose joint matrices cannot
-  be read, makes the box `null`.
+  a rotation does not inflate the box. Byte offsets and lengths are whole
+  numbers up to 2^53, so data past 2 GiB is read where it is; one that is
+  not (negative, fractional, a stride above the specification's 252) makes
+  those positions unreadable, never read from 0. A meshopt-compressed view
+  is read through its uncompressed data wherever a buffer holds it, a
+  buffer marked `fallback: true` included (gltfpack `-cf` writes real data
+  there); only a placeholder buffer without data is not. Positions or
+  indices that cannot be read (Draco, meshopt without uncompressed data,
+  sparse) are not decoded: the accessor's declared `min`/`max` (stored
+  unnormalized, as the specification says) is placed as a box instead, by
+  every joint matrix of a skin, which contains every blend of them.
+  `bounds.method` says `accessor_bounds` and a warning names the meshes.
+  Morph target weights are not applied (a warning says the box is of the
+  base shape), and a node with `EXT_mesh_gpu_instancing`, or a skin whose
+  joint matrices cannot be read, makes the box `null`.
 - A clip's `duration_s` is the last keyframe time of the samplers its
   channels use; a sampler no channel plays does not lengthen it.
+- What the file gets wrong is unknown, not none: a skin whose joints are
+  not a list of the file's nodes, a clip without channels, or `skins`,
+  `animations` or `images` that is not a list gives `null` counts with a
+  warning (`joints_unknown` for skins), and the rest is still measured.
 - Ctrl-C ends the run `interrupted` (exit 130), as every command does, and
   never with facts from a partial read. The cancellation wins over any error
   the stopped read produced, since a file read part way can look malformed.
@@ -2319,7 +2326,10 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   folder, a reference may reach outside it: the command only reads image
   headers and the accessor ranges it measures, and prints numbers.
 - An image's size comes from its bytes (the PNG, JPEG, WebP or KTX2 header),
-  not its name or declared type.
+  not its name or declared type, and only from a header that is all there:
+  a PNG's whole IHDR chunk, KTX2's header and index, the WebP chunk holding
+  its size fields, a JPEG frame header within the file. A cut header is an
+  unmeasured image.
 - OBJ is read by `mesh prepare-print`'s reader, with its parsing and
   refusals; a face of n vertices is n − 2 triangles. Its textures are the
   texture files (`map_Kd` and the rest) its MTL files name, found inside its

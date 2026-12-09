@@ -285,8 +285,9 @@ and 130 (`interrupted`) on Ctrl-C.
   `up_axis` `"+y"`. OBJ and STL define neither: both are `null`, the box is in
   the file's own numbers and axes, and `height` and `bottom` are `null`. Which
   axis is up, and what a unit is, then depends on where the file came from.
-- **The box** (`bounds`) holds every vertex the model draws (a vertex no index
-  references is left out), as a viewer shows it before an animation plays:
+- **The box** (`bounds`) holds every vertex the model draws (in glTF, a
+  vertex no index references is left out; an OBJ's box holds every `v` it
+  lists), as a viewer shows it before an animation plays:
   node transforms applied, and skinned meshes posed by their joints as the file
   stores them. Morph target weights are not applied: when a mesh has non-zero
   default weights, a `bounds_approximate` warning says the box is of its base
@@ -307,19 +308,24 @@ and 130 (`interrupted`) on Ctrl-C.
   stores three vertices per triangle, unshared, and `vertices` counts them so.
   `meshes`, `mesh_instances` and `primitives` are `null` for OBJ and STL.
 - **Textures** are glTF's images, or the `map_*` files an OBJ's MTL names. Each
-  size is read from the image's bytes (PNG, JPEG, WebP, KTX2), not from its
-  name. `max_dimension` is the largest width or height, and `null` when there
-  is no image or any image could not be measured, so a limit is never met
-  by an image nobody measured. When an OBJ's MTL file is missing or cannot be
-  read, its textures are unknown: `count` and `max_dimension` are both `null`, and the
-  textures found are still listed.
+  size is read from the image's header (PNG, JPEG, WebP, KTX2), not from its
+  name, and only from a header that is all there. `max_dimension` is the
+  largest width or height, and `null` when there is no image or any image
+  could not be measured, so a limit is never met by an image nobody measured.
+  When an OBJ's MTL file is missing or cannot be read, or a glTF's `images`
+  is not a list, its textures are unknown: `count` and `max_dimension` are
+  both `null`, and the textures found are still listed.
 - **Rig and clips.** `skins` lists each skin with its joint count, `joints`
   counts the distinct joints, and `animations` lists each clip's `name`,
   `duration_s` (the time of the last keyframe its channels play) and
-  `channels`.
+  `channels`. What the file gets wrong is unknown, not none: a skin whose
+  joints are not a list of the file's nodes has `joints` `null`, and so has
+  the top-level `joints`; a clip without channels has `channels` and
+  `duration_s` `null`; `skins` or `animations` that is not a list is `null`.
 - **A value it cannot measure is `null`, never a guess,** and a warning says
   why: `no_geometry`, `bounds_unknown`, `bounds_approximate`,
-  `vertices_unknown`, `image_size_unknown`, `animation_duration_unknown`, and
+  `vertices_unknown`, `image_size_unknown`, `animation_duration_unknown`,
+  `joints_unknown`, and
   for an OBJ, `material_dependency_missing` (also when a folder on the way
   cannot be entered), `material_dependency_outside_input_dir` or
   `material_dependency_unreadable`.

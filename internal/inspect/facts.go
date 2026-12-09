@@ -21,13 +21,17 @@ type ModelFacts struct {
 	Units *string `json:"units"`
 	// UpAxis is "+y" for glTF; null for OBJ and STL, which define none.
 	UpAxis *string `json:"up_axis"`
-	// Bounds is the box of everything the model draws, in the units and
-	// axes of the file; null when it has no geometry or cannot be measured.
-	Bounds     *Bounds     `json:"bounds"`
-	Geometry   Geometry    `json:"geometry"`
-	Textures   Textures    `json:"textures"`
+	// Bounds is the box of the model's vertices (see Bounds), in the units
+	// and axes of the file; null when it has no geometry or cannot be
+	// measured.
+	Bounds   *Bounds  `json:"bounds"`
+	Geometry Geometry `json:"geometry"`
+	Textures Textures `json:"textures"`
+	// Skins and Animations are null when the file's list is not a list;
+	// Joints, the distinct joint nodes, is null when a skin's joints are
+	// not a list of the file's nodes.
 	Skins      []Skin      `json:"skins"`
-	Joints     int         `json:"joints"`
+	Joints     *int        `json:"joints"`
 	Animations []Animation `json:"animations"`
 }
 
@@ -58,8 +62,9 @@ const (
 	BoundsAccessor = "accessor_bounds"
 )
 
-// Bounds is an axis-aligned box of the vertices drawn (with indices, the
-// ones they reference). glTF boxes are in the scene's space: node
+// Bounds is an axis-aligned box of the vertices drawn (in glTF with
+// indices, the ones they reference; in an OBJ, every vertex it lists).
+// glTF boxes are in the scene's space: node
 // transforms applied, skinned meshes in the pose the file stores (no
 // animation), as a viewer shows the model before it plays a clip.
 type Bounds struct {
@@ -126,8 +131,10 @@ type Image struct {
 
 // Skin is one glTF skin.
 type Skin struct {
-	Name   *string `json:"name"`
-	Joints int     `json:"joints"`
+	Name *string `json:"name"`
+	// Joints is null when the skin's joints are not a list of the file's
+	// nodes.
+	Joints *int `json:"joints"`
 }
 
 // Animation is one glTF animation (a clip).
@@ -136,7 +143,8 @@ type Animation struct {
 	// DurationS is the time in seconds of the last keyframe its channels
 	// play; null when one of their samplers or inputs cannot be read.
 	DurationS *float64 `json:"duration_s"`
-	Channels  int      `json:"channels"`
+	// Channels is null, as DurationS is, when the clip has no channels.
+	Channels *int `json:"channels"`
 }
 
 // Warning codes of inspect model.
@@ -147,6 +155,7 @@ const (
 	WarnVerticesUnknown   = "vertices_unknown"
 	WarnImageUnmeasured   = "image_size_unknown"
 	WarnDurationUnknown   = "animation_duration_unknown"
+	WarnJointsUnknown     = "joints_unknown"
 )
 
 // InspectModel measures the model at path: a .glb (by its magic, whatever

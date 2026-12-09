@@ -11,36 +11,53 @@ var (
 	ktx2Magic = []byte("\xabKTX 20\xbb\r\n\x1a\n")
 )
 
+// ktx2Header is the size of a KTX2 file's identifier, header and index.
+const ktx2Header = 80
+
 // imageSize reads an image's pixel size from its header: PNG, JPEG, WebP
 // (lossy, lossless or extended) or KTX2, told apart by their bytes. ok is
-// false for anything else, or a header too short or with a zero side.
+// false for anything else, for a header that is not all there (the whole
+// PNG IHDR chunk, the KTX2 header and index, the WebP chunk's size fields,
+// the JPEG frame header), and for a zero side.
 func imageSize(r io.ReaderAt, n int64) (format string, w, h int, ok bool) {
-	head := make([]byte, min(n, 32))
+	head := make([]byte, min(n, ktx2Header))
 	if _, err := r.ReadAt(head, 0); err != nil && err != io.EOF {
 		return "", 0, 0, false
 	}
 	le32 := func(b []byte) int { return int(binary.LittleEndian.Uint32(b)) }
 	switch {
-	case len(head) >= 24 && bytes.HasPrefix(head, pngMagic) && string(head[12:16]) == "IHDR":
+	case bytes.HasPrefix(head, pngMagic):
+		// IHDR first: its length (13), type, data and CRC.
+		if len(head) < 33 || binary.BigEndian.Uint32(head[8:]) != 13 || string(head[12:16]) != "IHDR" {
+			return "", 0, 0, false
+		}
 		format, w, h = "png", int(binary.BigEndian.Uint32(head[16:])), int(binary.BigEndian.Uint32(head[20:]))
-	case len(head) >= 28 && bytes.HasPrefix(head, ktx2Magic):
+	case bytes.HasPrefix(head, ktx2Magic):
+		if len(head) < ktx2Header {
+			return "", 0, 0, false
+		}
 		format, w, h = "ktx2", le32(head[20:]), le32(head[24:])
-	case len(head) >= 30 && string(head[:4]) == "RIFF" && string(head[8:12]) == "WEBP":
+	case len(head) >= 20 && string(head[:4]) == "RIFF" && string(head[8:12]) == "WEBP":
 		format = "webp"
+		// The first chunk must hold the bytes its sides are read from.
+		chunk := min(int64(binary.LittleEndian.Uint32(head[16:])), int64(len(head))-20)
 		switch string(head[12:16]) {
 		case "VP8 ":
-			// The key frame's start code, then 14-bit sides.
-			if !bytes.Equal(head[23:26], []byte{0x9d, 0x01, 0x2a}) {
+			// A frame tag, the key frame's start code, then 14-bit sides.
+			if chunk < 10 || !bytes.Equal(head[23:26], []byte{0x9d, 0x01, 0x2a}) {
 				return "", 0, 0, false
 			}
 			w, h = int(binary.LittleEndian.Uint16(head[26:]))&0x3fff, int(binary.LittleEndian.Uint16(head[28:]))&0x3fff
 		case "VP8L":
-			if head[20] != 0x2f {
+			if chunk < 5 || head[20] != 0x2f {
 				return "", 0, 0, false
 			}
 			bits := le32(head[21:])
 			w, h = bits&0x3fff+1, (bits>>14)&0x3fff+1
 		case "VP8X":
+			if chunk < 10 {
+				return "", 0, 0, false
+			}
 			le24 := func(b []byte) int { return int(b[0]) | int(b[1])<<8 | int(b[2])<<16 }
 			w, h = le24(head[24:])+1, le24(head[27:])+1
 		default:
@@ -88,6 +105,11 @@ func jpegSize(r io.ReaderAt, n int64) (w, h int, ok bool) {
 		length := int64(binary.BigEndian.Uint16(seg[2:]))
 		isSOF := marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc
 		if isSOF {
+			// Precision, height, width and the component count, all of
+			// the segment in the file.
+			if length < 8 || pos+2+length > n {
+				return 0, 0, false
+			}
 			if _, err := r.ReadAt(seg[4:9], pos+4); err != nil {
 				return 0, 0, false
 			}

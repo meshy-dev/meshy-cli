@@ -193,6 +193,7 @@ func unitless(abs, format string, size int64, b box, triangles, vertices int64, 
 		Geometry:   Geometry{Triangles: triangles, Vertices: &vertices},
 		Textures:   textures,
 		Skins:      []Skin{},
+		Joints:     ptr(0),
 		Animations: []Animation{},
 	}
 	warnings := []output.Warning{}
