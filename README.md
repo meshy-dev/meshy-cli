@@ -5,7 +5,7 @@
 > whose guide is on the
 > [main branch](https://github.com/meshy-dev/meshy-cli/tree/main#readme).
 > The commands changed: see
-> [Upgrading from 0.8](https://github.com/meshy-dev/meshy-cli/blob/refactor/docs/upgrading.md).
+> [Upgrading from 0.8](https://github.com/meshy-dev/meshy-cli/blob/main/docs/upgrading.md).
 
 The command line for the [Meshy API](https://docs.meshy.ai/en/api/): text-to-3D,
 image-to-3D, text-to-motion, remesh, convert, resize, UV unwrap, rigging,
@@ -98,7 +98,7 @@ came from); a terminal gets a readable view of it. Help (`--help`,
 `meshy help …`, a command group run alone such as `meshy auth`) and
 `--version` print plain text, and `tasks stream --format ndjson` prints a
 line per event, as
-[Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/refactor/docs/scripting.md)
+[Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/main/docs/scripting.md)
 says. Say `--format json` and the shape never depends on how you are run:
 
 ```bash
@@ -114,18 +114,18 @@ with, and `meshy catalog status` says which reference a run uses.
 Exit codes are stable (`3` auth, `8` timed out, `10` submission unknown, …),
 and a create whose outcome is unknown is never sent again behind your back. The envelope, the
 create, wait and download rules and the exit codes are in
-[Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/refactor/docs/scripting.md).
+[Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/main/docs/scripting.md).
 
 ## Documentation
 
-- [Using meshy-cli](https://github.com/meshy-dev/meshy-cli/blob/refactor/docs/usage.md):
+- [Using meshy-cli](https://github.com/meshy-dev/meshy-cli/blob/main/docs/usage.md):
   logins, `make`, the commands and where they come from, downloads, local
   helpers, environment variables
-- [Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/refactor/docs/scripting.md):
+- [Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/main/docs/scripting.md):
   the envelope, create and wait, downloads, exit codes
-- [Upgrading from 0.8](https://github.com/meshy-dev/meshy-cli/blob/refactor/docs/upgrading.md):
+- [Upgrading from 0.8](https://github.com/meshy-dev/meshy-cli/blob/main/docs/upgrading.md):
   the commands, flags and API v2 changes
-- [Developing](https://github.com/meshy-dev/meshy-cli/blob/refactor/docs/development.md):
+- [Developing](https://github.com/meshy-dev/meshy-cli/blob/main/docs/development.md):
   building from source
 - [Meshy API reference](https://docs.meshy.ai/en/api/): parameters and credit
   costs

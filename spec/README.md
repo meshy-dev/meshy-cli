@@ -12,9 +12,10 @@ ones a login also asks for because they change what a response holds.
 It is a copy, byte for byte, of the spec the docs site publishes at
 `https://docs.meshy.ai/api/v2/openapi.json`. The China site publishes the
 same spec at `docs.meshy.cn`, with only its site addresses changed; the CLI
-does not read those. At run time the CLI builds its commands from the spec
-the site publishes now, and falls back to this copy, which is built into the
-release (see `meshy catalog --help` and D-103 in `docs/decisions.md`).
+reads that one when it calls the China site's API. At run time the CLI
+builds its commands from the spec its site publishes now, and falls back to
+this copy, which is built into the release (see `meshy catalog --help` and
+D-103 in `docs/decisions.md`).
 
 `lock.json` pins it: `version` is the spec's `info.version`, `sha256` the
 digest of `openapi.v2.json` as committed, and `sources` the address it was
