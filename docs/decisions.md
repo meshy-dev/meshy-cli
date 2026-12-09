@@ -2264,8 +2264,8 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   cannot be met by an image nobody measured.
 - glTF is read with `inspect faces`' reader and scene walk (one `openGLTF`,
   one `counter`), so `geometry.triangles` is `inspect faces`' face count of
-  the same file, and every file `inspect faces --model` refuses is refused
-  here too, the message naming the file without the `--model:` prefix. One
+  the same file, and every `.glb` or `.gltf` that `inspect faces --model`
+  refuses is refused here too, the message naming the file without the `--model:` prefix. One
   more is refused: a fractional accessor count, which `inspect faces` judges
   unknown, cannot give a whole number of triangles. The rest of the file is read leniently:
   a part that cannot be measured is `null`, the others are still reported.
@@ -2305,8 +2305,8 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   format, as in `inspect faces`; prepare-print's validation errors are
   reported as usage errors here.
 - Not read: FBX, whose binary encoding, compressed property arrays and unit
-  settings are a parser of their own, while every Meshy model can be had as
-  GLB. It is refused by name, as are USD, 3MF, PLY, Collada and Blender
+  settings are a parser of their own, while a model can usually be
+  downloaded or exported as GLB instead. It is refused by name, as are USD, 3MF, PLY, Collada and Blender
   files. Draco and meshopt streams are not decoded (above).
 - Reviewer check: a new fact must be measured or `null` with a warning; it
   must never fall back to a default (a metre for OBJ, `0` for an unread
