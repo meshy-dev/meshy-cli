@@ -3,8 +3,9 @@
 > **This is meshy-cli 1.0**: a rewrite in Go that calls the Meshy API v2. The
 > commands changed: see
 > [Upgrading from 0.8](https://github.com/meshy-dev/meshy-cli/blob/main/docs/upgrading.md).
-> To stay on 0.8, install `meshy-cli@0.8`; its guide is on the
-> [release/0.8 branch](https://github.com/meshy-dev/meshy-cli/tree/release/0.8#readme).
+> To stay on 0.8, install `meshy-cli@0.8`. Its guide is on the
+> [release/0.8 branch](https://github.com/meshy-dev/meshy-cli/tree/release/0.8#readme),
+> written when 0.8 was the default: add `@0.8` to the install commands there.
 
 The command line for the [Meshy API](https://docs.meshy.ai/en/api/): text-to-3D,
 image-to-3D, text-to-motion, remesh, convert, resize, UV unwrap, rigging,
@@ -30,7 +31,7 @@ small Node.js script that starts that binary, so it needs Node.js (tested with
 To run it without installing:
 
 ```bash
-npm exec --yes --package=meshy-cli -- meshy --version
+npm exec --yes --package=meshy-cli@latest -- meshy --version
 ```
 
 Each release on

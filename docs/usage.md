@@ -19,7 +19,7 @@ npm installs the binary for your platform from an optional dependency
 binary, and `meshy` says so. The `meshy` command npm installs is a small
 Node.js script that starts the binary; the archives on the
 [releases page](https://github.com/meshy-dev/meshy-cli/releases) hold the
-binary alone. `npm exec --yes --package=meshy-cli -- meshy …`
+binary alone. `npm exec --yes --package=meshy-cli@latest -- meshy …`
 runs it without installing.
 
 ## Log in
@@ -416,8 +416,11 @@ Installed from npm, a command run at a terminal reads a cached answer from npm
 and, when there is a newer release, says so on stderr, with the
 `npm install` command for the package it came from (`meshy-cli` or
 `@meshy-ai/cli`). npm is
-asked at most once a day, by a background process, so a slow registry never
-delays a command. CI (`CI`, `GITHUB_ACTIONS`, `BUILD_NUMBER`, `RUN_ID`),
-`--no-update-check` and `MESHY_CLI_NO_UPDATE_NOTIFIER` turn it off. The check
-looks at the `latest` release only: a prerelease (the `next` tag) is never
-announced, and one you installed is told once its release is out.
+asked at most once a day, by a background process that a command calling the
+API starts (a dry run and the local commands, such as `doctor`, start none),
+so a slow registry never delays a command. CI (`CI`, `GITHUB_ACTIONS`,
+`BUILD_NUMBER`, `RUN_ID`), `--no-update-check` and
+`MESHY_CLI_NO_UPDATE_NOTIFIER` turn it off. The check looks at the `latest`
+release only: a prerelease (the `next` tag) is never announced, and an
+installed prerelease is told of its release like any newer one, on a run after
+that check has seen it.
