@@ -61,14 +61,19 @@ func lockFile(ctx context.Context, file string) (release func(), err error) {
 				}
 				// A leftover that cannot be removed is waited on like a
 				// held lock, so the deadline and Ctrl-C still end the wait.
-				refused = rerr
+				refused = writeFailed(rerr)
 			}
 		case runtime.GOOS == "windows" && errors.Is(err, fs.ErrPermission):
 			// A lock file another process has just removed stays "delete
 			// pending" while anything (an antivirus scan, a stat) still has
 			// it open, and creating it again is refused as access denied
-			// until then.
+			// until then. A directory that does not let this process
+			// create files answers the same, but there is no lock file
+			// there: that is a write refused.
 			refused = err
+			if _, serr := os.Stat(lock); errors.Is(serr, fs.ErrNotExist) {
+				refused = writeFailed(err)
+			}
 		default:
 			return nil, localIO(writeFailed(err), "taking the credentials lock")
 		}
