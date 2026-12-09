@@ -2318,10 +2318,11 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   and the step under way finishes: a glTF's JSON (up to 64 MiB) is parsed,
   and its scene walked and counted, whole; its texture step goes on through
   the images left, opening each to read its header (a `data:` URI is decoded
-  whole), and its clips step, once a keyframe read has stopped, goes on
-  through the inputs left, opening the buffer of any whose declared time
-  range it cannot use (no `min` from 0 up with a `max`) but reading none of
-  its keyframes; an OBJ checks before each MTL it opens
+  whole), and its clips step, once a keyframe read has stopped, goes on to
+  the clips left, each stopping at its first input it cannot use; an input
+  that would be read (no `min` with a `max` declared) may still have its
+  buffer opened, but none of its keyframes is read; an OBJ checks before
+  each MTL it opens
   and each texture header, but looks up an `mtllib` line with spaces whole
   first, and locates every texture the MTL under way names. Checking inside
   those steps as well was considered and not done: what they read is the
@@ -2345,7 +2346,8 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   things prepare-print does not, only on its own path. A record continued
   with a backslash at the end of its text (before any comment) is one
   line. A texture statement with options (`-s 1 1 1 a b.png`) is listed
-  with no size and a `material_dependency_unreadable` warning: where its
+  with no size, the texture count is `null`, and a
+  `material_dependency_unreadable` warning says why: where its
   options end and its name begins is not read here (the optional numbers
   of `-o`, `-s` and `-t` can make more than one name), and prepare-print's
   reading, the last word, can name another file. A single word that

@@ -65,8 +65,8 @@ func inspectGLTF(ctx context.Context, path string, maxJSON int64) (*ModelFacts, 
 	f.Geometry = Geometry{Triangles: int64(triangles), Meshes: &meshes, MeshInstances: &instanceCount, Primitives: &primitives}
 	// A cancelled run starts no further part. Inside one, only the block
 	// reads of vertices, indices and keyframes check: the image loop runs
-	// to its end, and the clips loop goes on past a stopped input to the
-	// inputs left.
+	// to its end, and the clips loop goes on to the clips left, each
+	// stopping at its first input it cannot use.
 	for _, part := range []func(){
 		func() { f.Geometry.Vertices = g.vertices(instances) },
 		func() { f.Bounds = g.bounds(instances) },
@@ -1108,7 +1108,7 @@ func (g *gltf) animations() []Animation {
 			g.warn(WarnDurationUnknown, "animation %d has a channel that is not an object; its channels and duration are unknown", i)
 		} else {
 			a.Channels = ptr(len(channels))
-			g.warn(WarnDurationUnknown, "animation %d has a channel whose sampler has no keyframe times it can use (none, negative, not float scalars, or no usable declared range and unreadable); its duration is unknown", i)
+			g.warn(WarnDurationUnknown, "animation %d has a channel whose sampler's keyframe times are invalid or cannot be read; its duration is unknown", i)
 		}
 		out = append(out, a)
 	}

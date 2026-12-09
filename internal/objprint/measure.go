@@ -64,7 +64,7 @@ func Measure(ctx context.Context, input string) (*Measurement, error) {
 
 // textures adds to plan the texture files the MTL text names. A statement
 // with options (map_Kd -s 1 1 1 a.png) is listed with no file and a
-// warning, so the largest side is not reported: where its options end and
+// warning, so neither the count nor the largest side is reported: where its options end and
 // its name begins is not read here, and prepare-print's reading (the last
 // word) can name another file. A single word that starts with "-" is a
 // name.
@@ -91,6 +91,9 @@ func (m *measuring) textures(plan *materialPlan, text, mtl, mtlDir, inputReal st
 			continue
 		}
 		if strings.HasPrefix(name, "-") && hasSpace(name) {
+			// Which file it names is not known, so neither is how many
+			// files the textures are.
+			plan.texturesUnknown = true
 			plan.warnings = append(plan.warnings, output.Warning{
 				Code:    warnUnreadable,
 				Message: fmt.Sprintf("%s has '%s', whose texture options inspect model does not read; its texture is not measured", mtl, line),

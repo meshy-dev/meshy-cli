@@ -903,15 +903,17 @@ func TestInspectOBJReadsWhatTheFormatAllows(t *testing.T) {
 		"split.obj":   []byte("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 \\\n 7\nv 0 0 1\n# a note \\\nf 1 2 3 \\\n4 5\n"),
 		"comment.obj": []byte("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 # exported from C:\\models\\\nf 1 3 4\n"),
 		// A statement with options is not measured: neither "color map.png"
-		// nor prepare-print's last word "map.png" is taken. A single word
-		// that starts with "-" is a name.
+		// nor prepare-print's last word "map.png" is taken, and how many
+		// files the textures are is unknown. A single word that starts
+		// with "-" is a name.
 		"tex.obj": []byte("mtllib tex.mtl\nv 0 0 0\n"),
 		"tex.mtl": []byte("newmtl a\n" +
 			"map_Kd -s 1 1 1 color map.png\n" +
 			"map_Ks spec.png\n" +
 			"map_Ns -color.png\n" +
 			"map_d -gone.png\n" +
-			"map_Bump -halo 3 bump.png\n"),
+			"map_Bump -halo 3 bump.png\n" +
+			"map_Ka -clamp on spec.png\n"), // perhaps spec.png again: the count is unknown
 		"color map.png": pngOf(t, 4096, 64),
 		"map.png":       pngOf(t, 256, 64),
 		"spec.png":      pngOf(t, 128, 64),
@@ -940,10 +942,10 @@ func TestInspectOBJReadsWhatTheFormatAllows(t *testing.T) {
 	}
 	got, warnings := inspect("tex.obj")
 	im := got.Textures.Images
-	if len(im) != 5 || *im[0].URI != "map_Kd -s 1 1 1 color map.png" || im[0].Width != nil || *im[1].URI != "spec.png" || *im[1].Width != 128 ||
+	if len(im) != 6 || got.Textures.Count != nil || im[5].Width != nil || *im[0].URI != "map_Kd -s 1 1 1 color map.png" || im[0].Width != nil || *im[1].URI != "spec.png" || *im[1].Width != 128 ||
 		*im[2].URI != "-color.png" || *im[2].Width != 48 || *im[3].URI != "-gone.png" || im[3].Width != nil || im[4].Width != nil ||
-		*got.Textures.Count != 5 || got.Textures.MaxDimension != nil ||
-		strings.Join(codes(warnings), ",") != "material_dependency_unreadable,material_dependency_missing,material_dependency_unreadable" {
+		got.Textures.MaxDimension != nil ||
+		strings.Join(codes(warnings), ",") != "material_dependency_unreadable,material_dependency_missing,material_dependency_unreadable,material_dependency_unreadable" {
 		t.Errorf("tex.obj: textures %s warnings %v", jsonOf(t, got.Textures), warnings)
 	}
 }
