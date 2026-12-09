@@ -5,12 +5,12 @@ follow the v2 API, so scripts and agent skills written for 0.8 need changes.
 Your login does not: 1.0 reads and writes the same credentials file.
 
 ```bash
-npm i -g meshy-cli@next      # the 1.0 beta
-npm i -g meshy-cli@latest    # back to 0.8
+npm i -g meshy-cli           # 1.0
+npm i -g meshy-cli@0.8       # back to 0.8
 ```
 
 Installed as `@meshy-ai/cli`? Use that name the same way
-(`npm i -g @meshy-ai/cli@next`, `@latest` to go back). The two packages share
+(`npm i -g @meshy-ai/cli`, `@0.8` to go back). The two packages share
 the `meshy` command, so to switch names, `npm uninstall -g` the one you have
 first.
 
@@ -241,7 +241,7 @@ has no v2), so these follow:
 The v2 API reference is at <https://docs.meshy.ai/en/api/>, and Meshy's
 migration guide at <https://docs.meshy.ai/en/api/migrate-to-v2>.
 
-## Not in this beta
+## Known limitations
 
 - These variables are not read: `MESHY_BASE_URL_V1`,
   `MESHY_BASE_URL_CREATIVE_LAB`, `MESHY_OAUTH_AUTHORIZE_URL`,

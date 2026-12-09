@@ -9,7 +9,7 @@ the OAuth scopes it needs and whether it may spend credits.
 ## Install
 
 ```bash
-npm i -g meshy-cli@next     # the 1.0 beta: `meshy` and `meshy-cli`
+npm i -g meshy-cli          # installs `meshy` and `meshy-cli`
 meshy doctor                # checks this machine's setup, sends nothing
 meshy doctor --check-api    # also reads the sign-in metadata and the balance (free)
 ```
@@ -19,7 +19,7 @@ npm installs the binary for your platform from an optional dependency
 binary, and `meshy` says so. The `meshy` command npm installs is a small
 Node.js script that starts the binary; the archives on the
 [releases page](https://github.com/meshy-dev/meshy-cli/releases) hold the
-binary alone. `npm exec --yes --package=meshy-cli@next -- meshy …`
+binary alone. `npm exec --yes --package=meshy-cli -- meshy …`
 runs it without installing.
 
 ## Log in
@@ -419,5 +419,5 @@ and, when there is a newer release, says so on stderr, with the
 asked at most once a day, by a background process, so a slow registry never
 delays a command. CI (`CI`, `GITHUB_ACTIONS`, `BUILD_NUMBER`, `RUN_ID`),
 `--no-update-check` and `MESHY_CLI_NO_UPDATE_NOTIFIER` turn it off. The check
-looks at the `latest` release: a beta is not told about a newer beta, so
-reinstall `meshy-cli@next` to get one.
+looks at the `latest` release only: a prerelease (the `next` tag) is never
+announced, and one you installed is told once its release is out.

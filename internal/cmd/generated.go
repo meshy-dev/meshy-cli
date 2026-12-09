@@ -342,7 +342,11 @@ func apiHelp(c *catalog.Command) (use, long string) {
 				flags = append(flags, "--"+p.Name)
 			}
 		}
-		long += "\n\nLocal files: " + strings.Join(flags, ", ") + " also take a local file path, which is sent inline as a data URI\n" +
+		verb := "take"
+		if len(flags) == 1 {
+			verb = "takes"
+		}
+		long += "\n\nLocal files: " + strings.Join(flags, ", ") + " also " + verb + " a local file path, which is sent inline as a data URI\n" +
 			"(--dry-run shows a placeholder naming the file). The API's formats and sizes are in the full parameter descriptions."
 	}
 	// Only the catalog's commands, which come from the API spec and so have
