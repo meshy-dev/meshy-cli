@@ -22,6 +22,13 @@ permissions:
 jobs:
   analyze:
     name: analyze (${{ matrix.language }})
+    # A Dependabot pull request merged with "Squash and merge" leaves a commit
+    # Dependabot authored, and GitHub runs workflows on such a commit with a
+    # read-only token, so uploading the results would fail. Its code was
+    # analyzed on the pull request, and the weekly run covers main.
+    if: >-
+      github.event_name != 'push' ||
+      github.event.head_commit.author.email != '49699333+dependabot[bot]@users.noreply.github.com'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
