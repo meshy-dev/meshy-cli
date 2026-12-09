@@ -53,7 +53,9 @@ jobs:
           exit $status
 
   # A dependency the pull request adds or changes must have no known
-  # vulnerability and a license on this list.
+  # vulnerability, and a license on this list when GitHub can identify one.
+  # One whose license GitHub cannot identify is listed in the job's log
+  # without failing it; check that one by hand.
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
