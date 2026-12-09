@@ -1,7 +1,7 @@
 {
   "spec": {
-    "version": "v0.275.0+39b815b54",
-    "sha256": "80e79b782d3a68094bb611770a1f1de7444b13aa5bfa653c8ab7c172f73a5370"
+    "version": "v0.297.0+39b815b54",
+    "sha256": "60fe0730b83425090d7fea82067d5865b69f62b378562ccb74f752cbc3d2b853"
   },
   "scopes": [
     "account:balance:read",
