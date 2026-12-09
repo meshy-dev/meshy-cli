@@ -62,8 +62,9 @@ func inspectGLTF(ctx context.Context, path string, maxJSON int64) (*ModelFacts, 
 		primitives += len(g.primitives(in.mesh))
 	}
 	f.Geometry = Geometry{Triangles: int64(triangles), Meshes: &meshes, MeshInstances: &instanceCount, Primitives: &primitives}
-	// Each part reads more of the file; a cancelled run starts no further
-	// part (the loops inside the long ones also stop).
+	// A cancelled run starts no further part. Inside one, only the block
+	// reads of vertices, indices and keyframes check, so the image loop,
+	// for one, runs to its end.
 	for _, part := range []func(){
 		func() { f.Geometry.Vertices = g.vertices(instances) },
 		func() { f.Bounds = g.bounds(instances) },

@@ -2293,13 +2293,21 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   be read, makes the box `null`.
 - A clip's `duration_s` is the last keyframe time of the samplers its
   channels use; a sampler no channel plays does not lengthen it.
-- Ctrl-C stops the reading and the run ends `interrupted` (exit 130), as
-  every command does, never with facts from a partial read. A run cancelled
-  before it starts reads nothing; one cancelled during it starts no further
-  part (geometry, textures, rig, clips, an OBJ's next MTL or texture), and
-  the long reads stop between blocks of a few thousand elements or lines.
-  The cancellation wins over any error the stopped read produced: a file
-  read part way can look malformed, and that is not what happened.
+- Ctrl-C ends the run `interrupted` (exit 130), as every command does, and
+  never with facts from a partial read. The cancellation wins over any error
+  the stopped read produced, since a file read part way can look malformed.
+  The exit and the missing result are the promise; how soon the reading
+  stops depends on where it is. The reads that grow with the geometry
+  (vertices, indices, keyframes, an STL's triangles, an OBJ's lines) stop
+  between blocks of a few thousand. The rest is checked only between steps,
+  and the step under way finishes: a glTF's JSON (up to 64 MiB) is parsed,
+  and its scene walked and counted, whole; its texture step goes on through
+  the images left, opening each to read its header (a `data:` URI is decoded
+  whole); an OBJ checks before each MTL it opens and each texture header,
+  but looks up an `mtllib` line with spaces whole first, and locates every
+  texture the MTL under way names. Checking inside those steps as well was
+  considered and not done: what they read is the JSON, material files and
+  images, not the geometry.
 - Numbers are rounded to six decimals, a micrometre in metres: the float32
   noise of a file (`0.49999997`) does not reach the agent, and `-0` is `0`.
 - A `.gltf`'s buffers and images are read through their URIs: base64 `data:`

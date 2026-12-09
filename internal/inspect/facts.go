@@ -154,7 +154,9 @@ const (
 // usage error naming it, path as the caller typed it; a part that cannot be
 // measured is null with a warning.
 //
-// A cancelled ctx stops the reading; its error is returned, not the facts.
+// A cancelled ctx ends the call with ctx's error, never the facts. The
+// reading stops at its next check: between blocks of the long reads, and
+// otherwise between steps, so the step under way finishes first.
 func InspectModel(ctx context.Context, path string, maxJSON int64) (*ModelFacts, []output.Warning, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
