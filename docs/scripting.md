@@ -41,7 +41,7 @@ does `--version`.
   "meta": {
     "catalog": {
       "source": "remote",
-      "version": "v0.275.0+39b815b54",
+      "version": "v0.297.0+39b815b54",
       "sha256": "…",
       "url": "https://docs.meshy.ai/api/v2/openapi.json"
     }
