@@ -14,10 +14,14 @@ reproduce the problem. Do not include a real API key or token.
 If one was exposed:
 
 - An API key: revoke it at <https://www.meshy.ai/developers/keys>.
-- A login: `meshy auth logout --profile <name>` asks the server that issued it
-  to revoke it, then removes it from the machine. If it reports a
-  `revoke_failed` warning, or the login is no longer on any machine you can
-  reach, revoke it in your Meshy account on the site it came from.
+- A login: with meshy-cli 1.x, `meshy auth logout --profile <name>` asks the
+  server that issued the login to revoke it, then removes it from the
+  machine; the result's `revoked` list names the profile once the server has
+  revoked it. If it does not (a `revoke_failed` warning, or no such profile
+  on that machine), or the login is no longer on any machine you can reach,
+  revoke it in your Meshy account on the site it came from, under
+  Settings → Authorized apps. meshy-cli 0.8 only removes a login from the
+  machine.
 
 ## Supported versions
 
