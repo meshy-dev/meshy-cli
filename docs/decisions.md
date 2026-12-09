@@ -2303,11 +2303,13 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   and the step under way finishes: a glTF's JSON (up to 64 MiB) is parsed,
   and its scene walked and counted, whole; its texture step goes on through
   the images left, opening each to read its header (a `data:` URI is decoded
-  whole); an OBJ checks before each MTL it opens and each texture header,
-  but looks up an `mtllib` line with spaces whole first, and locates every
-  texture the MTL under way names. Checking inside those steps as well was
-  considered and not done: what they read is the JSON, material files and
-  images, not the vertex or keyframe data.
+  whole), and its clips step, once a keyframe read has stopped, goes on
+  through the inputs left, opening the buffer of any that declares no max
+  but reading none of its keyframes; an OBJ checks before each MTL it opens
+  and each texture header, but looks up an `mtllib` line with spaces whole
+  first, and locates every texture the MTL under way names. Checking inside
+  those steps as well was considered and not done: what they read is the
+  JSON, material files and images, not the vertex or keyframe data.
 - Numbers are rounded to six decimals, a micrometre in metres: the float32
   noise of a file (`0.49999997`) does not reach the agent, and `-0` is `0`.
 - A `.gltf`'s buffers and images are read through their URIs: base64 `data:`
