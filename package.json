@@ -1,6 +1,6 @@
 {
   "name": "meshy-cli",
-  "version": "1.0.0-beta.0",
+  "version": "1.0.0",
   "description": "Official command-line interface for the Meshy AI API: 3D models, textures, rigging, animation and images from a terminal or an AI agent.",
   "license": "MIT",
   "repository": {
@@ -41,11 +41,11 @@
     "x64"
   ],
   "optionalDependencies": {
-    "@meshy-ai/cli-darwin-arm64": "1.0.0-beta.0",
-    "@meshy-ai/cli-darwin-x64": "1.0.0-beta.0",
-    "@meshy-ai/cli-linux-arm64": "1.0.0-beta.0",
-    "@meshy-ai/cli-linux-x64": "1.0.0-beta.0",
-    "@meshy-ai/cli-win32-arm64": "1.0.0-beta.0",
-    "@meshy-ai/cli-win32-x64": "1.0.0-beta.0"
+    "@meshy-ai/cli-darwin-arm64": "1.0.0",
+    "@meshy-ai/cli-darwin-x64": "1.0.0",
+    "@meshy-ai/cli-linux-arm64": "1.0.0",
+    "@meshy-ai/cli-linux-x64": "1.0.0",
+    "@meshy-ai/cli-win32-arm64": "1.0.0",
+    "@meshy-ai/cli-win32-x64": "1.0.0"
   }
 }

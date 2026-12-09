@@ -1,11 +1,11 @@
 # meshy-cli
 
-> **This is meshy-cli 1.0, in beta**: a rewrite in Go that calls the Meshy API
-> v2. Install it as `meshy-cli@next`; `npm i -g meshy-cli` still installs 0.8,
-> whose guide is on the
-> [release/0.8 branch](https://github.com/meshy-dev/meshy-cli/tree/release/0.8#readme).
-> The commands changed: see
+> **This is meshy-cli 1.0**: a rewrite in Go that calls the Meshy API v2. The
+> commands changed: see
 > [Upgrading from 0.8](https://github.com/meshy-dev/meshy-cli/blob/main/docs/upgrading.md).
+> To stay on 0.8, install `meshy-cli@0.8`. Its guide is on the
+> [release/0.8 branch](https://github.com/meshy-dev/meshy-cli/tree/release/0.8#readme),
+> written when 0.8 was the default: add `@0.8` to the install commands there.
 
 The command line for the [Meshy API](https://docs.meshy.ai/en/api/): text-to-3D,
 image-to-3D, text-to-motion, remesh, convert, resize, UV unwrap, rigging,
@@ -17,7 +17,7 @@ a terminal gets a readable view, a pipe or an agent gets JSON.
 ## Install
 
 ```bash
-npm i -g meshy-cli@next   # installs `meshy` and `meshy-cli`
+npm i -g meshy-cli        # installs `meshy` and `meshy-cli`
 meshy --version
 meshy doctor              # checks this machine's setup, sends nothing
 ```
@@ -31,7 +31,7 @@ small Node.js script that starts that binary, so it needs Node.js (tested with
 To run it without installing:
 
 ```bash
-npm exec --yes --package=meshy-cli@next -- meshy --version
+npm exec --yes --package=meshy-cli@latest -- meshy --version
 ```
 
 Each release on
@@ -39,10 +39,10 @@ Each release on
 per platform and a `checksums.txt`.
 
 The same build is published as
-[`@meshy-ai/cli`](https://www.npmjs.com/package/@meshy-ai/cli), with the same
-tags: `@meshy-ai/cli@next` is this beta and `@latest` is 0.8. **Install one,
-not both**: they share the `meshy` command, and npm refuses the second with
-`EEXIST`. To switch, `npm uninstall -g` the one you have first.
+[`@meshy-ai/cli`](https://www.npmjs.com/package/@meshy-ai/cli), at the same
+versions: `npm i -g @meshy-ai/cli` installs 1.0 and `@meshy-ai/cli@0.8` 0.8.
+**Install one, not both**: they share the `meshy` command, and npm refuses the
+second with `EEXIST`. To switch, `npm uninstall -g` the one you have first.
 
 ## Log in
 

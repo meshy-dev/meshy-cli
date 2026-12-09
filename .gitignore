@@ -1,5 +1,7 @@
 node_modules
 /dist
+/meshy
+/meshy.exe
 *.log
 .env
 .env.local

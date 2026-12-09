@@ -398,7 +398,7 @@ func TestDownloadCommand(t *testing.T) {
 
 func TestHelpShowsHintBillingAndLocalFiles(t *testing.T) {
 	r := runEnv(t, map[string]string{}, "rigging", "create", "--help")
-	for _, want := range []string{"remesh create first", "Billing: may spend credits", "Local files: --model-url", "A local file path works too"} {
+	for _, want := range []string{"remesh create first", "Billing: may spend credits", "Local files: --model-url also takes a local file path", "A local file path works too"} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("rigging create --help lacks %q", want)
 		}
