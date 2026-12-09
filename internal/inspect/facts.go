@@ -156,9 +156,14 @@ const (
 //
 // A cancelled ctx stops the reading; its error is returned, not the facts.
 func InspectModel(ctx context.Context, path string, maxJSON int64) (*ModelFacts, []output.Warning, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	f, w, err := inspectModel(ctx, path, maxJSON)
-	if err == nil {
-		err = ctx.Err()
+	// A cancellation wins over whatever the reading made of it: a read
+	// stopped part way can look like a malformed file.
+	if cancelled := ctx.Err(); cancelled != nil {
+		return nil, nil, cancelled
 	}
 	if err != nil {
 		return nil, nil, err

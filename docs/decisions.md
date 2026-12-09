@@ -2280,8 +2280,9 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   move the lowest point. Every such vertex is read when it can be (float, or
   normalized integers as `KHR_mesh_quantization` stores them, any stride), so
   a rotation does not inflate the box. A meshopt-compressed view is read
-  through its uncompressed data when its buffer holds it; a placeholder
-  buffer (`fallback: true`) is never read. Positions or indices that cannot
+  through its uncompressed data wherever a buffer holds it, a buffer marked
+  `fallback: true` included (gltfpack `-cf` writes real data there); only a
+  placeholder buffer without data is not. Positions or indices that cannot
   be read (Draco, meshopt without uncompressed data, sparse) are not decoded:
   the accessor's declared `min`/`max` (stored unnormalized, as the
   specification says) is placed as a box instead, by every joint matrix of a
@@ -2293,7 +2294,12 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 - A clip's `duration_s` is the last keyframe time of the samplers its
   channels use; a sampler no channel plays does not lengthen it.
 - Ctrl-C stops the reading and the run ends `interrupted` (exit 130), as
-  every command does, never with facts from a partial read.
+  every command does, never with facts from a partial read. A run cancelled
+  before it starts reads nothing; one cancelled during it starts no further
+  part (geometry, textures, rig, clips, an OBJ's next MTL or texture), and
+  the long reads stop between blocks of a few thousand elements or lines.
+  The cancellation wins over any error the stopped read produced: a file
+  read part way can look malformed, and that is not what happened.
 - Numbers are rounded to six decimals, a micrometre in metres: the float32
   noise of a file (`0.49999997`) does not reach the agent, and `-0` is `0`.
 - A `.gltf`'s buffers and images are read through their URIs: base64 `data:`
@@ -2310,13 +2316,17 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   directory tree as prepare-print resolves them; one that is missing or
   outside is listed with a `null` size, and when an MTL file itself cannot
   be read, `count` and `max_dimension` are `null` as well, since its
-  textures are unknown. A face record's comment (`f 1 2 3 # …`) is not a
-  vertex. An STL is binary when its size is what its header's triangle count
-  says (some binary files start with `solid` too), ASCII otherwise; an ASCII
-  STL must close every facet with three vertices and every solid with
-  `endsolid`, so a truncated file is refused rather than read as a smaller
-  model. Neither format defines a unit or an up axis, so `units`, `up_axis`,
-  `height` and `bottom` are `null` rather than an assumed metre and +Y.
+  textures are unknown. An MTL file or texture that exists but cannot be
+  reached or read (permissions) is the same: a
+  `material_dependency_unreadable` warning and a partial result, where
+  prepare-print still refuses the OBJ, as before. A face record's comment
+  (`f 1 2 3 # …`) is not a vertex. An STL is binary when its size is what
+  its header's triangle count says (some binary files start with `solid`
+  too), ASCII otherwise; an ASCII STL must close every facet with three
+  vertices and every solid with `endsolid`, so a truncated file is refused
+  rather than read as a smaller model. Neither format defines a unit or an
+  up axis, so `units`, `up_axis`, `height` and `bottom` are `null` rather
+  than an assumed metre and +Y.
 - Every problem with the named file is a usage error (exit 2), whatever its
   format, as in `inspect faces`; prepare-print's validation errors are
   reported as usage errors here.

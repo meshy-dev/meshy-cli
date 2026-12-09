@@ -18,8 +18,8 @@ type Measurement struct {
 	Triangles int64
 	// Textures are the texture files its MTL files name, as prepare-print
 	// resolves them inside the OBJ's directory tree; Warnings name the
-	// references that are missing or outside. TexturesKnown is false when
-	// an MTL file could not be read, so Textures may miss some.
+	// references that are missing, outside or unreadable. TexturesKnown is
+	// false when an MTL file could not be read, so Textures may miss some.
 	Textures      []Texture
 	TexturesKnown bool
 	Warnings      []output.Warning
@@ -27,14 +27,18 @@ type Measurement struct {
 
 // Measure reads the OBJ at input (an absolute path) as pass 1 of Prepare
 // reads it, with the same refusals, and resolves its materials as Prepare
-// does. A cancelled ctx stops the scan with ctx's error.
+// does, except that an MTL file or texture it cannot reach or read is a
+// warning (material_dependency_unreadable) rather than an error. A cancelled ctx stops the scan with ctx's error.
 func Measure(ctx context.Context, input string) (*Measurement, error) {
 	sc, err := scan(input, ctx.Err)
 	if err != nil {
 		return nil, err
 	}
 	dir := filepath.Dir(input)
-	plan, err := planMaterials(sc.mtllib, dir, dir, false)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	plan, err := planMaterials(sc.mtllib, dir, dir, false, &measuring{stop: ctx.Err})
 	if err != nil {
 		return nil, err
 	}

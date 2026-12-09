@@ -26,8 +26,14 @@ func inspectGLTF(ctx context.Context, path string, maxJSON int64) (*ModelFacts, 
 		return nil, nil, err
 	}
 	defer doc.close()
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	c := counter{path: path, root: doc.root}
 	triangles, instanceCount, err := c.count()
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -56,11 +62,20 @@ func inspectGLTF(ctx context.Context, path string, maxJSON int64) (*ModelFacts, 
 		primitives += len(g.primitives(in.mesh))
 	}
 	f.Geometry = Geometry{Triangles: int64(triangles), Meshes: &meshes, MeshInstances: &instanceCount, Primitives: &primitives}
-	f.Geometry.Vertices = g.vertices(instances)
-	f.Bounds = g.bounds(instances)
-	f.Textures = g.images()
-	f.Skins, f.Joints = g.skins()
-	f.Animations = g.animations()
+	// Each part reads more of the file; a cancelled run starts no further
+	// part (the loops inside the long ones also stop).
+	for _, part := range []func(){
+		func() { f.Geometry.Vertices = g.vertices(instances) },
+		func() { f.Bounds = g.bounds(instances) },
+		func() { f.Textures = g.images() },
+		func() { f.Skins, f.Joints = g.skins() },
+		func() { f.Animations = g.animations() },
+	} {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		part()
+	}
 	return f, g.warnings, nil
 }
 
@@ -810,9 +825,9 @@ func (g *gltf) bufferView(index int) (io.ReaderAt, int64, int64, string) {
 		return nil, 0, 0, fmt.Sprintf("buffer view %d does not exist", index)
 	}
 	// A meshopt-compressed view's own buffer, byteOffset and byteLength
-	// name its uncompressed data, which is read when the buffer holds it
-	// (not a placeholder: see loadBuffer). The compressed stream is not
-	// decoded.
+	// name its uncompressed data, which is read when the buffer holds it,
+	// whether or not the buffer is marked fallback; a placeholder without
+	// data is not read (loadBuffer). The compressed stream is not decoded.
 	bufIndex, ok1 := intOf(bv["buffer"])
 	length, ok2 := intOf(bv["byteLength"])
 	offset, _ := intOf(bv["byteOffset"])
@@ -852,13 +867,6 @@ func (g *gltf) loadBuffer(index int) bufferData {
 	if buf == nil {
 		return bufferData{why: fmt.Sprintf("buffer %d does not exist", index)}
 	}
-	if ext, _ := buf["extensions"].(map[string]any); ext != nil {
-		for _, name := range []string{"EXT_meshopt_compression", "KHR_meshopt_compression"} {
-			if m, _ := ext[name].(map[string]any); m != nil && m["fallback"] == true {
-				return bufferData{why: "compressed with " + name + " (its uncompressed buffer is a placeholder)"}
-			}
-		}
-	}
 	uri, hasURI := buf["uri"].(string)
 	if !hasURI {
 		if g.doc.format == "glb" && index == 0 && g.doc.binLength >= 0 {
@@ -867,7 +875,8 @@ func (g *gltf) loadBuffer(index int) bufferData {
 			}
 			return bufferData{r: io.NewSectionReader(g.doc.f, g.doc.binOffset, g.doc.binLength), length: g.doc.binLength}
 		}
-		return bufferData{why: fmt.Sprintf("buffer %d has no data", index)}
+		// A meshopt fallback buffer may be a placeholder without data.
+		return bufferData{why: fmt.Sprintf("buffer %d has no data (a meshopt placeholder holds none)", index)}
 	}
 	r, n, _, why := g.openURI(uri)
 	if why != "" {

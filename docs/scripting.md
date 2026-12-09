@@ -310,8 +310,8 @@ and 130 (`interrupted`) on Ctrl-C.
   size is read from the image's bytes (PNG, JPEG, WebP, KTX2), not from its
   name. `max_dimension` is the largest width or height, and `null` when there
   is no image or any image could not be measured, so a limit is never met
-  by an image nobody measured. When an OBJ's MTL file cannot be read, its
-  textures are unknown: `count` and `max_dimension` are both `null`, and the
+  by an image nobody measured. When an OBJ's MTL file is missing or cannot be
+  read, its textures are unknown: `count` and `max_dimension` are both `null`, and the
   textures found are still listed.
 - **Rig and clips.** `skins` lists each skin with its joint count, `joints`
   counts the distinct joints, and `animations` lists each clip's `name`,
@@ -320,8 +320,8 @@ and 130 (`interrupted`) on Ctrl-C.
 - **A value it cannot measure is `null`, never a guess,** and a warning says
   why: `no_geometry`, `bounds_unknown`, `bounds_approximate`,
   `vertices_unknown`, `image_size_unknown`, `animation_duration_unknown`, and
-  for an OBJ, `material_dependency_missing` or
-  `material_dependency_outside_input_dir`.
+  for an OBJ, `material_dependency_missing`,
+  `material_dependency_outside_input_dir` or `material_dependency_unreadable`.
 
 ```bash
 meshy inspect model chair.glb --format json |

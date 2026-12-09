@@ -22,6 +22,7 @@ const (
 	warnMissing      = "material_dependency_missing"
 	warnNotCopied    = "material_dependencies_not_copied"
 	warnAlreadyThere = "material_dependency_already_present"
+	warnUnreadable   = "material_dependency_unreadable"
 	locatedFound     = "found"
 	locatedOutside   = "outside"
 	locatedMissing   = "missing"
@@ -209,11 +210,19 @@ type Texture struct {
 	Ref, Path string
 }
 
+// measuring is how inspect model plans: an MTL file or texture it cannot
+// reach or read is a warning (the textures it would name are unknown), not
+// an error, and stop is asked before each MTL file.
+type measuring struct {
+	stop func() error
+}
+
 // planMaterials resolves every mtllib and the textures inside each MTL,
 // relative to the input's directory and only inside it. With wantCopies it
 // also lists where each found file goes below outputDir, keeping its place
-// relative to the input.
-func planMaterials(refs []string, inputDir, outputDir string, wantCopies bool) (*materialPlan, error) {
+// relative to the input. m is nil for prepare-print, which fails on a file
+// it cannot reach or read.
+func planMaterials(refs []string, inputDir, outputDir string, wantCopies bool, m *measuring) (*materialPlan, error) {
 	plan := &materialPlan{missing: []string{}, warnings: []output.Warning{}}
 	inputReal, err := files.RealPath(inputDir)
 	if err != nil {
@@ -235,6 +244,18 @@ func planMaterials(refs []string, inputDir, outputDir string, wantCopies bool) (
 			Message: fmt.Sprintf("%s references '%s', which does not exist next to the input", origin, ref),
 		})
 	}
+	// unreadable records, when measuring, a file that could not be reached
+	// or read; it reports whether err was handled so.
+	unreadable := func(ref, origin string, err error) bool {
+		if m == nil {
+			return false
+		}
+		plan.warnings = append(plan.warnings, output.Warning{
+			Code:    warnUnreadable,
+			Message: fmt.Sprintf("%s references '%s', which cannot be read (%v)", origin, ref, err),
+		})
+		return true
+	}
 	schedule := func(ref, real string) {
 		if !wantCopies {
 			return
@@ -254,17 +275,26 @@ func planMaterials(refs []string, inputDir, outputDir string, wantCopies bool) (
 		names := []string{written}
 		if hasSpace(written) {
 			l, err := locateDependency(written, inputDir, inputReal)
-			if err != nil {
+			if err != nil && m == nil {
 				return nil, err
 			}
-			if l.kind != locatedFound {
+			if err != nil || l.kind != locatedFound {
 				names = fields(written)
 			}
 		}
 		for _, name := range names {
+			if m != nil {
+				if err := m.stop(); err != nil {
+					return nil, err
+				}
+			}
 			l, err := locateDependency(name, inputDir, inputReal)
 			if err != nil {
-				return nil, err
+				if !unreadable(name, "mtllib", err) {
+					return nil, err
+				}
+				plan.texturesUnknown = true
+				continue
 			}
 			if l.kind != locatedFound {
 				note(name, l, "mtllib")
@@ -274,16 +304,22 @@ func planMaterials(refs []string, inputDir, outputDir string, wantCopies bool) (
 			schedule(name, l.real)
 			raw, err := os.ReadFile(l.real)
 			if err != nil {
-				return nil, &output.Error{Code: output.CodeLocalIO, Message: fmt.Sprintf("failed to read material file %s: %v", l.path, err), Err: err}
+				if !unreadable(name, "mtllib", err) {
+					return nil, &output.Error{Code: output.CodeLocalIO, Message: fmt.Sprintf("failed to read material file %s: %v", l.path, err), Err: err}
+				}
+				plan.texturesUnknown = true
+				continue
 			}
 			mtlDir := filepath.Dir(l.real)
 			for _, tex := range textureReferences(string(decodeUTF8(raw))) {
 				t, err := locateDependency(tex, mtlDir, inputReal)
-				if err != nil {
+				if err != nil && !unreadable(tex, name, err) {
 					return nil, err
 				}
-				if t.kind != locatedFound {
-					note(tex, t, name)
+				if err != nil || t.kind != locatedFound {
+					if err == nil {
+						note(tex, t, name)
+					}
 					if !slices.ContainsFunc(plan.textures, func(x Texture) bool { return x.Path == "" && x.Ref == tex }) {
 						plan.textures = append(plan.textures, Texture{Ref: tex})
 					}

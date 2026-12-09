@@ -226,7 +226,7 @@ func Prepare(input string, o Options) (*Report, error) {
 	// refused up front.
 	crossDir := !o.InPlace && !files.SameDir(outputDir, inputDir)
 	wantCopies := crossDir && !o.GeometryOnly
-	plan, err := planMaterials(sc.mtllib, inputDir, outputDir, wantCopies)
+	plan, err := planMaterials(sc.mtllib, inputDir, outputDir, wantCopies, nil)
 	if err != nil {
 		return nil, err
 	}

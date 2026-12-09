@@ -256,26 +256,29 @@ func TestInspectGLBBoundsHoldOnlyDrawnVertices(t *testing.T) {
 }
 
 func TestInspectGLBReadsMeshoptFallbackData(t *testing.T) {
-	// A meshopt view whose own buffer holds the uncompressed data is read;
-	// one whose buffer is a placeholder is not.
+	// A meshopt view is read through its uncompressed data wherever a
+	// buffer holds it, a buffer marked fallback included; a placeholder
+	// buffer without data is not read.
 	meshopt := map[string]any{"EXT_meshopt_compression": map[string]any{"buffer": 0, "byteLength": 36, "byteStride": 12, "count": 3, "mode": "ATTRIBUTES"}}
+	fallback := map[string]any{"EXT_meshopt_compression": map[string]any{"fallback": true}}
+	tri := [][3]float32{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}
 	cases := map[string]struct {
-		placeholder bool
-		method      string
+		buffer map[string]any // the view's buffer, nil for buffer 0
+		method string
 	}{
-		"uncompressed data": {false, BoundsVertices},
-		"placeholder":       {true, BoundsAccessor},
+		"data in buffer 0": {nil, BoundsVertices},
+		"fallback buffer with data": {map[string]any{"byteLength": 36, "extensions": fallback,
+			"uri": "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(le(tri))}, BoundsVertices},
+		"placeholder without data": {map[string]any{"byteLength": 36, "extensions": fallback}, BoundsAccessor},
 	}
 	for name, c := range cases {
 		var f fixture
-		a := f.points([3]float32{0, 0, 0}, [3]float32{1, 0, 0}, [3]float32{0, 1, 0})
+		a := f.points(tri...)
 		view := f.views[f.accessors[a].(map[string]any)["bufferView"].(int)].(map[string]any)
 		view["extensions"] = meshopt
-		if c.placeholder {
-			// Bytes a placeholder may carry are not the model's (zeros here).
-			f.buffers = append(f.buffers, map[string]any{"byteLength": 36, "uri": "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(make([]byte, 36)),
-				"extensions": map[string]any{"EXT_meshopt_compression": map[string]any{"fallback": true}}})
-			view["buffer"] = 1
+		if c.buffer != nil {
+			f.buffers = append(f.buffers, c.buffer)
+			view["buffer"], view["byteOffset"] = 1, 0
 		}
 		// 45° about Z, so the declared box is larger than the vertices'.
 		got, w := inspectFile(t, "m.glb", f.glb(oneMesh(map[string]any{"rotation": []any{0, 0, math.Sin(math.Pi / 8), math.Cos(math.Pi / 8)}}, pos(a))))
@@ -652,6 +655,55 @@ func TestInspectOBJ(t *testing.T) {
 	if got.Textures.Count != nil || got.Textures.MaxDimension != nil || len(got.Textures.Images) != 2 || *got.Textures.Images[0].Width != 512 ||
 		!strings.Contains(jsonOf(t, warnings), "gone.mtl") {
 		t.Errorf("textures %s warnings %v", jsonOf(t, got.Textures), warnings)
+	}
+}
+
+// laterCancel reports a cancellation from its n-th Err call on, as a
+// Ctrl-C arriving while the file is read.
+type laterCancel struct {
+	context.Context
+	calls, n int
+}
+
+func (c *laterCancel) Err() error {
+	c.calls++
+	if c.calls >= c.n {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestInspectModelStopsWhereTheCancellationArrives(t *testing.T) {
+	// A model with every part: vertices, an image and a clip.
+	var f fixture
+	a := f.points([3]float32{0, 0, 0}, [3]float32{0, 1, 0}, [3]float32{1, 0, 0})
+	input := f.accessor(map[string]any{"componentType": 5126, "type": "SCALAR", "count": 2}, le([]float32{0, 1}), 0)
+	js := oneMesh(map[string]any{}, pos(a))
+	js["images"] = []any{map[string]any{"bufferView": f.view(pngOf(t, 4, 4), 0)}}
+	js["animations"] = []any{map[string]any{"channels": []any{map[string]any{"sampler": 0}}, "samplers": []any{map[string]any{"input": input}}}}
+	path := write(t, "m.glb", f.glb(js))
+
+	whole := &laterCancel{Context: t.Context(), n: 1 << 30}
+	if _, _, err := InspectModel(whole, path, MaxModelJSON); err != nil {
+		t.Fatal(err)
+	}
+	// Wherever it arrives, the run ends interrupted, at the next check.
+	for n := 1; n <= whole.calls; n++ {
+		ctx := &laterCancel{Context: t.Context(), n: n}
+		got, _, err := InspectModel(ctx, path, MaxModelJSON)
+		if !errors.Is(err, context.Canceled) || got != nil || ctx.calls > n+2 {
+			t.Errorf("cancelled at check %d of %d: %v, %v after %d checks", n, whole.calls, got, err, ctx.calls)
+		}
+		// Cancelled before it starts, it reads nothing: one check, no part.
+		if n == 1 && ctx.calls != 1 {
+			t.Errorf("cancelled before the start: %d checks", ctx.calls)
+		}
+	}
+	// A cancellation wins over the error of a file read in part (here its
+	// JSON chunk ends early).
+	bad := write(t, "bad.glb", glb(`{"meshes":[]}`)[:24])
+	if _, _, err := InspectModel(&laterCancel{Context: t.Context(), n: 2}, bad, MaxModelJSON); !errors.Is(err, context.Canceled) {
+		t.Errorf("malformed file, cancelled while read: %v", err)
 	}
 }
 

@@ -40,6 +40,9 @@ func inspectOBJ(ctx context.Context, path string) (*ModelFacts, []output.Warning
 	t := Textures{Images: []Image{}}
 	var warnings []output.Warning
 	for _, tex := range m.Textures {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		ref := tex.Ref
 		im := Image{URI: &ref, Location: ImageFile}
 		why := ""
