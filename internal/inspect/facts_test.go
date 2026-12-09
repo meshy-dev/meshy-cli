@@ -899,38 +899,24 @@ func TestInspectOBJReadsWhatTheFormatAllows(t *testing.T) {
 		// A pentagon written on one line, and continued onto a second; a
 		// vertex continued; a comment ending in a backslash continues
 		// nothing.
-		"one.obj":   []byte("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nf 1 2 3 4 5\n"),
-		"split.obj": []byte("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 \\\n 7\nv 0 0 1\n# a note \\\nf 1 2 3 \\\n4 5\n"),
-		// Texture options as the MTL format defines them, before a name
-		// with a space; a name that is only the last word must not win.
-		"opts.obj": []byte("mtllib opts.mtl\nv 0 0 0\n"),
-		"opts.mtl": []byte("newmtl a\nmap_Kd -s 1 1 1 -bm 0.5 color map.png\nmap_Ks -o 0.5 -clamp on spec.png\nmap_Bump -s 2 color map.png\n"),
-		// An option inspect model does not know: that texture is unknown.
-		"odd.obj":       []byte("mtllib odd.mtl\nv 0 0 0\n"),
-		"odd.mtl":       []byte("newmtl a\nmap_Kd spec.png\nmap_Bump -halo 3 bump.png\nmap_Ka -s 1 -halo 2 spec.png\n"),
+		"one.obj":     []byte("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nf 1 2 3 4 5\n"),
+		"split.obj":   []byte("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 \\\n 7\nv 0 0 1\n# a note \\\nf 1 2 3 \\\n4 5\n"),
+		"comment.obj": []byte("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 # exported from C:\\models\\\nf 1 3 4\n"),
+		// A statement with options is not measured: neither "color map.png"
+		// nor prepare-print's last word "map.png" is taken. A single word
+		// that starts with "-" is a name.
+		"tex.obj": []byte("mtllib tex.mtl\nv 0 0 0\n"),
+		"tex.mtl": []byte("newmtl a\n" +
+			"map_Kd -s 1 1 1 color map.png\n" +
+			"map_Ks spec.png\n" +
+			"map_Ns -color.png\n" +
+			"map_d -gone.png\n" +
+			"map_Bump -halo 3 bump.png\n"),
 		"color map.png": pngOf(t, 4096, 64),
 		"map.png":       pngOf(t, 256, 64),
 		"spec.png":      pngOf(t, 128, 64),
+		"-color.png":    pngOf(t, 48, 48),
 		"bump.png":      pngOf(t, 64, 64),
-		// The whole text of the unknown option is a file too: still unknown.
-		"-halo 3 bump.png": pngOf(t, 32, 32),
-		// A comment that ends in a backslash continues nothing.
-		"comment.obj": []byte("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 # exported from C:\\models\\\nf 1 3 4\n"),
-		// Statements whose file cannot be told, and names that only look
-		// like options.
-		"tricky.obj": []byte("mtllib tricky.mtl\nv 0 0 0\n"),
-		"tricky.mtl": []byte("newmtl a\n" +
-			"map_Kd -s 1 07 color map.png\n" + // "color map.png" or "07 color map.png": both exist
-			"map_Ka -bm -halo color.png\n" + // -bm needs a number
-			"map_Ks -o -0.5 0.25 neg.png\n" + // a negative value, then "neg.png" (no "0.25 neg.png")
-			"map_Ns -color.png\n" + // a file named like an option
-			"map_d -gone.png\n" + // the same, missing
-			"bump -s 1 1 1\n" + // "-s 1 1" and a file "1" is the one reading with a name: missing
-			"disp -s 1 07 -color.png\n"), // "-color.png" or "07 -color.png": both exist
-		"07 color map.png": pngOf(t, 256, 64),
-		"neg.png":          pngOf(t, 32, 32),
-		"-color.png":       pngOf(t, 48, 48),
-		"07 -color.png":    pngOf(t, 4096, 64),
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
 			t.Fatal(err)
@@ -944,33 +930,21 @@ func TestInspectOBJReadsWhatTheFormatAllows(t *testing.T) {
 		}
 		return got, warnings
 	}
-	for _, name := range []string{"one.obj", "split.obj"} {
-		if got, _ := inspect(name); got.Geometry.Triangles != 3 || *got.Geometry.Vertices != 5 {
-			t.Errorf("%s: geometry %s", name, jsonOf(t, got.Geometry))
+	for name, want := range map[string]int64{"one.obj": 3, "split.obj": 3, "comment.obj": 2} {
+		if got, _ := inspect(name); got.Geometry.Triangles != want {
+			t.Errorf("%s: geometry %s, want %d triangles", name, jsonOf(t, got.Geometry), want)
 		}
 	}
-	if got, _ := inspect("split.obj"); got.Bounds.Max != vec(1, 1, 7) {
+	if got, _ := inspect("split.obj"); got.Bounds.Max != vec(1, 1, 7) || *got.Geometry.Vertices != 5 {
 		t.Errorf("split.obj: bounds %s", jsonOf(t, got.Bounds))
 	}
-	got, warnings := inspect("opts.obj")
-	if im := got.Textures.Images; len(im) != 2 || *im[0].URI != "color map.png" || *im[0].Width != 4096 || *im[1].URI != "spec.png" ||
-		*got.Textures.MaxDimension != 4096 || len(warnings) != 0 {
-		t.Errorf("opts.obj: textures %s warnings %v", jsonOf(t, got.Textures), warnings)
-	}
-	if got, _ := inspect("comment.obj"); got.Geometry.Triangles != 2 {
-		t.Errorf("comment.obj: geometry %s", jsonOf(t, got.Geometry))
-	}
-	got, warnings = inspect("tricky.obj")
-	if im := got.Textures.Images; len(im) != 7 || *im[5].URI != "1" || im[5].Width != nil || im[6].Width != nil || im[0].Width != nil || im[1].Width != nil || *im[2].URI != "neg.png" || *im[2].Width != 32 ||
-		*im[3].URI != "-color.png" || *im[3].Width != 48 || *im[4].URI != "-gone.png" || im[4].Width != nil || got.Textures.MaxDimension != nil ||
-		strings.Join(codes(warnings), ",") != "material_dependency_unreadable,material_dependency_unreadable,material_dependency_missing,material_dependency_missing,material_dependency_unreadable" {
-		t.Errorf("tricky.obj: textures %s warnings %v", jsonOf(t, got.Textures), warnings)
-	}
-	got, warnings = inspect("odd.obj")
-	if *got.Textures.Count != 3 || got.Textures.MaxDimension != nil || len(warnings) != 2 ||
-		!strings.Contains(warnings[0].Message, "-halo 3") || !strings.Contains(warnings[1].Message, "-halo 2") ||
-		strings.Count(jsonOf(t, warnings), "does not know") != 2 {
-		t.Errorf("odd.obj: textures %s warnings %v", jsonOf(t, got.Textures), warnings)
+	got, warnings := inspect("tex.obj")
+	im := got.Textures.Images
+	if len(im) != 5 || *im[0].URI != "map_Kd -s 1 1 1 color map.png" || im[0].Width != nil || *im[1].URI != "spec.png" || *im[1].Width != 128 ||
+		*im[2].URI != "-color.png" || *im[2].Width != 48 || *im[3].URI != "-gone.png" || im[3].Width != nil || im[4].Width != nil ||
+		*got.Textures.Count != 5 || got.Textures.MaxDimension != nil ||
+		strings.Join(codes(warnings), ",") != "material_dependency_unreadable,material_dependency_missing,material_dependency_unreadable" {
+		t.Errorf("tex.obj: textures %s warnings %v", jsonOf(t, got.Textures), warnings)
 	}
 }
 
