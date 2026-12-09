@@ -27,8 +27,11 @@ type Measurement struct {
 
 // Measure reads the OBJ at input (an absolute path) as pass 1 of Prepare
 // reads it, with the same refusals, and resolves its materials as Prepare
-// does, except that an MTL file or texture it cannot reach or read is a
-// warning (material_dependency_unreadable) rather than an error. A cancelled ctx stops the scan with ctx's error.
+// does, except that an MTL file it cannot read, or an MTL file or texture
+// whose place it cannot check, is a warning (material_dependency_unreadable)
+// rather than an error. A permission error on a folder on the way is
+// reported as missing, as prepare-print reports it. Texture files are not
+// opened here. A cancelled ctx stops the scan with ctx's error.
 func Measure(ctx context.Context, input string) (*Measurement, error) {
 	sc, err := scan(input, ctx.Err)
 	if err != nil {

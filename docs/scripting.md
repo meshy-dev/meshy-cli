@@ -320,8 +320,9 @@ and 130 (`interrupted`) on Ctrl-C.
 - **A value it cannot measure is `null`, never a guess,** and a warning says
   why: `no_geometry`, `bounds_unknown`, `bounds_approximate`,
   `vertices_unknown`, `image_size_unknown`, `animation_duration_unknown`, and
-  for an OBJ, `material_dependency_missing`,
-  `material_dependency_outside_input_dir` or `material_dependency_unreadable`.
+  for an OBJ, `material_dependency_missing` (also when a folder on the way
+  cannot be entered), `material_dependency_outside_input_dir` or
+  `material_dependency_unreadable`.
 
 ```bash
 meshy inspect model chair.glb --format json |

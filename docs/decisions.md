@@ -2316,10 +2316,15 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   directory tree as prepare-print resolves them; one that is missing or
   outside is listed with a `null` size, and when an MTL file itself cannot
   be read, `count` and `max_dimension` are `null` as well, since its
-  textures are unknown. An MTL file or texture that exists but cannot be
-  reached or read (permissions) is the same: a
-  `material_dependency_unreadable` warning and a partial result, where
-  prepare-print still refuses the OBJ, as before. A face record's comment
+  textures are unknown. An MTL file that cannot be read, or an MTL file or
+  texture whose place cannot be checked (a permission error on the file),
+  gives a `material_dependency_unreadable` warning and the same partial
+  result; prepare-print, which reads every MTL file, still refuses an OBJ
+  whose MTL file it cannot read, as before. A permission error on a folder
+  on the way is not told apart from a missing file: it is reported as
+  `material_dependency_missing`, so that code does not prove the file is
+  absent. A texture that is found but cannot be opened has its size `null`
+  with an `image_size_unknown` warning. A face record's comment
   (`f 1 2 3 # …`) is not a vertex. An STL is binary when its size is what
   its header's triangle count says (some binary files start with `solid`
   too), ASCII otherwise; an ASCII STL must close every facet with three
