@@ -2265,24 +2265,35 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 - glTF is read with `inspect faces`' reader and scene walk (one `openGLTF`,
   one `counter`), so `geometry.triangles` is `inspect faces`' face count of
   the same file, and every `.glb` or `.gltf` that `inspect faces --model`
-  refuses is refused here too, the message naming the file without the `--model:` prefix. One
-  more is refused: a fractional accessor count, which `inspect faces` judges
-  unknown, cannot give a whole number of triangles. The rest of the file is read leniently:
-  a part that cannot be measured is `null`, the others are still reported.
+  refuses is refused here too, the message naming the file without the
+  `--model:` prefix. More are refused: an accessor count that is fractional
+  or negative, which `inspect faces` floors and judges, gives no whole number
+  of triangles or vertices, so every count of a drawn primitive is checked
+  before it is summed. The rest of the file is read leniently: a part that
+  cannot be measured is `null`, the others are still reported.
 - The box is in the scene's space, as a viewer shows the model before a clip
   plays: each node's matrix or translation × rotation × scale applied down
   the default scene; a skinned mesh posed by its joints (joint world matrix ×
   inverse bind matrix, blended by each vertex's weights), its own node
-  transform ignored as glTF requires. Every vertex is read when it can be
-  (float, or normalized integers as `KHR_mesh_quantization` stores them, any
-  stride), so a rotation does not inflate the box. Positions compressed with
-  Draco or meshopt, or sparse, are not decoded: the accessor's declared
-  `min`/`max` (stored unnormalized, as the specification says) is placed as a
-  box instead, by every joint matrix of a skin, which contains every blend of
-  them. `bounds.method` says `accessor_bounds` and a warning names the
-  meshes. Morph target weights are not applied (a warning says so), and a
+  transform ignored as glTF requires. Only drawn vertices count: with
+  indices, the ones they reference, since a vertex no triangle uses would
+  move the lowest point. Every such vertex is read when it can be (float, or
+  normalized integers as `KHR_mesh_quantization` stores them, any stride), so
+  a rotation does not inflate the box. A meshopt-compressed view is read
+  through its uncompressed data when its buffer holds it; a placeholder
+  buffer (`fallback: true`) is never read. Positions or indices that cannot
+  be read (Draco, meshopt without uncompressed data, sparse) are not decoded:
+  the accessor's declared `min`/`max` (stored unnormalized, as the
+  specification says) is placed as a box instead, by every joint matrix of a
+  skin, which contains every blend of them. `bounds.method` says
+  `accessor_bounds` and a warning names the meshes. Morph target weights are
+  not applied (a warning says the box is of the base shape), and a
   node with `EXT_mesh_gpu_instancing`, or a skin whose joint matrices cannot
   be read, makes the box `null`.
+- A clip's `duration_s` is the last keyframe time of the samplers its
+  channels use; a sampler no channel plays does not lengthen it.
+- Ctrl-C stops the reading and the run ends `interrupted` (exit 130), as
+  every command does, never with facts from a partial read.
 - Numbers are rounded to six decimals, a micrometre in metres: the float32
   noise of a file (`0.49999997`) does not reach the agent, and `-0` is `0`.
 - A `.gltf`'s buffers and images are read through their URIs: base64 `data:`
@@ -2295,19 +2306,25 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   not its name or declared type.
 - OBJ is read by `mesh prepare-print`'s reader, with its parsing and
   refusals; a face of n vertices is n − 2 triangles. Its textures are the
-  texture files (`map_Kd` and the rest) its MTL files name, found inside its directory tree as
-  prepare-print resolves them; one that is missing or outside is listed with
-  a `null` size. An STL is binary when its size is what its header's triangle
-  count says (some binary files start with `solid` too), ASCII otherwise.
-  Neither format defines a unit or an up axis, so `units`, `up_axis`,
+  texture files (`map_Kd` and the rest) its MTL files name, found inside its
+  directory tree as prepare-print resolves them; one that is missing or
+  outside is listed with a `null` size, and when an MTL file itself cannot
+  be read, `count` and `max_dimension` are `null` as well, since its
+  textures are unknown. A face record's comment (`f 1 2 3 # …`) is not a
+  vertex. An STL is binary when its size is what its header's triangle count
+  says (some binary files start with `solid` too), ASCII otherwise; an ASCII
+  STL must close every facet with three vertices and every solid with
+  `endsolid`, so a truncated file is refused rather than read as a smaller
+  model. Neither format defines a unit or an up axis, so `units`, `up_axis`,
   `height` and `bottom` are `null` rather than an assumed metre and +Y.
 - Every problem with the named file is a usage error (exit 2), whatever its
   format, as in `inspect faces`; prepare-print's validation errors are
   reported as usage errors here.
 - Not read: FBX, whose binary encoding, compressed property arrays and unit
   settings are a parser of their own, while a model can usually be
-  downloaded or exported as GLB instead. It is refused by name, as are USD, 3MF, PLY, Collada and Blender
-  files. Draco and meshopt streams are not decoded (above).
+  downloaded or exported as GLB instead. It is refused by name, as are USD,
+  3MF, PLY, Collada and Blender files. Draco and meshopt streams are not
+  decoded (above).
 - Reviewer check: a new fact must be measured or `null` with a warning; it
   must never fall back to a default (a metre for OBJ, `0` for an unread
   count).

@@ -194,6 +194,9 @@ type materialPlan struct {
 	copies   []materialCopy
 	missing  []string
 	warnings []output.Warning
+	// texturesUnknown is set when an MTL file could not be read, so the
+	// textures it names are not in textures.
+	texturesUnknown bool
 	// textures are the texture files the MTL files name, each once: the
 	// reference as written and the file's real path, "" when it is not
 	// found inside the input's tree (a warning says which).
@@ -265,6 +268,7 @@ func planMaterials(refs []string, inputDir, outputDir string, wantCopies bool) (
 			}
 			if l.kind != locatedFound {
 				note(name, l, "mtllib")
+				plan.texturesUnknown = true
 				continue
 			}
 			schedule(name, l.real)

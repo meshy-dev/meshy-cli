@@ -2,6 +2,7 @@ package inspect
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -19,7 +20,7 @@ import (
 // inspectGLTF measures a .glb or .gltf. The scene and its face count are
 // read as inspect faces reads them (the same refusals); the rest of the
 // file is read leniently: what cannot be measured is null with a warning.
-func inspectGLTF(path string, maxJSON int64) (*ModelFacts, []output.Warning, error) {
+func inspectGLTF(ctx context.Context, path string, maxJSON int64) (*ModelFacts, []output.Warning, error) {
 	doc, err := openGLTF(path, maxJSON, "")
 	if err != nil {
 		return nil, nil, err
@@ -30,11 +31,17 @@ func inspectGLTF(path string, maxJSON int64) (*ModelFacts, []output.Warning, err
 	if err != nil {
 		return nil, nil, err
 	}
-	if triangles != math.Trunc(triangles) || triangles > MaxSafeInteger {
-		return nil, nil, c.malformed("an accessor count is not an integer")
-	}
-	g := &gltf{doc: doc, root: doc.root.(map[string]any), buffers: map[int]bufferData{}}
+	g := &gltf{ctx: ctx, doc: doc, root: doc.root.(map[string]any), buffers: map[int]bufferData{}}
 	defer g.closeFiles()
+	instances := g.instances()
+	// counter.count floors a fractional count (inspect faces judges what is
+	// left), so every count it read is checked here, before it is summed.
+	if err := g.wholeCounts(c, instances); err != nil {
+		return nil, nil, err
+	}
+	if triangles < 0 || triangles > MaxSafeInteger {
+		return nil, nil, c.malformed("the triangle count is out of range")
+	}
 
 	f := &ModelFacts{
 		File:       FileFacts{Path: doc.abs, Format: doc.format, Bytes: doc.size},
@@ -43,7 +50,6 @@ func inspectGLTF(path string, maxJSON int64) (*ModelFacts, []output.Warning, err
 		Skins:      []Skin{},
 		Animations: []Animation{},
 	}
-	instances := g.instances()
 	meshes := len(g.list("meshes"))
 	primitives := 0
 	for _, in := range instances {
@@ -58,8 +64,40 @@ func inspectGLTF(path string, maxJSON int64) (*ModelFacts, []output.Warning, err
 	return f, g.warnings, nil
 }
 
+// wholeCounts refuses a drawn primitive whose counted accessor (its
+// indices, else its POSITION) or POSITION accessor has a count that is not
+// a whole number from 0 to 2^53 - 1.
+func (g *gltf) wholeCounts(c counter, instances []instance) error {
+	for _, in := range instances {
+		for _, prim := range g.primitives(in.mesh) {
+			counted, ok := prim["indices"]
+			if !ok || counted == nil {
+				counted = nil
+			}
+			attrs, _ := prim["attributes"].(map[string]any)
+			for _, index := range []any{counted, attrs["POSITION"]} {
+				acc, _ := at(g.list("accessors"), index)
+				accObj, _ := acc.(map[string]any)
+				n, isNum := accObj["count"].(json.Number)
+				if !isNum {
+					continue // counter.count has refused what it counts without one
+				}
+				if v := numberValue(n); v != math.Trunc(v) || v < 0 || v > MaxSafeInteger {
+					return c.malformed("mesh %d has a primitive whose accessor count is not a whole number", in.mesh)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// interrupted is why a read stopped when the run was cancelled; the
+// command then reports the interruption, not the facts.
+const interrupted = "interrupted"
+
 // gltf reads a parsed glTF document's binary data and structure.
 type gltf struct {
+	ctx      context.Context
 	doc      *gltfDoc
 	root     map[string]any
 	buffers  map[int]bufferData
@@ -286,6 +324,9 @@ func (g *gltf) bounds(instances []instance) *Bounds {
 		}
 		for _, prim := range g.primitives(in.mesh) {
 			pb, approx, why := g.primitiveBox(prim, place)
+			if why == interrupted {
+				return nil
+			}
 			if why != "" {
 				g.warn(WarnBoundsUnknown, "mesh %d has a primitive whose positions cannot be read and that declares no bounds (%s); the bounds are unknown", in.mesh, why)
 				return nil
@@ -471,6 +512,9 @@ func (g *gltf) primitiveBox(prim map[string]any, place placement) (b box, approx
 		readErr = why
 		b = newBox()
 	}
+	if readErr == interrupted {
+		return b, "", interrupted
+	}
 	declared, ok := g.declaredBox(index)
 	if !ok {
 		return b, "", readErr
@@ -481,11 +525,16 @@ func (g *gltf) primitiveBox(prim map[string]any, place placement) (b box, approx
 			b.add(m.apply(c))
 		}
 	}
-	return b, "positions not read (" + readErr + "), its declared bounds were used", ""
+	return b, "vertices not read (" + readErr + "), its declared bounds were used", ""
 }
 
-// placeVertices folds every vertex, placed, into b.
+// placeVertices folds every vertex the primitive draws, placed, into b: the
+// ones its indices reference, or all of them when it has none.
 func (g *gltf) placeVertices(prim map[string]any, pos *accessorData, place placement, b *box) string {
+	drawn, why := g.drawn(prim, pos.count)
+	if why != "" {
+		return why
+	}
 	type influence struct{ joints, weights *accessorData }
 	var sets []influence
 	if place.skinned {
@@ -512,6 +561,9 @@ func (g *gltf) placeVertices(prim map[string]any, pos *accessorData, place place
 		}
 	}
 	for start := 0; start < pos.count; start += readBlock {
+		if g.ctx.Err() != nil {
+			return interrupted
+		}
 		n := min(readBlock, pos.count-start)
 		p, why := pos.read(start, n)
 		if why != "" {
@@ -520,7 +572,9 @@ func (g *gltf) placeVertices(prim map[string]any, pos *accessorData, place place
 		if !place.skinned {
 			m := place.matrices[0]
 			for i := 0; i < n; i++ {
-				b.add(m.apply([3]float64{p[3*i], p[3*i+1], p[3*i+2]}))
+				if drawn == nil || drawn[start+i] {
+					b.add(m.apply([3]float64{p[3*i], p[3*i+1], p[3*i+2]}))
+				}
 			}
 			continue
 		}
@@ -549,10 +603,46 @@ func (g *gltf) placeVertices(prim map[string]any, pos *accessorData, place place
 			}
 		}
 		for i := 0; i < n; i++ {
-			b.add(blend[i].apply([3]float64{p[3*i], p[3*i+1], p[3*i+2]}))
+			if drawn == nil || drawn[start+i] {
+				b.add(blend[i].apply([3]float64{p[3*i], p[3*i+1], p[3*i+2]}))
+			}
 		}
 	}
 	return ""
+}
+
+// drawn marks the vertices a primitive's indices reference, or is nil when
+// it has no indices and draws every vertex.
+func (g *gltf) drawn(prim map[string]any, count int) ([]bool, string) {
+	v, ok := prim["indices"]
+	if !ok || v == nil {
+		return nil, ""
+	}
+	index, ok := intOf(v)
+	if !ok {
+		return nil, "its indices are not an accessor index"
+	}
+	acc, why := g.accessor(index, "SCALAR")
+	if why != "" {
+		return nil, "indices: " + why
+	}
+	mask := make([]bool, count)
+	for start := 0; start < acc.count; start += readBlock {
+		if g.ctx.Err() != nil {
+			return nil, interrupted
+		}
+		values, why := acc.read(start, min(readBlock, acc.count-start))
+		if why != "" {
+			return nil, "indices: " + why
+		}
+		for _, f := range values {
+			if f != math.Trunc(f) || f < 0 || f >= float64(count) {
+				return nil, "an index is out of the POSITION accessor's range"
+			}
+			mask[int(f)] = true
+		}
+	}
+	return mask, ""
 }
 
 // declaredBox is a VEC3 accessor's min/max, normalized as its values are.
@@ -719,13 +809,10 @@ func (g *gltf) bufferView(index int) (io.ReaderAt, int64, int64, string) {
 	if bv == nil {
 		return nil, 0, 0, fmt.Sprintf("buffer view %d does not exist", index)
 	}
-	if ext, _ := bv["extensions"].(map[string]any); ext != nil {
-		for _, name := range []string{"EXT_meshopt_compression", "KHR_meshopt_compression"} {
-			if ext[name] != nil {
-				return nil, 0, 0, "compressed with " + name
-			}
-		}
-	}
+	// A meshopt-compressed view's own buffer, byteOffset and byteLength
+	// name its uncompressed data, which is read when the buffer holds it
+	// (not a placeholder: see loadBuffer). The compressed stream is not
+	// decoded.
 	bufIndex, ok1 := intOf(bv["buffer"])
 	length, ok2 := intOf(bv["byteLength"])
 	offset, _ := intOf(bv["byteOffset"])
@@ -765,6 +852,13 @@ func (g *gltf) loadBuffer(index int) bufferData {
 	if buf == nil {
 		return bufferData{why: fmt.Sprintf("buffer %d does not exist", index)}
 	}
+	if ext, _ := buf["extensions"].(map[string]any); ext != nil {
+		for _, name := range []string{"EXT_meshopt_compression", "KHR_meshopt_compression"} {
+			if m, _ := ext[name].(map[string]any); m != nil && m["fallback"] == true {
+				return bufferData{why: "compressed with " + name + " (its uncompressed buffer is a placeholder)"}
+			}
+		}
+	}
 	uri, hasURI := buf["uri"].(string)
 	if !hasURI {
 		if g.doc.format == "glb" && index == 0 && g.doc.binLength >= 0 {
@@ -772,9 +866,6 @@ func (g *gltf) loadBuffer(index int) bufferData {
 				return bufferData{why: "the BIN chunk is truncated"}
 			}
 			return bufferData{r: io.NewSectionReader(g.doc.f, g.doc.binOffset, g.doc.binLength), length: g.doc.binLength}
-		}
-		if ext, _ := buf["extensions"].(map[string]any); ext != nil && (ext["EXT_meshopt_compression"] != nil || ext["KHR_meshopt_compression"] != nil) {
-			return bufferData{why: "compressed with meshopt"}
 		}
 		return bufferData{why: fmt.Sprintf("buffer %d has no data", index)}
 	}
@@ -823,7 +914,7 @@ func (g *gltf) openURI(uri string) (r io.ReaderAt, n int64, location, why string
 // images measures every image of the file.
 func (g *gltf) images() Textures {
 	list := g.list("images")
-	t := Textures{Count: len(list), Images: []Image{}}
+	t := Textures{Count: ptr(len(list)), Images: []Image{}}
 	for i, v := range list {
 		obj, _ := v.(map[string]any)
 		im := Image{Name: stringOf(obj["name"]), MimeType: stringOf(obj["mimeType"]), Location: ImageEmbedded}
@@ -884,9 +975,20 @@ func (g *gltf) animations() []Animation {
 		channels, _ := obj["channels"].([]any)
 		samplers, _ := obj["samplers"].([]any)
 		a := Animation{Name: stringOf(obj["name"]), Channels: len(channels)}
-		end, known := 0.0, true
-		for _, s := range samplers {
-			sampler, _ := s.(map[string]any)
+		// Only the samplers a channel uses play.
+		end, known, used := 0.0, true, map[int]bool{}
+		for _, ch := range channels {
+			chObj, _ := ch.(map[string]any)
+			s, ok := intOf(chObj["sampler"])
+			if !ok || s >= len(samplers) {
+				known = false
+				break
+			}
+			if used[s] {
+				continue
+			}
+			used[s] = true
+			sampler, _ := samplers[s].(map[string]any)
 			t, ok := g.lastTime(sampler["input"])
 			if !ok {
 				known = false
@@ -897,7 +999,7 @@ func (g *gltf) animations() []Animation {
 		if known {
 			a.DurationS = ptr(round6(end))
 		} else {
-			g.warn(WarnDurationUnknown, "animation %d has a sampler whose input declares no max and cannot be read; its duration is unknown", i)
+			g.warn(WarnDurationUnknown, "animation %d has a channel whose sampler or input declares no max and cannot be read; its duration is unknown", i)
 		}
 		out = append(out, a)
 	}
@@ -920,6 +1022,9 @@ func (g *gltf) lastTime(input any) (float64, bool) {
 	}
 	end := 0.0
 	for start := 0; start < acc.count; start += readBlock {
+		if g.ctx.Err() != nil {
+			return 0, false
+		}
 		values, why := acc.read(start, min(readBlock, acc.count-start))
 		if why != "" {
 			return 0, false

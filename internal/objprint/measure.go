@@ -1,6 +1,7 @@
 package objprint
 
 import (
+	"context"
 	"path/filepath"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -15,17 +16,20 @@ type Measurement struct {
 	Vertices  int
 	Faces     int
 	Triangles int64
-	// Textures are found inside the OBJ's directory tree, as prepare-print
-	// resolves them; Warnings name the references that are not.
-	Textures []Texture
-	Warnings []output.Warning
+	// Textures are the texture files its MTL files name, as prepare-print
+	// resolves them inside the OBJ's directory tree; Warnings name the
+	// references that are missing or outside. TexturesKnown is false when
+	// an MTL file could not be read, so Textures may miss some.
+	Textures      []Texture
+	TexturesKnown bool
+	Warnings      []output.Warning
 }
 
 // Measure reads the OBJ at input (an absolute path) as pass 1 of Prepare
 // reads it, with the same refusals, and resolves its materials as Prepare
-// does.
-func Measure(input string) (*Measurement, error) {
-	sc, err := scan(input)
+// does. A cancelled ctx stops the scan with ctx's error.
+func Measure(ctx context.Context, input string) (*Measurement, error) {
+	sc, err := scan(input, ctx.Err)
 	if err != nil {
 		return nil, err
 	}
@@ -35,12 +39,13 @@ func Measure(input string) (*Measurement, error) {
 		return nil, err
 	}
 	return &Measurement{
-		Min:       sc.raw.min,
-		Max:       sc.raw.max,
-		Vertices:  sc.vertices,
-		Faces:     sc.faces,
-		Triangles: sc.triangles,
-		Textures:  append([]Texture{}, plan.textures...),
-		Warnings:  plan.warnings,
+		Min:           sc.raw.min,
+		Max:           sc.raw.max,
+		Vertices:      sc.vertices,
+		Faces:         sc.faces,
+		Triangles:     sc.triangles,
+		Textures:      append([]Texture{}, plan.textures...),
+		TexturesKnown: !plan.texturesUnknown,
+		Warnings:      plan.warnings,
 	}, nil
 }

@@ -1,6 +1,7 @@
 package inspect
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -12,14 +13,17 @@ import (
 // inspectOBJ measures an OBJ as mesh prepare-print reads it (the same
 // vertex parsing and refusals), and the texture files its MTL files name,
 // found inside its directory tree.
-func inspectOBJ(path string) (*ModelFacts, []output.Warning, error) {
+func inspectOBJ(ctx context.Context, path string) (*ModelFacts, []output.Warning, error) {
 	f, abs, size, err := openModel(path)
 	if err != nil {
 		return nil, nil, err
 	}
 	f.Close()
-	m, err := objprint.Measure(abs)
+	m, err := objprint.Measure(ctx, abs)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
 		// A problem with the file the caller named is a usage error, as
 		// for every format inspect model reads.
 		var e *output.Error
@@ -33,7 +37,7 @@ func inspectOBJ(path string) (*ModelFacts, []output.Warning, error) {
 		b.add(m.Min)
 		b.add(m.Max)
 	}
-	t := Textures{Count: len(m.Textures), Images: []Image{}}
+	t := Textures{Images: []Image{}}
 	var warnings []output.Warning
 	for _, tex := range m.Textures {
 		ref := tex.Ref
@@ -63,7 +67,12 @@ func inspectOBJ(path string) (*ModelFacts, []output.Warning, error) {
 		}
 		t.Images = append(t.Images, im)
 	}
-	t.MaxDimension = maxDimension(t.Images)
+	// With an MTL file unread, neither how many textures there are nor the
+	// largest is known; the ones found are still listed.
+	if m.TexturesKnown {
+		t.Count = ptr(len(t.Images))
+		t.MaxDimension = maxDimension(t.Images)
+	}
 	facts, more, _ := unitless(abs, "obj", size, b, m.Triangles, int64(m.Vertices), t)
 	return facts, append(append(append([]output.Warning{}, m.Warnings...), warnings...), more...), nil
 }

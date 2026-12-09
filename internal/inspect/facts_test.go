@@ -2,6 +2,7 @@ package inspect
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -23,6 +24,8 @@ type fixture struct {
 	bin       []byte
 	views     []any
 	accessors []any
+	// buffers are appended after buffer 0, the one bin holds.
+	buffers []any
 }
 
 // view appends data as a buffer view and returns its index.
@@ -74,7 +77,7 @@ func (f *fixture) doc(js map[string]any, uri string) map[string]any {
 	if uri != "" {
 		buf["uri"] = uri
 	}
-	js["buffers"] = []any{buf}
+	js["buffers"] = append([]any{buf}, f.buffers...)
 	js["bufferViews"] = f.views
 	js["accessors"] = f.accessors
 	return js
@@ -116,7 +119,7 @@ func pos(accessor int) map[string]any {
 
 func inspectFile(t *testing.T, name string, b []byte) (*ModelFacts, []output.Warning) {
 	t.Helper()
-	f, w, err := InspectModel(write(t, name, b), MaxModelJSON)
+	f, w, err := InspectModel(t.Context(), write(t, name, b), MaxModelJSON)
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
@@ -137,7 +140,7 @@ func TestInspectGLBBoundsPlacesEveryVertex(t *testing.T) {
 	// A triangle with its right angle at the origin.
 	tri := [][3]float32{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}
 	cases := map[string]struct {
-		node                  map[string]any
+		node, parent          map[string]any
 		min, max, size, cntr  Vec3
 		height, bottom        float64
 		method                string
@@ -146,6 +149,13 @@ func TestInspectGLBBoundsPlacesEveryVertex(t *testing.T) {
 		"translated and scaled": {
 			node: map[string]any{"translation": []any{0, 1, 0}, "scale": []any{2, 2, 2}},
 			min:  vec(0, 1, 0), max: vec(2, 3, 0), size: vec(2, 2, 0), cntr: vec(1, 2, 0), height: 2, bottom: 1, method: BoundsVertices,
+		},
+		// The parent's scale applies after the child's translation:
+		// x = 3 × (x + 1).
+		"child of a scaled parent": {
+			parent: map[string]any{"scale": []any{3, 3, 3}},
+			node:   map[string]any{"translation": []any{1, 0, 0}},
+			min:    vec(3, 0, 0), max: vec(6, 3, 0), size: vec(3, 3, 0), cntr: vec(4.5, 1.5, 0), height: 3, bottom: 0, method: BoundsVertices,
 		},
 		"matrix": {
 			node: map[string]any{"matrix": []any{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, -1, 2, 1}},
@@ -176,7 +186,12 @@ func TestInspectGLBBoundsPlacesEveryVertex(t *testing.T) {
 				delete(acc, "bufferView")
 				prim["extensions"] = map[string]any{"KHR_draco_mesh_compression": map[string]any{"bufferView": 0, "attributes": map[string]any{"POSITION": 0}}}
 			}
-			got, warnings := inspectFile(t, "m.glb", f.glb(oneMesh(c.node, prim)))
+			scene := oneMesh(c.node, prim)
+			if c.parent != nil {
+				c.parent["children"] = []any{1}
+				scene["nodes"] = []any{c.parent, c.node}
+			}
+			got, warnings := inspectFile(t, "m.glb", f.glb(scene))
 			b := got.Bounds
 			if b == nil {
 				t.Fatalf("bounds null, warnings %v", warnings)
@@ -205,20 +220,86 @@ func TestInspectGLBReadsPackedPositions(t *testing.T) {
 	}
 }
 
-func TestInspectGLBSkinsPoseTheMesh(t *testing.T) {
-	// Joint 0 at the origin, joint 1 one metre up; the inverse bind
-	// matrices undo each joint's bind position. Vertex 1 follows joint 1
-	// alone, vertex 2 half each.
-	build := func(joint1Y float64) []byte {
+func TestInspectGLBBoundsHoldOnlyDrawnVertices(t *testing.T) {
+	// A triangle standing on the ground, and a vertex no index references
+	// at y = -8.
+	build := func(indicesView func(f *fixture, data []byte) int) []byte {
 		var f fixture
-		a := f.points([3]float32{0, 0, 0}, [3]float32{0, 1, 0}, [3]float32{1, 1, 0})
+		a := f.points([3]float32{0, 0, 0}, [3]float32{1, 0, 0}, [3]float32{0, 1, 0}, [3]float32{0, -8, 0})
+		f.accessors = append(f.accessors, map[string]any{"componentType": 5125, "type": "SCALAR", "count": 3,
+			"bufferView": indicesView(&f, le([]uint32{0, 1, 2}))})
+		prim := map[string]any{"indices": len(f.accessors) - 1, "attributes": map[string]any{"POSITION": a}}
+		return f.glb(oneMesh(map[string]any{}, prim))
+	}
+	cases := map[string]struct {
+		indicesView    func(f *fixture, data []byte) int
+		height, bottom float64
+		method         string
+	}{
+		"indices read": {func(f *fixture, data []byte) int { return f.view(data, 0) }, 1, 0, BoundsVertices},
+		// Indices that cannot be read: the declared box, which holds the
+		// undrawn vertex too.
+		"indices in a placeholder buffer": {func(f *fixture, data []byte) int {
+			f.buffers = append(f.buffers, map[string]any{"byteLength": len(data),
+				"extensions": map[string]any{"EXT_meshopt_compression": map[string]any{"fallback": true}}})
+			f.views = append(f.views, map[string]any{"buffer": len(f.buffers), "byteLength": len(data),
+				"extensions": map[string]any{"EXT_meshopt_compression": map[string]any{"buffer": 0, "byteLength": len(data), "byteStride": 4, "count": 3, "mode": "TRIANGLES"}}})
+			return len(f.views) - 1
+		}, 9, -8, BoundsAccessor},
+	}
+	for name, c := range cases {
+		got, w := inspectFile(t, "m.glb", build(c.indicesView))
+		if b := got.Bounds; b == nil || *b.Height != c.height || *b.Bottom != c.bottom || b.Method != c.method {
+			t.Errorf("%s: bounds %s, warnings %v; want height %v bottom %v %s", name, jsonOf(t, b), w, c.height, c.bottom, c.method)
+		}
+	}
+}
+
+func TestInspectGLBReadsMeshoptFallbackData(t *testing.T) {
+	// A meshopt view whose own buffer holds the uncompressed data is read;
+	// one whose buffer is a placeholder is not.
+	meshopt := map[string]any{"EXT_meshopt_compression": map[string]any{"buffer": 0, "byteLength": 36, "byteStride": 12, "count": 3, "mode": "ATTRIBUTES"}}
+	cases := map[string]struct {
+		placeholder bool
+		method      string
+	}{
+		"uncompressed data": {false, BoundsVertices},
+		"placeholder":       {true, BoundsAccessor},
+	}
+	for name, c := range cases {
+		var f fixture
+		a := f.points([3]float32{0, 0, 0}, [3]float32{1, 0, 0}, [3]float32{0, 1, 0})
+		view := f.views[f.accessors[a].(map[string]any)["bufferView"].(int)].(map[string]any)
+		view["extensions"] = meshopt
+		if c.placeholder {
+			// Bytes a placeholder may carry are not the model's (zeros here).
+			f.buffers = append(f.buffers, map[string]any{"byteLength": 36, "uri": "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(make([]byte, 36)),
+				"extensions": map[string]any{"EXT_meshopt_compression": map[string]any{"fallback": true}}})
+			view["buffer"] = 1
+		}
+		// 45° about Z, so the declared box is larger than the vertices'.
+		got, w := inspectFile(t, "m.glb", f.glb(oneMesh(map[string]any{"rotation": []any{0, 0, math.Sin(math.Pi / 8), math.Cos(math.Pi / 8)}}, pos(a))))
+		if got.Bounds == nil || got.Bounds.Method != c.method {
+			t.Errorf("%s: bounds %s, warnings %v; want %s", name, jsonOf(t, got.Bounds), w, c.method)
+		}
+	}
+}
+
+func TestInspectGLBSkinsPoseTheMesh(t *testing.T) {
+	// Joint 0 at (1, 0, 0); joint 1 its child, bound at (1, 1, 0). The
+	// inverse bind matrices undo each joint's bind position. Vertex 0
+	// follows joint 0, vertex 1 joint 1, and vertex 2 (3, 1, 0) is 1/4
+	// joint 0 and 3/4 joint 1.
+	build := func(joint1 []any) []byte {
+		var f fixture
+		a := f.points([3]float32{0, 0, 0}, [3]float32{0, 1, 0}, [3]float32{3, 1, 0})
 		joints := f.accessor(map[string]any{"componentType": 5121, "type": "VEC4", "count": 3}, le(
 			[]uint8{0, 0, 0, 0}, []uint8{1, 0, 0, 0}, []uint8{0, 1, 0, 0}), 0)
 		weights := f.accessor(map[string]any{"componentType": 5126, "type": "VEC4", "count": 3}, le(
-			[]float32{1, 0, 0, 0}, []float32{1, 0, 0, 0}, []float32{0.5, 0.5, 0, 0}), 0)
+			[]float32{1, 0, 0, 0}, []float32{1, 0, 0, 0}, []float32{0.25, 0.75, 0, 0}), 0)
 		ibm := f.accessor(map[string]any{"componentType": 5126, "type": "MAT4", "count": 2}, le(
-			[]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1},
-			[]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1}), 0)
+			[]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1},
+			[]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1, -1, 0, 1}), 0)
 		prim := map[string]any{"attributes": map[string]any{"POSITION": a, "JOINTS_0": joints, "WEIGHTS_0": weights}}
 		return f.glb(map[string]any{
 			"scene":  0,
@@ -226,24 +307,25 @@ func TestInspectGLBSkinsPoseTheMesh(t *testing.T) {
 			// The skinned mesh's own node transform is ignored.
 			"nodes": []any{
 				map[string]any{"mesh": 0, "skin": 0, "translation": []any{5, 5, 5}},
-				map[string]any{"children": []any{2}},
-				map[string]any{"translation": []any{0, joint1Y, 0}},
+				map[string]any{"translation": []any{1, 0, 0}, "children": []any{2}},
+				map[string]any{"translation": joint1},
 			},
 			"skins":  []any{map[string]any{"name": "Armature", "joints": []any{1, 2}, "inverseBindMatrices": ibm}},
 			"meshes": []any{map[string]any{"primitives": []any{prim}}},
 		})
 	}
 	cases := map[string]struct {
-		joint1Y  float64
+		joint1   []any
 		min, max Vec3
 	}{
-		"stored pose is the bind pose": {1, vec(0, 0, 0), vec(1, 1, 0)},
-		// Joint 1 raised by 1: vertex 1 to y 2, vertex 2 to y 1.5.
-		"stored pose raises joint 1": {2, vec(0, 0, 0), vec(1, 2, 0)},
+		"stored pose is the bind pose": {[]any{0, 1, 0}, vec(0, 0, 0), vec(3, 1, 0)},
+		// Joint 1 moved by (2, 1, 0): vertex 1 to (2, 2, 0), vertex 2 to
+		// 1/4 (3, 1, 0) + 3/4 (5, 2, 0) = (4.5, 1.75, 0).
+		"stored pose moves joint 1": {[]any{2, 2, 0}, vec(0, 0, 0), vec(4.5, 2, 0)},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			got, w := inspectFile(t, "m.glb", build(c.joint1Y))
+			got, w := inspectFile(t, "m.glb", build(c.joint1))
 			if got.Bounds == nil || got.Bounds.Min != c.min || got.Bounds.Max != c.max || got.Bounds.Method != BoundsVertices {
 				t.Errorf("bounds %+v, warnings %v; want %v..%v", got.Bounds, w, c.min, c.max)
 			}
@@ -300,7 +382,7 @@ func TestInspectGLTFReadsFilesBesideIt(t *testing.T) {
 	if err := os.WriteFile(p, text, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, warnings, err := InspectModel(p, MaxModelJSON)
+	got, warnings, err := InspectModel(t.Context(), p, MaxModelJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +390,7 @@ func TestInspectGLTFReadsFilesBesideIt(t *testing.T) {
 		t.Errorf("format %s bounds %+v warnings %v", got.File.Format, got.Bounds, warnings)
 	}
 	im := got.Textures.Images
-	if got.Textures.Count != 3 || len(im) != 3 ||
+	if *got.Textures.Count != 3 || len(im) != 3 ||
 		*im[0].Width != 300 || *im[0].Height != 200 || *im[0].Name != "base" || im[0].Location != ImageFile || *im[0].URI != "tex/base%20color.png" ||
 		*im[1].Width != 16 || *im[1].Height != 64 || im[1].Location != ImageDataURI || im[1].URI != nil ||
 		im[2].Width != nil || im[2].Bytes != nil {
@@ -388,9 +470,10 @@ func TestInspectGLBEmbeddedImagesAndAnimations(t *testing.T) {
 	}
 	js["animations"] = []any{
 		// The declared max is the duration, whatever the data says.
-		map[string]any{"name": "Walk", "channels": []any{map[string]any{}, map[string]any{}}, "samplers": []any{map[string]any{"input": withMax}, map[string]any{"input": withoutMax}}},
-		map[string]any{"name": "Run", "channels": []any{map[string]any{}}, "samplers": []any{map[string]any{"input": withoutMax}}},
-		map[string]any{"channels": []any{}, "samplers": []any{map[string]any{"input": 99}}},
+		map[string]any{"name": "Walk", "channels": []any{map[string]any{"sampler": 0}, map[string]any{"sampler": 1}}, "samplers": []any{map[string]any{"input": withMax}, map[string]any{"input": withoutMax}}},
+		// Sampler 1 is longer, but no channel plays it.
+		map[string]any{"name": "Run", "channels": []any{map[string]any{"sampler": 0}}, "samplers": []any{map[string]any{"input": withoutMax}, map[string]any{"input": withMax}}},
+		map[string]any{"channels": []any{map[string]any{"sampler": 0}}, "samplers": []any{map[string]any{"input": 99}}},
 	}
 	got, warnings := inspectFile(t, "m.glb", f.glb(js))
 	im := got.Textures.Images
@@ -461,20 +544,28 @@ func TestInspectModelRefuses(t *testing.T) {
 		"bad stl":       {"m.stl", []byte("not an stl"), "is not an STL model"},
 		"bad obj":       {"m.obj", []byte("v 0 x 0\n"), "m.obj is malformed (non-finite or unparseable coordinate 'x' in v line 1)"},
 		"stl nan":       {"m.stl", []byte("solid x\nfacet normal 0 0 0\nvertex nan 0 0\n"), "has a coordinate that is not a finite number"},
+		// An ASCII STL that stops early is not a smaller model.
+		"stl cut in a facet":   {"m.stl", []byte("solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\n"), "m.stl is truncated"},
+		"stl without endsolid": {"m.stl", []byte("solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\n"), "m.stl is truncated"},
+		"stl two-vertex facet": {"m.stl", []byte("solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nendloop\nendfacet\nendsolid x\n"), "ends a facet that does not have 3 vertices"},
+		// inspect faces floors a fractional count and judges the rest;
+		// inspect model refuses it.
+		"fractional count": {"m.glb", glb(`{"meshes":[{"primitives":[{"indices":0}]}],"accessors":[{"count":3.5}]}`), "m.glb is malformed (mesh 0 has a primitive whose accessor count is not a whole number)"},
+		"negative count":   {"m.glb", glb(`{"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"accessors":[{"count":-3}]}`), "is not a whole number"},
 	}
 	for name, c := range cases {
 		p := filepath.Join(dir, c.name)
 		if err := os.WriteFile(p, c.b, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, _, err := InspectModel(p, MaxModelJSON)
+		_, _, err := InspectModel(t.Context(), p, MaxModelJSON)
 		var e *output.Error
 		if !errors.As(err, &e) || e.Code != output.CodeUsage || !strings.Contains(e.Message, c.message) || strings.HasPrefix(e.Message, "--model") {
 			t.Errorf("%s: got %v, want a usage error containing %q", name, err, c.message)
 		}
 	}
 	for name, p := range map[string]string{"missing": filepath.Join(dir, "none.stl"), "missing, no extension": filepath.Join(dir, "none"), "directory": dir} {
-		_, _, err := InspectModel(p, MaxModelJSON)
+		_, _, err := InspectModel(t.Context(), p, MaxModelJSON)
 		var e *output.Error
 		if !errors.As(err, &e) || e.Code != output.CodeUsage || !(strings.Contains(e.Message, "ENOENT") || strings.Contains(e.Message, "not a regular file")) {
 			t.Errorf("%s: %v", name, err)
@@ -514,7 +605,7 @@ func TestInspectSTL(t *testing.T) {
 			t.Errorf("%s: %s %v", name, jsonOf(t, got), warnings)
 		}
 	}
-	if _, _, err := InspectModel(write(t, "short.stl", binary("meshy", tri, tri)[:150]), MaxModelJSON); err == nil {
+	if _, _, err := InspectModel(t.Context(), write(t, "short.stl", binary("meshy", tri, tri)[:150]), MaxModelJSON); err == nil {
 		t.Error("a truncated binary STL was read")
 	}
 }
@@ -522,7 +613,8 @@ func TestInspectSTL(t *testing.T) {
 func TestInspectOBJ(t *testing.T) {
 	dir := t.TempDir()
 	for name, b := range map[string][]byte{
-		"m.obj":          []byte("mtllib m.mtl\nv 0 0 0\nv 2 0 0\nv 2 3 0\nv 0 3 1\nf 1 2 3 4\nf 1 2 3\n"),
+		"m.obj":          []byte("mtllib m.mtl\nv 0 0 0\nv 2 0 0\nv 2 3 0\nv 0 3 1\nf 1 2 3 4\nf 1 2 3 # one triangle\n"),
+		"two.obj":        []byte("mtllib m.mtl\nmtllib gone.mtl\nv 0 0 0\n"),
 		"m.mtl":          []byte("newmtl a\nmap_Kd tex/albedo.png\nmap_Bump missing.png\n"),
 		"tex/albedo.png": pngOf(t, 512, 256),
 	} {
@@ -534,7 +626,7 @@ func TestInspectOBJ(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, warnings, err := InspectModel(filepath.Join(dir, "m.obj"), MaxModelJSON)
+	got, warnings, err := InspectModel(t.Context(), filepath.Join(dir, "m.obj"), MaxModelJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,11 +635,39 @@ func TestInspectOBJ(t *testing.T) {
 		t.Errorf("%s", jsonOf(t, got))
 	}
 	im := got.Textures.Images
-	if got.Textures.Count != 2 || *im[0].URI != "tex/albedo.png" || *im[0].Width != 512 || *im[0].Height != 256 ||
+	if *got.Textures.Count != 2 || *im[0].URI != "tex/albedo.png" || *im[0].Width != 512 || *im[0].Height != 256 ||
 		*im[1].URI != "missing.png" || im[1].Width != nil || got.Textures.MaxDimension != nil {
 		t.Errorf("textures %s", jsonOf(t, got.Textures))
 	}
 	if c := codes(warnings); len(c) != 1 || c[0] != "material_dependency_missing" {
 		t.Errorf("warnings %v", warnings)
+	}
+
+	// With an MTL file missing, its textures are unknown: neither the count
+	// nor the largest side is reported, though the others are listed.
+	got, warnings, err = InspectModel(t.Context(), filepath.Join(dir, "two.obj"), MaxModelJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Textures.Count != nil || got.Textures.MaxDimension != nil || len(got.Textures.Images) != 2 || *got.Textures.Images[0].Width != 512 ||
+		!strings.Contains(jsonOf(t, warnings), "gone.mtl") {
+		t.Errorf("textures %s warnings %v", jsonOf(t, got.Textures), warnings)
+	}
+}
+
+func TestInspectModelStopsWhenCancelled(t *testing.T) {
+	var f fixture
+	files := map[string][]byte{
+		"m.glb": f.glb(oneMesh(map[string]any{}, pos(f.points([3]float32{1, 2, 3})))),
+		"m.stl": []byte("solid x\nendsolid x\n"),
+		"m.obj": []byte("v 0 0 0\n"),
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for name, b := range files {
+		got, _, err := InspectModel(ctx, write(t, name, b), MaxModelJSON)
+		if !errors.Is(err, context.Canceled) || got != nil {
+			t.Errorf("%s: got %v, %v; want the cancellation", name, got, err)
+		}
 	}
 }

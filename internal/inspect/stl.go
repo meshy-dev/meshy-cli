@@ -3,6 +3,7 @@ package inspect
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"io"
 	"math"
@@ -50,13 +51,17 @@ func isGLB(path string) (bool, error) {
 	return err == nil && string(magic[:]) == "glTF", nil
 }
 
-// stlMaxLine bounds one line of an ASCII STL.
-const stlMaxLine = 1 << 20
+// stlMaxLine bounds one line of an ASCII STL; every stlCheckEvery
+// triangles or lines the read stops if the run was cancelled.
+const (
+	stlMaxLine    = 1 << 20
+	stlCheckEvery = 4096
+)
 
 // inspectSTL measures a binary or ASCII STL. A binary STL is one whose size
 // is what its triangle count says (84 + 50 per triangle), whatever its
 // header starts with: some exporters begin it with "solid" too.
-func inspectSTL(path string) (*ModelFacts, []output.Warning, error) {
+func inspectSTL(ctx context.Context, path string) (*ModelFacts, []output.Warning, error) {
 	f, abs, size, err := openModel(path)
 	if err != nil {
 		return nil, nil, err
@@ -73,6 +78,9 @@ func inspectSTL(path string) (*ModelFacts, []output.Warning, error) {
 		r := bufio.NewReaderSize(io.NewSectionReader(f, 84, size-84), 1<<16)
 		var rec [50]byte
 		for i := int64(0); i < triangles; i++ {
+			if i%stlCheckEvery == 0 && ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
 			if _, err := io.ReadFull(r, rec[:]); err != nil {
 				return nil, nil, usage("%s is truncated (triangle %d)", path, i)
 			}
@@ -92,42 +100,80 @@ func inspectSTL(path string) (*ModelFacts, []output.Warning, error) {
 		if !bytes.HasPrefix(bytes.TrimLeft(header[:n], " \t\r\n"), []byte("solid")) {
 			return nil, nil, usage("%s is not an STL model (neither a binary STL of the size its header gives nor an ASCII one)", path)
 		}
+		// An ASCII STL is solid … endsolid blocks of facet … endfacet
+		// records of three vertices each. A record is counted once it is
+		// complete, and a file that stops inside one is refused: a
+		// truncated file must not pass for a smaller model.
 		sc := bufio.NewScanner(io.NewSectionReader(f, 0, size))
 		sc.Buffer(make([]byte, 0, 1<<16), stlMaxLine)
 		line := 0
+		inSolid, inFacet := false, false
+		var facet [][3]float64
+		at := func() string { return "line " + strconv.Itoa(line) }
 		for sc.Scan() {
 			line++
+			if line%stlCheckEvery == 0 && ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
 			fields := strings.Fields(sc.Text())
 			if len(fields) == 0 {
 				continue
 			}
 			switch fields[0] {
+			case "solid":
+				if inSolid {
+					return nil, nil, malformed(at() + " starts a solid inside a solid")
+				}
+				inSolid = true
 			case "facet":
-				triangles++
+				if !inSolid || inFacet {
+					return nil, nil, malformed(at() + " starts a facet outside a solid or inside a facet")
+				}
+				inFacet, facet = true, facet[:0]
 			case "vertex":
+				if !inFacet || len(facet) == 3 {
+					return nil, nil, malformed(at() + " is a vertex outside a facet, or a facet's fourth")
+				}
 				if len(fields) != 4 {
-					return nil, nil, malformed("line " + strconv.Itoa(line) + " is a vertex without 3 coordinates")
+					return nil, nil, malformed(at() + " is a vertex without 3 coordinates")
 				}
 				var p [3]float64
 				for c := range 3 {
 					v, err := strconv.ParseFloat(fields[c+1], 64)
 					if err != nil {
-						return nil, nil, malformed("line " + strconv.Itoa(line) + " has a coordinate that is not a number")
+						return nil, nil, malformed(at() + " has a coordinate that is not a number")
 					}
 					p[c] = v
 				}
 				if !finite(p) {
-					return nil, nil, malformed("line " + strconv.Itoa(line) + " has a coordinate that is not a finite number")
+					return nil, nil, malformed(at() + " has a coordinate that is not a finite number")
 				}
-				b.add(p)
-				vertices++
+				facet = append(facet, p)
+			case "endfacet":
+				if !inFacet || len(facet) != 3 {
+					return nil, nil, malformed(at() + " ends a facet that does not have 3 vertices")
+				}
+				for _, p := range facet {
+					b.add(p)
+				}
+				triangles++
+				vertices += 3
+				inFacet = false
+			case "endsolid":
+				if !inSolid || inFacet {
+					return nil, nil, malformed(at() + " ends a solid inside a facet or outside a solid")
+				}
+				inSolid = false
 			}
 		}
 		if err := sc.Err(); err != nil {
 			return nil, nil, malformed("a line is longer than " + strconv.Itoa(stlMaxLine) + " bytes, or it cannot be read")
 		}
+		if inSolid || inFacet {
+			return nil, nil, usage("%s is truncated (it ends inside a solid, without endsolid)", path)
+		}
 	}
-	return unitless(abs, "stl", size, b, triangles, vertices, Textures{Images: []Image{}})
+	return unitless(abs, "stl", size, b, triangles, vertices, Textures{Count: ptr(0), Images: []Image{}})
 }
 
 func finite(p [3]float64) bool {

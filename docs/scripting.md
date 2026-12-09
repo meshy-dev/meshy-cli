@@ -248,8 +248,9 @@ and reports what a delivery is checked against: how big the model is, where
 it stands, how many faces it has, how large its textures are, and its rig and
 clips. It needs no credential and sends nothing. It reports and never judges:
 compare its numbers with the request. It exits 0 whenever it read the file,
-and 2 (`usage`) when it cannot: a missing file, a format it does not read
-(FBX among them), or a malformed one.
+2 (`usage`) when it cannot: a missing file, a format it does not read (FBX
+among them), or a malformed one (a truncated ASCII STL, a fractional count),
+and 130 (`interrupted`) on Ctrl-C.
 
 ```json
 "result": {
@@ -284,18 +285,23 @@ and 2 (`usage`) when it cannot: a missing file, a format it does not read
   `up_axis` `"+y"`. OBJ and STL define neither: both are `null`, the box is in
   the file's own numbers and axes, and `height` and `bottom` are `null`. Which
   axis is up, and what a unit is, then depends on where the file came from.
-- **The box** (`bounds`) holds everything the model draws, as a viewer shows
-  it before an animation plays: node transforms applied, and skinned meshes
-  posed by their joints as the file stores them. `height` is its size along
+- **The box** (`bounds`) holds every vertex the model draws (a vertex no index
+  references is left out), as a viewer shows it before an animation plays:
+  node transforms applied, and skinned meshes posed by their joints as the file
+  stores them. Morph target weights are not applied: when a mesh has non-zero
+  default weights, a `bounds_approximate` warning says the box is of its base
+  shape, which the visible model can leave. `height` is its size along
   the up axis. `bottom` is the lowest point: `0` when the model stands on the
   ground at the origin, below `0` when it reaches under it. `center` is the
   box's centre, which is also its offset from the origin: `x` and `z` near `0`
   with `bottom` at `0` put the origin at the bottom centre.
-- **How the box was measured** (`bounds.method`): `vertices` when every vertex
-  was read and placed. `accessor_bounds` when some positions could not be read
-  (compressed with Draco or meshopt, or sparse): the box the file declares for
-  them was placed instead. That box contains the model, and is larger than it
-  when a transform rotates it. A `bounds_approximate` warning names the meshes.
+- **How the box was measured** (`bounds.method`): `vertices` when every drawn
+  vertex was read and placed. `accessor_bounds` when some positions or indices
+  could not be read (compressed with Draco or meshopt without uncompressed
+  data, or sparse): the box the file declares for those positions was placed
+  instead. That box contains their base shape, and is larger than it when a
+  transform rotates it. A `bounds_approximate` warning names the meshes; read
+  `method` together with the warnings.
 - **Counts** (`geometry`) count every mesh instance: a mesh two nodes draw
   counts twice, as in `inspect faces`, whose face count is `triangles`. An STL
   stores three vertices per triangle, unshared, and `vertices` counts them so.
@@ -304,10 +310,13 @@ and 2 (`usage`) when it cannot: a missing file, a format it does not read
   size is read from the image's bytes (PNG, JPEG, WebP, KTX2), not from its
   name. `max_dimension` is the largest width or height, and `null` when there
   is no image or any image could not be measured, so a limit is never met
-  by an image nobody measured.
+  by an image nobody measured. When an OBJ's MTL file cannot be read, its
+  textures are unknown: `count` and `max_dimension` are both `null`, and the
+  textures found are still listed.
 - **Rig and clips.** `skins` lists each skin with its joint count, `joints`
   counts the distinct joints, and `animations` lists each clip's `name`,
-  `duration_s` (the time of its last keyframe) and `channels`.
+  `duration_s` (the time of the last keyframe its channels play) and
+  `channels`.
 - **A value it cannot measure is `null`, never a guess,** and a warning says
   why: `no_geometry`, `bounds_unknown`, `bounds_approximate`,
   `vertices_unknown`, `image_size_unknown`, `animation_duration_unknown`, and

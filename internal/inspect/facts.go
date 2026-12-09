@@ -1,6 +1,7 @@
 package inspect
 
 import (
+	"context"
 	"math"
 	"strings"
 
@@ -50,14 +51,15 @@ type Vec3 struct {
 const (
 	// BoundsVertices: every vertex was read and placed.
 	BoundsVertices = "vertices"
-	// BoundsAccessor: the positions of at least one primitive could not be
-	// read (compressed, sparse), so its box is the one the file declares
-	// (accessor min and max) placed as a box. It contains the exact box
-	// and is larger when the placement rotates it.
+	// BoundsAccessor: the positions or indices of at least one primitive
+	// could not be read (compressed, sparse), so its box is the one the file
+	// declares (accessor min and max) placed as a box. It contains the exact
+	// box and is larger when the placement rotates it.
 	BoundsAccessor = "accessor_bounds"
 )
 
-// Bounds is an axis-aligned box. glTF boxes are in the scene's space: node
+// Bounds is an axis-aligned box of the vertices drawn (with indices, the
+// ones they reference). glTF boxes are in the scene's space: node
 // transforms applied, skinned meshes in the pose the file stores (no
 // animation), as a viewer shows the model before it plays a clip.
 type Bounds struct {
@@ -90,9 +92,11 @@ type Geometry struct {
 
 // Textures lists the image files (glTF images, OBJ map_* files).
 type Textures struct {
-	Count int `json:"count"`
+	// Count is how many there are; null when an OBJ's MTL file could not
+	// be read, so its textures are unknown.
+	Count *int `json:"count"`
 	// MaxDimension is the largest width or height in pixels; null when
-	// there is no image or any image's size is unknown.
+	// there is no image, any image's size is unknown, or Count is.
 	MaxDimension *int    `json:"max_dimension"`
 	Images       []Image `json:"images"`
 }
@@ -129,8 +133,8 @@ type Skin struct {
 // Animation is one glTF animation (a clip).
 type Animation struct {
 	Name *string `json:"name"`
-	// DurationS is the time of its last keyframe in seconds; null when an
-	// input accessor declares no max and cannot be read.
+	// DurationS is the time in seconds of the last keyframe its channels
+	// play; null when one of their samplers or inputs cannot be read.
 	DurationS *float64 `json:"duration_s"`
 	Channels  int      `json:"channels"`
 }
@@ -149,7 +153,20 @@ const (
 // its name), .gltf, .obj or .stl. Every problem with the file itself is a
 // usage error naming it, path as the caller typed it; a part that cannot be
 // measured is null with a warning.
-func InspectModel(path string, maxJSON int64) (*ModelFacts, []output.Warning, error) {
+//
+// A cancelled ctx stops the reading; its error is returned, not the facts.
+func InspectModel(ctx context.Context, path string, maxJSON int64) (*ModelFacts, []output.Warning, error) {
+	f, w, err := inspectModel(ctx, path, maxJSON)
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return f, w, nil
+}
+
+func inspectModel(ctx context.Context, path string, maxJSON int64) (*ModelFacts, []output.Warning, error) {
 	ext := strings.ToLower(js.Extname(path))
 	glb := false
 	if ext != ".gltf" && ext != ".obj" && ext != ".stl" {
@@ -170,11 +187,11 @@ func InspectModel(path string, maxJSON int64) (*ModelFacts, []output.Warning, er
 	}
 	switch {
 	case glb || ext == ".glb" || ext == ".gltf":
-		return inspectGLTF(path, maxJSON)
+		return inspectGLTF(ctx, path, maxJSON)
 	case ext == ".obj":
-		return inspectOBJ(path)
+		return inspectOBJ(ctx, path)
 	}
-	return inspectSTL(path)
+	return inspectSTL(ctx, path)
 }
 
 // round6 rounds to six decimals (a micrometre for metres), which keeps the

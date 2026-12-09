@@ -40,8 +40,8 @@ func newInspectModelCommand() *cobra.Command {
 		Example: "  meshy inspect model car.glb\n" +
 			"  meshy inspect model character.glb --format json | jq '.result.bounds.size'",
 		Args: cobra.ExactArgs(1),
-		RunE: RunE(func(_ context.Context, _ *Invocation, args []string) (any, []output.Warning, error) {
-			facts, warnings, err := inspect.InspectModel(args[0], inspect.MaxModelJSON)
+		RunE: RunE(func(ctx context.Context, _ *Invocation, args []string) (any, []output.Warning, error) {
+			facts, warnings, err := inspect.InspectModel(ctx, args[0], inspect.MaxModelJSON)
 			if err != nil {
 				return nil, nil, err
 			}

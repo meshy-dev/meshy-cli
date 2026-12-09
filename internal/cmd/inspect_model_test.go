@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"image"
 	"image/png"
@@ -75,5 +76,19 @@ func TestInspectModel(t *testing.T) {
 		if e := decodeEnvelope(t, r.stdout); r.code != 2 || field(e, "error.code") != "usage" || e["result"] != nil {
 			t.Errorf("%s: exit %d\n%s", name, r.code, r.stdout)
 		}
+	}
+
+	// Ctrl-C (a cancelled run) ends it interrupted, without the facts.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var out, errOut bytes.Buffer
+	code := Execute(ctx, Options{
+		Args:   []string{"inspect", "model", "sub/m.gltf", "--format", "json"},
+		Stdout: &out,
+		Stderr: &errOut,
+		Getenv: func(k string) string { return env[k] },
+	})
+	if e := decodeEnvelope(t, out.String()); code != 130 || field(e, "error.code") != "interrupted" || e["result"] != nil {
+		t.Errorf("cancelled: exit %d\n%s", code, out.String())
 	}
 }

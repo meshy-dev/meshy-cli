@@ -197,7 +197,7 @@ func Prepare(input string, o Options) (*Report, error) {
 	outputDir := filepath.Dir(out)
 
 	// Pass 1: validate and measure. Nothing has been written yet.
-	sc, err := scan(input)
+	sc, err := scan(input, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -401,11 +401,18 @@ type scanResult struct {
 	mtllib    []string
 }
 
-// scan is pass 1: bounding boxes, counts and material references.
-func scan(input string) (*scanResult, error) {
+// scan is pass 1: bounding boxes, counts and material references. stop,
+// when given, is asked every few thousand lines whether to give up; its
+// error ends the scan.
+func scan(input string, stop func() error) (*scanResult, error) {
 	sc := &scanResult{raw: emptyBox(), rotated: emptyBox(), mtllib: []string{}}
 	seen := map[string]bool{}
 	n, err := forEachLine(input, func(text, _ string, lineNo int) error {
+		if stop != nil && lineNo%4096 == 0 {
+			if err := stop(); err != nil {
+				return err
+			}
+		}
 		t := trim(text)
 		if t == "" {
 			return nil
@@ -428,7 +435,9 @@ func scan(input string) (*scanResult, error) {
 			sc.uvs++
 		case "f":
 			sc.faces++
-			if refs := len(fields(t)) - 1; refs > 2 {
+			// A comment can follow the vertex references.
+			refsText, _, _ := strings.Cut(t, "#")
+			if refs := len(fields(refsText)) - 1; refs > 2 {
 				sc.triangles += int64(refs - 2)
 			}
 		case "mtllib":
