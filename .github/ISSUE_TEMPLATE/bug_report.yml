@@ -5,7 +5,12 @@ body:
   - type: markdown
     attributes:
       value: |
-        Do not paste API keys (`msy_…`), access or refresh tokens, or the contents of your credentials file. `meshy doctor` prints none of these, but it does print local paths: edit out any you would rather not share.
+        This issue is public. Before you paste anything, remove:
+        - API keys (`msy_…`), access or refresh tokens, and the contents of your credentials file;
+        - download links (`model_urls`, `texture_urls`, `thumbnail_url` and the like): they are signed, and anyone with one can download your asset until it expires;
+        - private inputs on the command line, such as the URL of an image you would not share.
+
+        `meshy doctor` prints no key or token, but it does print local paths: edit out any you would rather not share.
 
         To report a security vulnerability, do not open an issue: see [SECURITY.md](https://github.com/meshy-dev/meshy-cli/blob/main/SECURITY.md).
   - type: input
@@ -33,7 +38,7 @@ body:
     id: command
     attributes:
       label: Command
-      description: The command you ran, as typed, with any secret replaced.
+      description: The command you ran, as typed, with any key, token or private URL replaced.
       render: shell
     validations:
       required: true
@@ -47,7 +52,7 @@ body:
     id: output
     attributes:
       label: Output
-      description: What the command printed, on stdout (the JSON envelope) and stderr.
+      description: What the command printed, on stdout (the JSON envelope) and stderr, with signed download links and other private values replaced.
       render: text
   - type: textarea
     id: doctor
