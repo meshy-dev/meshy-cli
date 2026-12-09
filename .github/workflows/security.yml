@@ -1,0 +1,63 @@
+name: security
+
+# Known vulnerabilities in what the CLI ships, and in the dependencies a pull
+# request adds or changes. The weekly run catches vulnerabilities published
+# after the code last changed.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays, 03:17 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # govulncheck reports the vulnerabilities the code can reach, in the modules
+  # and in the standard library of the Go that runs it, which is the Go
+  # go.mod names, as for a release build. It loads the code once per GOOS the
+  # CLI ships for, since some fixes are for one OS only.
+  govulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install govulncheck
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: govulncheck
+        run: |
+          go version
+          status=0
+          for goos in linux darwin windows; do
+            echo "GOOS=$goos"
+            GOOS=$goos govulncheck ./... || status=1
+          done
+          exit $status
+
+  # A dependency the pull request adds or changes must have no known
+  # vulnerability and a license on this list.
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: low
+          allow-licenses: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD
