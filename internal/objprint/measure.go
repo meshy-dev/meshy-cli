@@ -114,12 +114,14 @@ func (m *measuring) textures(plan *materialPlan, text, mtl, mtlDir, inputReal st
 		}
 		switch {
 		case failed:
+		case st.optionLike && hasSpace(st.names[0]):
+			// An unknown option with values, even if a file has the
+			// whole text for a name.
+			untold(st, "whose options inspect model does not know")
 		case len(found) == 1:
 			add(found[0])
 		case len(found) > 1:
 			untold(st, fmt.Sprintf("which could name %d files", len(found)))
-		case st.optionLike && hasSpace(st.names[0]):
-			untold(st, "whose options inspect model does not know")
 		default:
 			note(st.names[0], missing, mtl)
 			add(Texture{Ref: st.names[0]})

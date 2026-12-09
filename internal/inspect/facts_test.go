@@ -895,6 +895,8 @@ func TestInspectOBJReadsWhatTheFormatAllows(t *testing.T) {
 		"map.png":       pngOf(t, 256, 64),
 		"spec.png":      pngOf(t, 128, 64),
 		"bump.png":      pngOf(t, 64, 64),
+		// The whole text of the unknown option is a file too: still unknown.
+		"-halo 3 bump.png": pngOf(t, 32, 32),
 		// A comment that ends in a backslash continues nothing.
 		"comment.obj": []byte("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 # exported from C:\\models\\\nf 1 3 4\n"),
 		// Statements whose file cannot be told, and names that only look
