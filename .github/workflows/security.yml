@@ -56,8 +56,9 @@ jobs:
           exit $status
 
   # A dependency the pull request adds or changes must have no known
-  # vulnerability and a license on this list. The list includes the patent
-  # grant that golang.org/x modules carry beside BSD-3-Clause.
+  # vulnerability and a license on this list. The list includes the Go
+  # patent grant, which GitHub records for golang.org/x/sys beside
+  # BSD-3-Clause.
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
