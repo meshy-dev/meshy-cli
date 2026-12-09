@@ -2331,7 +2331,14 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   its size fields, a JPEG frame header within the file. A cut header is an
   unmeasured image.
 - OBJ is read by `mesh prepare-print`'s reader, with its parsing and
-  refusals; a face of n vertices is n − 2 triangles. Its textures are the
+  refusals; a face of n vertices is n − 2 triangles. Measuring reads two
+  things prepare-print does not, only on its own path: a record continued
+  with a trailing backslash is one line, and a texture statement's options
+  (`-s 1 1 1`, `-bm 0.5`) are read as the MTL format defines them, so a
+  name with spaces after them stays whole; a statement with an option it
+  does not know gives a `material_dependency_unreadable` warning and an
+  unmeasured texture. prepare-print does none of that work, and counts no
+  triangles and lists no textures, as before. Its textures are the
   texture files (`map_Kd` and the rest) its MTL files name, found inside its
   directory tree as prepare-print resolves them; one that is missing or
   outside is listed with a `null` size, and when an MTL file itself cannot

@@ -314,7 +314,9 @@ and 130 (`interrupted`) on Ctrl-C.
   could not be measured, so a limit is never met by an image nobody measured.
   When an OBJ's MTL file is missing or cannot be read, or a glTF's `images`
   is not a list, its textures are unknown: `count` and `max_dimension` are
-  both `null`, and the textures found are still listed.
+  both `null`, and the textures found are still listed. An MTL texture
+  statement with an option the format does not define is listed with no
+  size.
 - **Rig and clips.** `skins` lists each skin with its joint count, `joints`
   counts the distinct joints, and `animations` lists each clip's `name`,
   `duration_s` (the time of the last keyframe its channels play) and

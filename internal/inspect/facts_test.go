@@ -801,6 +801,58 @@ func TestInspectOBJ(t *testing.T) {
 	}
 }
 
+func TestInspectOBJReadsWhatTheFormatAllows(t *testing.T) {
+	dir := t.TempDir()
+	for name, b := range map[string][]byte{
+		// A pentagon written on one line, and continued onto a second; a
+		// vertex continued; a comment ending in a backslash continues
+		// nothing.
+		"one.obj":   []byte("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nf 1 2 3 4 5\n"),
+		"split.obj": []byte("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 \\\n 7\nv 0 0 1\n# a note \\\nf 1 2 3 \\\n4 5\n"),
+		// Texture options as the MTL format defines them, before a name
+		// with a space; a name that is only the last word must not win.
+		"opts.obj": []byte("mtllib opts.mtl\nv 0 0 0\n"),
+		"opts.mtl": []byte("newmtl a\nmap_Kd -s 1 1 1 -bm 0.5 color map.png\nmap_Ks -o 0.5 -clamp on spec.png\n"),
+		// An option inspect model does not know: that texture is unknown.
+		"odd.obj":       []byte("mtllib odd.mtl\nv 0 0 0\n"),
+		"odd.mtl":       []byte("newmtl a\nmap_Kd spec.png\nmap_Bump -halo 3 bump.png\n"),
+		"color map.png": pngOf(t, 4096, 64),
+		"map.png":       pngOf(t, 256, 64),
+		"spec.png":      pngOf(t, 128, 64),
+		"bump.png":      pngOf(t, 64, 64),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inspect := func(name string) (*ModelFacts, []output.Warning) {
+		t.Helper()
+		got, warnings, err := InspectModel(t.Context(), filepath.Join(dir, name), MaxModelJSON)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return got, warnings
+	}
+	for _, name := range []string{"one.obj", "split.obj"} {
+		if got, _ := inspect(name); got.Geometry.Triangles != 3 || *got.Geometry.Vertices != 5 {
+			t.Errorf("%s: geometry %s", name, jsonOf(t, got.Geometry))
+		}
+	}
+	if got, _ := inspect("split.obj"); got.Bounds.Max != vec(1, 1, 7) {
+		t.Errorf("split.obj: bounds %s", jsonOf(t, got.Bounds))
+	}
+	got, warnings := inspect("opts.obj")
+	if im := got.Textures.Images; len(im) != 2 || *im[0].URI != "color map.png" || *im[0].Width != 4096 || *im[1].URI != "spec.png" ||
+		*got.Textures.MaxDimension != 4096 || len(warnings) != 0 {
+		t.Errorf("opts.obj: textures %s warnings %v", jsonOf(t, got.Textures), warnings)
+	}
+	got, warnings = inspect("odd.obj")
+	if *got.Textures.Count != 2 || got.Textures.MaxDimension != nil || len(warnings) != 1 ||
+		warnings[0].Code != "material_dependency_unreadable" || !strings.Contains(warnings[0].Message, "-halo") {
+		t.Errorf("odd.obj: textures %s warnings %v", jsonOf(t, got.Textures), warnings)
+	}
+}
+
 // laterCancel reports a cancellation from its n-th Err call on, as a
 // Ctrl-C arriving while the file is read.
 type laterCancel struct {
