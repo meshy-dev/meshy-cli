@@ -313,7 +313,9 @@ func planMaterials(refs []string, inputDir, outputDir string, wantCopies bool, m
 			mtlDir := filepath.Dir(l.real)
 			text := string(decodeUTF8(raw))
 			if m != nil {
-				m.textures(plan, text, name, mtlDir, inputReal, note, unreadable)
+				if err := m.textures(plan, text, name, mtlDir, inputReal, note, unreadable); err != nil {
+					return nil, err
+				}
 				continue
 			}
 			for _, tex := range textureReferences(text) {

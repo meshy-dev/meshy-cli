@@ -315,9 +315,9 @@ and 130 (`interrupted`) on Ctrl-C.
   When an OBJ's MTL file is missing or cannot be read, or a glTF's `images`
   is not a list, its textures are unknown: `count` and `max_dimension` are
   both `null`, and the textures found are still listed. An MTL texture
-  statement with options (`map_Kd -s 1 1 1 a.png`) is listed with no size;
-  which file it names is not known, so `count` and `max_dimension` are both
-  `null`.
+  statement whose file cannot be told (options it cannot read, or more
+  than one file it could name) is listed with no size; which file it names
+  is not known, so `count` and `max_dimension` are both `null`.
 - **Rig and clips.** `skins` lists each skin with its joint count, `joints`
   counts the distinct joints, and `animations` lists each clip's `name`,
   `duration_s` (the time of the last keyframe its channels play) and

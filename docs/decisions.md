@@ -2346,14 +2346,19 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   refusals; a face of n vertices is n − 2 triangles. Measuring reads two
   things prepare-print does not, only on its own path. A record continued
   with a backslash at the end of its text (before any comment) is one
-  line. A texture statement with options (`-s 1 1 1 a b.png`) is listed
-  with no size, the texture count is `null`, and a
-  `material_dependency_unreadable` warning says why: where its
-  options end and its name begins is not read here (the optional numbers
-  of `-o`, `-s` and `-t` can make more than one name), and prepare-print's
-  reading, the last word, can name another file. A single word that
-  starts with `-` is a file name. prepare-print does none of that work,
-  and counts no triangles and lists no textures, as before. Its textures are the
+  line. A texture statement's options (`-s 1 1 1`, `-bm 0.5`) are read as
+  the MTL format defines them, values checked, so a name with spaces after
+  them stays whole. The optional numbers of `-o`, `-s` and `-t` make more
+  than one reading (`-s 1 07 a b.png` names `a b.png` or `07 a b.png`):
+  every reading is followed, and a size is reported only when exactly one
+  of the names they give is a file there; a negative value is a number,
+  never an option. A statement whose file cannot be told (no reading with
+  valid values, an option it does not know with values after it, or more
+  than one existing file) gives a `material_dependency_unreadable` warning,
+  an unmeasured texture and a `null` texture count; a single word that
+  starts with `-` and is no option is a file name. prepare-print does none
+  of that work, and counts no triangles and lists no textures, as before.
+  Its textures are the
   texture files (`map_Kd` and the rest) its MTL files name, found inside its
   directory tree as prepare-print resolves them; one that is missing or
   outside is listed with a `null` size, and when an MTL file itself cannot
