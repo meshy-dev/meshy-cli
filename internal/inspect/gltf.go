@@ -1122,13 +1122,20 @@ func (g *gltf) lastTime(input any) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
-	// Keyframe times are at least one, none of them negative.
+	// Keyframe times are float scalars, at least one, none negative. The
+	// declared max is used only when the declared min shows the times
+	// start at 0 or later; otherwise the times are read.
 	declared := g.object("accessors", index)
-	if count, ok := intOf(declared["count"]); !ok || count == 0 {
+	ct, _ := intOf(declared["componentType"])
+	if count, ok := intOf(declared["count"]); !ok || count == 0 || ct != 5126 || declared["type"] != "SCALAR" {
 		return 0, false
 	}
-	if hi, ok := numbers(declared["max"], 1); ok {
-		return hi[0], hi[0] >= 0
+	lo, hasMin := numbers(declared["min"], 1)
+	if hasMin && lo[0] < 0 {
+		return 0, false
+	}
+	if hi, ok := numbers(declared["max"], 1); ok && hasMin {
+		return hi[0], hi[0] >= lo[0]
 	}
 	acc, why := g.accessor(index, "SCALAR")
 	if why != "" {

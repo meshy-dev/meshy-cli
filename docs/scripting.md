@@ -324,8 +324,8 @@ and 130 (`interrupted`) on Ctrl-C.
   joints are not a list of distinct nodes has `joints` `null`, and so has
   the top-level `joints`; a clip without channels, or with one that is not
   an object, has `channels` and `duration_s` `null`, and a clip whose
-  keyframe times are none or negative has `duration_s` `null`; `skins` or
-  `animations` that is not a list is `null`.
+  keyframe times are none, negative or not numbers has `duration_s`
+  `null`; `skins` or `animations` that is not a list is `null`.
 - **A value it cannot measure is `null`, never a guess,** and a warning says
   why: `no_geometry`, `bounds_unknown`, `bounds_approximate`,
   `vertices_unknown`, `image_size_unknown`, `animation_duration_unknown`,

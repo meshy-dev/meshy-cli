@@ -602,7 +602,7 @@ func TestInspectGLBEmbeddedImagesAndAnimations(t *testing.T) {
 	a := f.points([3]float32{0, 0, 0}, [3]float32{0, 1, 0}, [3]float32{1, 0, 0})
 	imgView := f.view(pngOf(t, 1024, 2048), 0)
 	unknownView := f.view([]byte("not an image at all, not at all"), 0)
-	withMax := f.accessor(map[string]any{"componentType": 5126, "type": "SCALAR", "count": 3, "max": []any{2.5}}, le([]float32{0, 1, 99}), 0)
+	withMax := f.accessor(map[string]any{"componentType": 5126, "type": "SCALAR", "count": 3, "min": []any{0}, "max": []any{2.5}}, le([]float32{0, 1, 99}), 0)
 	withoutMax := f.accessor(map[string]any{"componentType": 5126, "type": "SCALAR", "count": 3}, le([]float32{0.5, 1.25, 0.75}), 0)
 	js := oneMesh(map[string]any{}, pos(a))
 	js["images"] = []any{
@@ -737,11 +737,28 @@ func TestInspectGLBClipTimes(t *testing.T) {
 		"no keyframes":      {map[string]any{"count": 0}, nil, nil},
 		"declared negative": {map[string]any{"count": 2, "max": []any{-1}}, []float32{-2, -1}, nil},
 		"read negative":     {map[string]any{"count": 2}, []float32{-2, -1}, nil},
+		// The declared max is the duration only when the declared min
+		// starts at 0 or later, and the times are floats.
+		"declared from 0":  {map[string]any{"count": 2, "min": []any{0}, "max": []any{0.5}}, []float32{0, 9}, ptr(0.5)},
+		"declared from -1": {map[string]any{"count": 2, "min": []any{-1}, "max": []any{2}}, []float32{-1, 2}, nil},
+		"max without min":  {map[string]any{"count": 2, "max": []any{0.5}}, []float32{0, 9}, ptr(9.0)},
+		"integer times":    {map[string]any{"count": 2, "componentType": 5123, "min": []any{0}, "max": []any{2}}, nil, nil},
+		"times not scalar": {map[string]any{"count": 1, "type": "VEC2", "min": []any{0}, "max": []any{1}}, []float32{0, 1}, nil},
+		"max below min":    {map[string]any{"count": 2, "min": []any{1}, "max": []any{0.5}}, []float32{1, 2}, nil},
 	} {
 		var f fixture
 		js := oneMesh(map[string]any{}, pos(f.points([3]float32{0, 0, 0}, [3]float32{0, 1, 0}, [3]float32{1, 0, 0})))
-		c.times["componentType"], c.times["type"] = 5126, "SCALAR"
-		input := f.accessor(c.times, le(c.data), 0)
+		if c.times["componentType"] == nil {
+			c.times["componentType"] = 5126
+		}
+		if c.times["type"] == nil {
+			c.times["type"] = "SCALAR"
+		}
+		data := le(c.data)
+		if c.data == nil && c.times["componentType"] == 5123 {
+			data = le([]uint16{0, 2})
+		}
+		input := f.accessor(c.times, data, 0)
 		js["animations"] = []any{map[string]any{"channels": []any{map[string]any{"sampler": 0}}, "samplers": []any{map[string]any{"input": input}}}}
 		got, warnings := inspectFile(t, "m.glb", f.glb(js))
 		d := got.Animations[0].DurationS
@@ -887,10 +904,10 @@ func TestInspectOBJReadsWhatTheFormatAllows(t *testing.T) {
 		// Texture options as the MTL format defines them, before a name
 		// with a space; a name that is only the last word must not win.
 		"opts.obj": []byte("mtllib opts.mtl\nv 0 0 0\n"),
-		"opts.mtl": []byte("newmtl a\nmap_Kd -s 1 1 1 -bm 0.5 color map.png\nmap_Ks -o 0.5 -clamp on spec.png\n"),
+		"opts.mtl": []byte("newmtl a\nmap_Kd -s 1 1 1 -bm 0.5 color map.png\nmap_Ks -o 0.5 -clamp on spec.png\nmap_Bump -s 2 color map.png\n"),
 		// An option inspect model does not know: that texture is unknown.
 		"odd.obj":       []byte("mtllib odd.mtl\nv 0 0 0\n"),
-		"odd.mtl":       []byte("newmtl a\nmap_Kd spec.png\nmap_Bump -halo 3 bump.png\n"),
+		"odd.mtl":       []byte("newmtl a\nmap_Kd spec.png\nmap_Bump -halo 3 bump.png\nmap_Ka -s 1 -halo 2 spec.png\n"),
 		"color map.png": pngOf(t, 4096, 64),
 		"map.png":       pngOf(t, 256, 64),
 		"spec.png":      pngOf(t, 128, 64),
@@ -908,10 +925,12 @@ func TestInspectOBJReadsWhatTheFormatAllows(t *testing.T) {
 			"map_Ks -o -0.5 0.25 neg.png\n" + // a negative value, then "neg.png" (no "0.25 neg.png")
 			"map_Ns -color.png\n" + // a file named like an option
 			"map_d -gone.png\n" + // the same, missing
-			"bump -s 1 1 1\n"), // every word a value, no name left
+			"bump -s 1 1 1\n" + // "-s 1 1" and a file "1" is the one reading with a name: missing
+			"disp -s 1 07 -color.png\n"), // "-color.png" or "07 -color.png": both exist
 		"07 color map.png": pngOf(t, 256, 64),
 		"neg.png":          pngOf(t, 32, 32),
 		"-color.png":       pngOf(t, 48, 48),
+		"07 -color.png":    pngOf(t, 4096, 64),
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
 			t.Fatal(err)
@@ -942,14 +961,15 @@ func TestInspectOBJReadsWhatTheFormatAllows(t *testing.T) {
 		t.Errorf("comment.obj: geometry %s", jsonOf(t, got.Geometry))
 	}
 	got, warnings = inspect("tricky.obj")
-	if im := got.Textures.Images; len(im) != 6 || im[5].Width != nil || im[0].Width != nil || im[1].Width != nil || *im[2].URI != "neg.png" || *im[2].Width != 32 ||
+	if im := got.Textures.Images; len(im) != 7 || *im[5].URI != "1" || im[5].Width != nil || im[6].Width != nil || im[0].Width != nil || im[1].Width != nil || *im[2].URI != "neg.png" || *im[2].Width != 32 ||
 		*im[3].URI != "-color.png" || *im[3].Width != 48 || *im[4].URI != "-gone.png" || im[4].Width != nil || got.Textures.MaxDimension != nil ||
-		strings.Join(codes(warnings), ",") != "material_dependency_unreadable,material_dependency_unreadable,material_dependency_missing,material_dependency_unreadable" {
+		strings.Join(codes(warnings), ",") != "material_dependency_unreadable,material_dependency_unreadable,material_dependency_missing,material_dependency_missing,material_dependency_unreadable" {
 		t.Errorf("tricky.obj: textures %s warnings %v", jsonOf(t, got.Textures), warnings)
 	}
 	got, warnings = inspect("odd.obj")
-	if *got.Textures.Count != 2 || got.Textures.MaxDimension != nil || len(warnings) != 1 ||
-		warnings[0].Code != "material_dependency_unreadable" || !strings.Contains(warnings[0].Message, "-halo") {
+	if *got.Textures.Count != 3 || got.Textures.MaxDimension != nil || len(warnings) != 2 ||
+		!strings.Contains(warnings[0].Message, "-halo 3") || !strings.Contains(warnings[1].Message, "-halo 2") ||
+		strings.Count(jsonOf(t, warnings), "does not know") != 2 {
 		t.Errorf("odd.obj: textures %s warnings %v", jsonOf(t, got.Textures), warnings)
 	}
 }

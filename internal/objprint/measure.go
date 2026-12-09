@@ -67,8 +67,8 @@ func Measure(ctx context.Context, input string) (*Measurement, error) {
 
 // textures adds to plan the texture files the MTL text names, as
 // measuring reads them (textureStatements). A statement whose file cannot
-// be told (options it cannot read, more than one file it could name, or a
-// first word like an unknown option and no file by the whole name) is
+// be told (an option it does not know with values after it, options it
+// cannot read, or more than one existing file among its readings) is
 // listed with no file and a warning, so the largest side is not reported.
 func (m *measuring) textures(plan *materialPlan, text, mtl, mtlDir, inputReal string,
 	note func(ref string, l located, origin string), unreadable func(ref, origin string, err error) bool) error {
@@ -87,6 +87,10 @@ func (m *measuring) textures(plan *materialPlan, text, mtl, mtlDir, inputReal st
 		add(Texture{Ref: st.line})
 	}
 	for _, st := range textureStatements(text) {
+		if st.unknownOption {
+			untold(st, "whose options inspect model does not know")
+			continue
+		}
 		if len(st.names) == 0 {
 			untold(st, "whose options inspect model cannot read")
 			continue
@@ -114,10 +118,6 @@ func (m *measuring) textures(plan *materialPlan, text, mtl, mtlDir, inputReal st
 		}
 		switch {
 		case failed:
-		case st.optionLike && hasSpace(st.names[0]):
-			// An unknown option with values, even if a file has the
-			// whole text for a name.
-			untold(st, "whose options inspect model does not know")
 		case len(found) == 1:
 			add(found[0])
 		case len(found) > 1:
@@ -131,13 +131,14 @@ func (m *measuring) textures(plan *materialPlan, text, mtl, mtlDir, inputReal st
 }
 
 // textureStatement is a texture statement of an MTL as measuring reads
-// it: names are the files it can mean, the one that takes every optional
-// value first, and none when its options cannot be read. optionLike is set
-// when what follows the options starts like an option it does not know.
+// it: names are the file names its readings give, the one that takes
+// every optional value first, and none when no reading has valid values.
+// unknownOption is set when a reading meets an option it does not know
+// with values after it, so no name can be trusted.
 type textureStatement struct {
-	line       string
-	names      []string
-	optionLike bool
+	line          string
+	names         []string
+	unknownOption bool
 }
 
 // textureOption is how an MTL texture option is written: its values, the
@@ -188,16 +189,19 @@ func textureStatements(text string) []textureStatement {
 			continue
 		}
 		st := textureStatement{line: line}
-		st.names, st.optionLike = textureNames(rest)
+		st.names, st.unknownOption = textureNames(rest)
 		out = append(out, st)
 	}
 	return out
 }
 
-// textureNames reads the options at the start of rest and returns the file
-// names the rest can be. Optional numbers right before the name make
-// several: "-s 1 07 a b.png" is "a b.png" or "07 a b.png".
-func textureNames(rest string) (names []string, optionLike bool) {
+// textureNames returns the file names rest can mean, reading its options
+// every way the MTL format allows: the optional numbers of -o, -s and -t
+// before a name make several readings ("-s 1 07 a.png" is "a.png" or
+// "07 a.png"), each followed to its end. A word that starts with "-" and
+// is no option is a name when nothing follows it, and otherwise an option
+// it does not know (unknown).
+func textureNames(rest string) (names []string, unknown bool) {
 	next := func(s string) (string, string) {
 		s = strings.TrimLeftFunc(s, js.IsSpace)
 		if i := strings.IndexFunc(s, js.IsSpace); i >= 0 {
@@ -205,54 +209,52 @@ func textureNames(rest string) (names []string, optionLike bool) {
 		}
 		return s, ""
 	}
-	s := rest
-	for {
-		s = strings.TrimLeftFunc(s, js.IsSpace)
+	var read func(s string) bool
+	read = func(s string) bool {
 		word, after := next(s)
-		if !strings.HasPrefix(word, "-") {
-			break
+		switch {
+		case word == "":
+			return true
+		case !strings.HasPrefix(word, "-"):
+			if name := trim(s); !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+			return true
 		}
 		opt, known := textureOptions[asciiLower(word)]
 		if !known {
-			// A file named like an option, or an option it does not know.
-			return []string{trim(s)}, true
-		}
-		s = after
-		for range opt.args {
-			value, after := next(s)
-			if value == "" || !opt.valid(value) {
-				return nil, false
+			if trim(after) != "" {
+				return false
 			}
-			s = after
+			if !slices.Contains(names, word) {
+				names = append(names, word)
+			}
+			return true
 		}
-		// Optional numbers: if an option follows them they are all
-		// values; if the name does, each split is a possible name.
-		splits := []string{s}
+		for range opt.args {
+			value, rest := next(after)
+			if value == "" || !opt.valid(value) {
+				return true // no valid reading this way
+			}
+			after = rest
+		}
+		readings := []string{after}
 		for range opt.optional {
-			value, after := next(splits[len(splits)-1])
+			value, rest := next(readings[len(readings)-1])
 			if !isNumber(value) {
 				break
 			}
-			splits = append(splits, after)
+			readings = append(readings, rest)
 		}
-		last := splits[len(splits)-1]
-		if word, _ := next(last); strings.HasPrefix(word, "-") {
-			s = last
-			continue
-		}
-		if trim(last) == "" {
-			// Every word a value: no name is left to tell.
-			return nil, false
-		}
-		for i := len(splits) - 1; i >= 0; i-- {
-			if name := trim(splits[i]); name != "" {
-				names = append(names, name)
+		for i := len(readings) - 1; i >= 0; i-- {
+			if !read(readings[i]) {
+				return false
 			}
 		}
-		return names, false
+		return true
 	}
-	if name := trim(s); name != "" {
-		return []string{name}, false
+	if !read(rest) {
+		return nil, true
 	}
-	return nil, false
+	return names, false
 }

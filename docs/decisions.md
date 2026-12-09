@@ -2297,13 +2297,17 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   base shape), and a node with `EXT_mesh_gpu_instancing`, or a skin whose
   joint matrices cannot be read, makes the box `null`.
 - A clip's `duration_s` is the last keyframe time of the samplers its
-  channels use; a sampler no channel plays does not lengthen it.
+  channels use; a sampler no channel plays does not lengthen it. Times are
+  float scalars, at least one, none negative: the declared `max` is used
+  when the declared `min` shows they start at 0 or later, and otherwise
+  the times are read.
 - What the file gets wrong is unknown, not none: a skin whose joints are
   not a list of distinct node objects, a clip without channels or with one
-  that is not an object, a sampler whose keyframe times are none or
-  negative, an image that is not an object, or `skins`, `animations` or
-  `images` that is not a list gives `null` counts or durations with a
-  warning (`joints_unknown` for skins), and the rest is still measured.
+  that is not an object, a sampler whose keyframe times are none, negative
+  or not float scalars, an image that is not an object, or `skins`,
+  `animations` or `images` that is not a list gives `null` counts or
+  durations with a warning (`joints_unknown` for skins), and the rest is
+  still measured.
 - Ctrl-C ends the run `interrupted` (exit 130), as every command does, and
   never with facts from a partial read. The cancellation wins over any error
   the stopped read produced, since a file read part way can look malformed.
@@ -2341,13 +2345,15 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   with a backslash at the end of its text (before any comment) is one
   line. A texture statement's options (`-s 1 1 1`, `-bm 0.5`) are read as
   the MTL format defines them, values checked, so a name with spaces after
-  them stays whole; when optional numbers before the name make more than
-  one name possible (`-s 1 07 a b.png`), the one that exists is used. A
-  statement whose file cannot be told (a value that does not fit its
-  option, more than one existing file it could name, or an unknown option
-  before a name no file has) gives a `material_dependency_unreadable`
-  warning and an unmeasured texture; a single word that starts with `-`
-  and is no option is a file name. prepare-print does none of that work,
+  them stays whole. The optional numbers of `-o`, `-s` and `-t` make more
+  than one reading (`-s 1 07 a b.png` names `a b.png` or `07 a b.png`):
+  every reading is followed, and a size is reported only when exactly one
+  of the names they give is a file there. A statement whose file cannot be
+  told (no reading with valid values, an option it does not know with
+  values after it, or more than one existing file) gives a
+  `material_dependency_unreadable` warning and an unmeasured texture; a
+  single word that starts with `-` and is no option is a file name.
+  prepare-print does none of that work,
   and counts no triangles and lists no textures, as before. Its textures are the
   texture files (`map_Kd` and the rest) its MTL files name, found inside its
   directory tree as prepare-print resolves them; one that is missing or
