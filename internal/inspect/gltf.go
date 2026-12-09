@@ -1115,16 +1115,18 @@ func (g *gltf) animations() []Animation {
 	return out
 }
 
-// lastTime is an animation input's last time: its declared max when its
-// declared range can be used, else the largest value read.
+// lastTime is an animation input's last time, and whether it is known: its
+// declared max when it declares both min and max, else the largest value
+// read.
 func (g *gltf) lastTime(input any) (float64, bool) {
 	index, ok := intOf(input)
 	if !ok {
 		return 0, false
 	}
-	// Keyframe times are float scalars, at least one, none negative. The
-	// declared max is used only when the declared min shows the times
-	// start at 0 or later; otherwise the times are read.
+	// Keyframe times are float scalars, at least one, none negative. A
+	// declared range is taken as written: a min below 0, or a max below
+	// the min, is unusable without reading, and with both the max is the
+	// last time. Only an input without both has its times read.
 	declared := g.object("accessors", index)
 	ct, _ := intOf(declared["componentType"])
 	if count, ok := intOf(declared["count"]); !ok || count == 0 || ct != 5126 || declared["type"] != "SCALAR" {

@@ -2298,9 +2298,10 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   joint matrices cannot be read, makes the box `null`.
 - A clip's `duration_s` is the last keyframe time of the samplers its
   channels use; a sampler no channel plays does not lengthen it. Times are
-  float scalars, at least one, none negative: the declared `max` is used
-  when the declared `min` shows they start at 0 or later, and otherwise
-  the times are read.
+  float scalars, at least one, none negative. A declared range is taken as
+  written: a `min` below 0, or a `max` below the `min`, leaves the duration
+  unknown without reading, and with both the `max` is the last time. Only
+  an input without both has its times read.
 - What the file gets wrong is unknown, not none: a skin whose joints are
   not a list of distinct node objects, a clip without channels or with one
   that is not an object, a sampler whose keyframe times are none, negative
@@ -2320,8 +2321,8 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   the images left, opening each to read its header (a `data:` URI is decoded
   whole), and its clips step, once a keyframe read has stopped, goes on to
   the clips left, each stopping at its first input it cannot use; an input
-  that would be read (no `min` with a `max` declared) may still have its
-  buffer opened, but none of its keyframes is read; an OBJ checks before
+  whose times would be read may still have its buffer opened, but none of
+  its keyframes is read; an OBJ checks before
   each MTL it opens
   and each texture header, but looks up an `mtllib` line with spaces whole
   first, and locates every texture the MTL under way names. Checking inside
