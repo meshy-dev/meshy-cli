@@ -463,19 +463,20 @@ func scan(input string, m *measuring) (*scanResult, error) {
 		}
 		if pending != "" {
 			t = trim(pending + " " + t)
-		} else if t == "" || strings.HasPrefix(t, "#") {
-			return nil
 		} else {
 			pendingLine = lineNo
 		}
-		if strings.HasSuffix(t, "\\") {
-			pending = t[:len(t)-1]
+		// A comment runs to the end of the line, so only a backslash
+		// before it continues the record.
+		code := t
+		if i := strings.IndexByte(t, '#'); i >= 0 {
+			code = trim(t[:i])
+		}
+		if strings.HasSuffix(code, "\\") {
+			pending = code[:len(code)-1]
 			return nil
 		}
 		pending = ""
-		if t == "" {
-			return nil
-		}
 		return record(t, pendingLine)
 	})
 	if err == nil && pending != "" {

@@ -26,6 +26,8 @@ type fixture struct {
 	accessors []any
 	// buffers are appended after buffer 0, the one bin holds.
 	buffers []any
+	// binDeclared, when not 0, is the byteLength buffer 0 declares.
+	binDeclared int
 }
 
 // view appends data as a buffer view and returns its index.
@@ -74,6 +76,9 @@ func (f *fixture) points(ps ...[3]float32) int {
 func (f *fixture) doc(js map[string]any, uri string) map[string]any {
 	js["asset"] = map[string]any{"version": "2.0"}
 	buf := map[string]any{"byteLength": len(f.bin)}
+	if f.binDeclared != 0 {
+		buf["byteLength"] = f.binDeclared
+	}
 	if uri != "" {
 		buf["uri"] = uri
 	}
@@ -358,6 +363,8 @@ func TestInspectGLBByteRanges(t *testing.T) {
 		// 4,096 strides of 2^52 bytes wrap around an int64.
 		"view stride past 252":    {func(view, acc map[string]any) { view["byteStride"] = 1 << 52 }, "is malformed"},
 		"view without byteLength": {func(view, acc map[string]any) { delete(view, "byteLength") }, "does not fit its buffer view"},
+		"view stride 0":           {func(view, acc map[string]any) { view["byteStride"] = 0 }, "is malformed"},
+		"view stride 14":          {func(view, acc map[string]any) { view["byteStride"] = 14 }, "is malformed"},
 	}
 	for name, c := range cases {
 		var f fixture
@@ -375,6 +382,31 @@ func TestInspectGLBByteRanges(t *testing.T) {
 		if b := got.Bounds; b == nil || b.Method != method || b.Max != vec(1, 1, 0) ||
 			c.why != "" && (len(w) != 1 || !strings.Contains(w[0].Message, c.why)) {
 			t.Errorf("%s: bounds %s, warnings %v; want %s (%s)", name, jsonOf(t, b), w, method, c.why)
+		}
+	}
+	// A buffer is read only to the length it declares, even when its data
+	// holds more, and one that declares none is not read.
+	for name, c := range map[string]struct {
+		buffer map[string]any
+		why    string
+	}{
+		"declares 24 of 36 bytes": {map[string]any{"byteLength": 24}, "does not fit buffer 1"},
+		"declares no byteLength":  {map[string]any{}, "has no valid byteLength"},
+		"GLB BIN declares 24":     {nil, "does not fit buffer 0"},
+	} {
+		var f fixture
+		a := f.points(tri[:3]...)
+		view := f.views[f.accessors[a].(map[string]any)["bufferView"].(int)].(map[string]any)
+		if c.buffer == nil {
+			f.binDeclared = 24
+		} else {
+			c.buffer["uri"] = "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(le(tri[:3]))
+			f.buffers = append(f.buffers, c.buffer)
+			view["buffer"], view["byteOffset"] = 1, 0
+		}
+		got, w := inspectFile(t, "m.glb", f.glb(oneMesh(map[string]any{}, pos(a))))
+		if b := got.Bounds; b == nil || b.Method != BoundsAccessor || len(w) != 1 || !strings.Contains(w[0].Message, c.why) {
+			t.Errorf("%s: bounds %s, warnings %v; want accessor bounds (%s)", name, jsonOf(t, b), w, c.why)
 		}
 	}
 }
@@ -551,7 +583,10 @@ func TestImageSize(t *testing.T) {
 		"ktx2 without its index": {ktx2[:48], "", 0, 0},
 		"webp chunk too short": {append(le([]byte("RIFF"), uint32(4+8+5), []byte("WEBP"), []byte("VP8L"), uint32(2)),
 			append([]byte{0x2f}, le(uint32((2048-1)|(256-1)<<14))...)...), "", 0, 0},
-		"jpeg sof cut":       {[]byte{0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x01, 0xe0, 0x02, 0x80, 0x03}, "", 0, 0},
+		"jpeg sof cut":                    {[]byte{0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x01, 0xe0, 0x02, 0x80, 0x03}, "", 0, 0},
+		"jpeg sof without its components": {[]byte{0xff, 0xd8, 0xff, 0xc0, 0x00, 0x08, 0x08, 0x01, 0xe0, 0x02, 0x80, 0x03, 0, 0}, "", 0, 0},
+		"webp riff ends before its chunk": {append(le([]byte("RIFF"), uint32(4), []byte("WEBP"), []byte("VP8X"), uint32(10)),
+			0, 0, 0, 0, 0xff, 0x0f, 0, 0xff, 0x07, 0, 0, 0), "", 0, 0},
 		"jpeg sof too short": {[]byte{0xff, 0xd8, 0xff, 0xc0, 0x00, 0x05, 0x08, 0x01, 0xe0, 0x02, 0x80, 0x03, 0, 0, 0, 0}, "", 0, 0},
 	}
 	for name, c := range cases {
@@ -653,6 +688,19 @@ func TestInspectGLBInvalidRigClipsAndImages(t *testing.T) {
 		"joint that is no node": {[]any{map[string]any{"joints": []any{0, 7}}}, nil, nil, func(f *ModelFacts) bool {
 			return len(f.Skins) == 1 && f.Skins[0].Joints == nil && f.Joints == nil
 		}, WarnJointsUnknown},
+		// Node 1 is null in this file.
+		"joint on a null node": {[]any{map[string]any{"joints": []any{1}}}, nil, nil, func(f *ModelFacts) bool {
+			return f.Skins[0].Joints == nil && f.Joints == nil
+		}, WarnJointsUnknown},
+		"joint listed twice": {[]any{map[string]any{"joints": []any{0, 0}}}, nil, nil, func(f *ModelFacts) bool {
+			return f.Skins[0].Joints == nil && f.Joints == nil
+		}, WarnJointsUnknown},
+		"channel that is no object": {nil, []any{map[string]any{"channels": []any{nil}}}, nil, func(f *ModelFacts) bool {
+			return f.Animations[0].Channels == nil && f.Animations[0].DurationS == nil
+		}, WarnDurationUnknown},
+		"image that is no object": {nil, nil, []any{nil}, func(f *ModelFacts) bool {
+			return f.Textures.Count == nil && f.Textures.MaxDimension == nil && len(f.Textures.Images) == 1
+		}, WarnImageUnmeasured},
 		"animations not a list": {nil, map[string]any{}, nil, func(f *ModelFacts) bool { return f.Animations == nil }, WarnDurationUnknown},
 		"clip without channels": {nil, []any{map[string]any{"name": "Idle"}}, nil, func(f *ModelFacts) bool {
 			return len(f.Animations) == 1 && *f.Animations[0].Name == "Idle" && f.Animations[0].Channels == nil && f.Animations[0].DurationS == nil
@@ -664,6 +712,7 @@ func TestInspectGLBInvalidRigClipsAndImages(t *testing.T) {
 	for name, c := range cases {
 		var f fixture
 		js := oneMesh(map[string]any{}, pos(f.points([3]float32{0, 0, 0}, [3]float32{0, 1, 0}, [3]float32{1, 0, 0})))
+		js["nodes"] = append(js["nodes"].([]any), nil)
 		for key, v := range map[string]any{"skins": c.skins, "animations": c.animations, "images": c.images} {
 			if v != nil {
 				js[key] = v
@@ -672,6 +721,32 @@ func TestInspectGLBInvalidRigClipsAndImages(t *testing.T) {
 		got, warnings := inspectFile(t, "m.glb", f.glb(js))
 		if !c.check(got) || len(warnings) == 0 || warnings[0].Code != c.warning || got.Bounds == nil || *got.Bounds.Height != 1 {
 			t.Errorf("%s: %s, warnings %v; want %s", name, jsonOf(t, got), warnings, c.warning)
+		}
+	}
+}
+
+func TestInspectGLBClipTimes(t *testing.T) {
+	// A clip lasts until its last keyframe; a sampler whose times are none
+	// or negative gives no duration, and a single keyframe at 0 lasts 0 s.
+	for name, c := range map[string]struct {
+		times map[string]any
+		data  []float32
+		want  *float64
+	}{
+		"declared 0":        {map[string]any{"count": 1, "max": []any{0}}, []float32{0}, ptr(0.0)},
+		"no keyframes":      {map[string]any{"count": 0}, nil, nil},
+		"declared negative": {map[string]any{"count": 2, "max": []any{-1}}, []float32{-2, -1}, nil},
+		"read negative":     {map[string]any{"count": 2}, []float32{-2, -1}, nil},
+	} {
+		var f fixture
+		js := oneMesh(map[string]any{}, pos(f.points([3]float32{0, 0, 0}, [3]float32{0, 1, 0}, [3]float32{1, 0, 0})))
+		c.times["componentType"], c.times["type"] = 5126, "SCALAR"
+		input := f.accessor(c.times, le(c.data), 0)
+		js["animations"] = []any{map[string]any{"channels": []any{map[string]any{"sampler": 0}}, "samplers": []any{map[string]any{"input": input}}}}
+		got, warnings := inspectFile(t, "m.glb", f.glb(js))
+		d := got.Animations[0].DurationS
+		if (d == nil) != (c.want == nil) || d != nil && *d != *c.want || (c.want == nil) != (len(warnings) == 1) {
+			t.Errorf("%s: animations %s warnings %v", name, jsonOf(t, got.Animations), warnings)
 		}
 	}
 }
@@ -820,6 +895,21 @@ func TestInspectOBJReadsWhatTheFormatAllows(t *testing.T) {
 		"map.png":       pngOf(t, 256, 64),
 		"spec.png":      pngOf(t, 128, 64),
 		"bump.png":      pngOf(t, 64, 64),
+		// A comment that ends in a backslash continues nothing.
+		"comment.obj": []byte("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 # exported from C:\\models\\\nf 1 3 4\n"),
+		// Statements whose file cannot be told, and names that only look
+		// like options.
+		"tricky.obj": []byte("mtllib tricky.mtl\nv 0 0 0\n"),
+		"tricky.mtl": []byte("newmtl a\n" +
+			"map_Kd -s 1 07 color map.png\n" + // "color map.png" or "07 color map.png": both exist
+			"map_Ka -bm -halo color.png\n" + // -bm needs a number
+			"map_Ks -o -0.5 0.25 neg.png\n" + // a negative value, then "neg.png" (no "0.25 neg.png")
+			"map_Ns -color.png\n" + // a file named like an option
+			"map_d -gone.png\n" + // the same, missing
+			"bump -s 1 1 1\n"), // every word a value, no name left
+		"07 color map.png": pngOf(t, 256, 64),
+		"neg.png":          pngOf(t, 32, 32),
+		"-color.png":       pngOf(t, 48, 48),
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
 			t.Fatal(err)
@@ -845,6 +935,15 @@ func TestInspectOBJReadsWhatTheFormatAllows(t *testing.T) {
 	if im := got.Textures.Images; len(im) != 2 || *im[0].URI != "color map.png" || *im[0].Width != 4096 || *im[1].URI != "spec.png" ||
 		*got.Textures.MaxDimension != 4096 || len(warnings) != 0 {
 		t.Errorf("opts.obj: textures %s warnings %v", jsonOf(t, got.Textures), warnings)
+	}
+	if got, _ := inspect("comment.obj"); got.Geometry.Triangles != 2 {
+		t.Errorf("comment.obj: geometry %s", jsonOf(t, got.Geometry))
+	}
+	got, warnings = inspect("tricky.obj")
+	if im := got.Textures.Images; len(im) != 6 || im[5].Width != nil || im[0].Width != nil || im[1].Width != nil || *im[2].URI != "neg.png" || *im[2].Width != 32 ||
+		*im[3].URI != "-color.png" || *im[3].Width != 48 || *im[4].URI != "-gone.png" || im[4].Width != nil || got.Textures.MaxDimension != nil ||
+		strings.Join(codes(warnings), ",") != "material_dependency_unreadable,material_dependency_unreadable,material_dependency_missing,material_dependency_unreadable" {
+		t.Errorf("tricky.obj: textures %s warnings %v", jsonOf(t, got.Textures), warnings)
 	}
 	got, warnings = inspect("odd.obj")
 	if *got.Textures.Count != 2 || got.Textures.MaxDimension != nil || len(warnings) != 1 ||

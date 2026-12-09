@@ -39,8 +39,10 @@ func imageSize(r io.ReaderAt, n int64) (format string, w, h int, ok bool) {
 		format, w, h = "ktx2", le32(head[20:]), le32(head[24:])
 	case len(head) >= 20 && string(head[:4]) == "RIFF" && string(head[8:12]) == "WEBP":
 		format = "webp"
-		// The first chunk must hold the bytes its sides are read from.
-		chunk := min(int64(binary.LittleEndian.Uint32(head[16:])), int64(len(head))-20)
+		// The first chunk must hold the bytes its sides are read from,
+		// inside what the RIFF header declares and what was read.
+		riff := 8 + int64(binary.LittleEndian.Uint32(head[4:]))
+		chunk := min(int64(binary.LittleEndian.Uint32(head[16:])), min(int64(len(head)), riff)-20)
 		switch string(head[12:16]) {
 		case "VP8 ":
 			// A frame tag, the key frame's start code, then 14-bit sides.
@@ -80,7 +82,7 @@ func imageSize(r io.ReaderAt, n int64) (format string, w, h int, ok bool) {
 // jpegSize walks a JPEG's segments to its frame header (SOFn).
 func jpegSize(r io.ReaderAt, n int64) (w, h int, ok bool) {
 	pos := int64(2)
-	var seg [9]byte
+	var seg [10]byte
 	for steps := 0; steps < 1<<16 && pos+4 <= n; steps++ {
 		if _, err := r.ReadAt(seg[:2], pos); err != nil {
 			return 0, 0, false
@@ -105,12 +107,15 @@ func jpegSize(r io.ReaderAt, n int64) (w, h int, ok bool) {
 		length := int64(binary.BigEndian.Uint16(seg[2:]))
 		isSOF := marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc
 		if isSOF {
-			// Precision, height, width and the component count, all of
-			// the segment in the file.
+			// Precision, height, width, the component count and three
+			// bytes per component: that length, all of it in the file.
 			if length < 8 || pos+2+length > n {
 				return 0, 0, false
 			}
-			if _, err := r.ReadAt(seg[4:9], pos+4); err != nil {
+			if _, err := r.ReadAt(seg[4:10], pos+4); err != nil {
+				return 0, 0, false
+			}
+			if components := int64(seg[9]); components == 0 || length != 8+3*components {
 				return 0, 0, false
 			}
 			return int(binary.BigEndian.Uint16(seg[7:])), int(binary.BigEndian.Uint16(seg[5:])), true

@@ -315,15 +315,17 @@ and 130 (`interrupted`) on Ctrl-C.
   When an OBJ's MTL file is missing or cannot be read, or a glTF's `images`
   is not a list, its textures are unknown: `count` and `max_dimension` are
   both `null`, and the textures found are still listed. An MTL texture
-  statement with an option the format does not define is listed with no
-  size.
+  statement whose file cannot be told (options it cannot read, or more
+  than one file it could name) is listed with no size.
 - **Rig and clips.** `skins` lists each skin with its joint count, `joints`
   counts the distinct joints, and `animations` lists each clip's `name`,
   `duration_s` (the time of the last keyframe its channels play) and
   `channels`. What the file gets wrong is unknown, not none: a skin whose
-  joints are not a list of the file's nodes has `joints` `null`, and so has
-  the top-level `joints`; a clip without channels has `channels` and
-  `duration_s` `null`; `skins` or `animations` that is not a list is `null`.
+  joints are not a list of distinct nodes has `joints` `null`, and so has
+  the top-level `joints`; a clip without channels, or with one that is not
+  an object, has `channels` and `duration_s` `null`, and a clip whose
+  keyframe times are none or negative has `duration_s` `null`; `skins` or
+  `animations` that is not a list is `null`.
 - **A value it cannot measure is `null`, never a guess,** and a warning says
   why: `no_geometry`, `bounds_unknown`, `bounds_approximate`,
   `vertices_unknown`, `image_size_unknown`, `animation_duration_unknown`,

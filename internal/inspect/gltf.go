@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -845,9 +846,11 @@ func (g *gltf) bufferView(index int) (io.ReaderAt, int64, int64, string) {
 	length, okLength := byteField(bv, "byteLength")
 	offset, okOffset := byteField(bv, "byteOffset")
 	stride, okStride := byteField(bv, "byteStride")
-	// A stride above the specification's 252 could overflow the reads'
-	// arithmetic.
-	if !ok || !okLength || !okOffset || !okStride || stride > 252 {
+	// A stride, when given, is 4 to 252 and a multiple of 4, as the
+	// specification says: 0 does not mean packed, and a larger one could
+	// overflow the reads' arithmetic.
+	_, hasStride := bv["byteStride"]
+	if !ok || !okLength || !okOffset || !okStride || hasStride && (stride < 4 || stride > 252 || stride%4 != 0) {
 		return nil, 0, 0, fmt.Sprintf("buffer view %d is malformed", index)
 	}
 	buf := g.buffer(bufIndex)
@@ -896,10 +899,18 @@ func (g *gltf) buffer(index int) bufferData {
 	return b
 }
 
+// loadBuffer opens a buffer's bytes. Its length is the smaller of what
+// it declares (byteLength) and what there is: a view past either is not
+// read, and a GLB's BIN chunk may carry up to 3 bytes of padding beyond
+// the declared length.
 func (g *gltf) loadBuffer(index int) bufferData {
 	buf := g.object("buffers", index)
 	if buf == nil {
 		return bufferData{why: fmt.Sprintf("buffer %d does not exist", index)}
+	}
+	declared, ok := byteField(buf, "byteLength")
+	if _, has := buf["byteLength"]; !has || !ok {
+		return bufferData{why: fmt.Sprintf("buffer %d has no valid byteLength", index)}
 	}
 	uri, hasURI := buf["uri"].(string)
 	if !hasURI {
@@ -907,7 +918,7 @@ func (g *gltf) loadBuffer(index int) bufferData {
 			if g.doc.binOffset+g.doc.binLength > g.doc.size {
 				return bufferData{why: "the BIN chunk is truncated"}
 			}
-			return bufferData{r: io.NewSectionReader(g.doc.f, g.doc.binOffset, g.doc.binLength), length: g.doc.binLength}
+			return bufferData{r: io.NewSectionReader(g.doc.f, g.doc.binOffset, g.doc.binLength), length: min(g.doc.binLength, declared)}
 		}
 		// A meshopt fallback buffer may be a placeholder without data.
 		return bufferData{why: fmt.Sprintf("buffer %d has no data (a meshopt placeholder holds none)", index)}
@@ -916,7 +927,7 @@ func (g *gltf) loadBuffer(index int) bufferData {
 	if why != "" {
 		return bufferData{why: fmt.Sprintf("buffer %d: %s", index, why)}
 	}
-	return bufferData{r: r, length: n}
+	return bufferData{r: r, length: min(n, declared)}
 }
 
 // openURI opens what a glTF URI names: a base64 data: URI, or a file
@@ -963,7 +974,11 @@ func (g *gltf) images() Textures {
 	}
 	t := Textures{Count: ptr(len(list)), Images: []Image{}}
 	for i, v := range list {
-		obj, _ := v.(map[string]any)
+		obj, isObj := v.(map[string]any)
+		if !isObj {
+			// Not an image: it is not counted as one, nor as none.
+			t.Count = nil
+		}
 		im := Image{Name: stringOf(obj["name"]), MimeType: stringOf(obj["mimeType"]), Location: ImageEmbedded}
 		var (
 			r   io.ReaderAt
@@ -998,15 +1013,15 @@ func (g *gltf) images() Textures {
 }
 
 // skins lists the skins and counts the distinct joint nodes. A list that
-// is not one, or a skin whose joints are not a list of the file's nodes,
-// is not counted as no joints: its count is null, with a warning.
+// is not one, or a skin whose joints are not a list of distinct node
+// objects of the file, is not counted: its count is null, with a warning.
 func (g *gltf) skins() ([]Skin, *int) {
 	list, ok := g.listOrAbsent("skins")
 	if !ok {
 		g.warn(WarnJointsUnknown, "the file's skins are not a list; its skins and joints are unknown")
 		return nil, nil
 	}
-	nodes := len(g.list("nodes"))
+	nodes := g.list("nodes")
 	out := []Skin{}
 	joints := map[int]bool{}
 	known := true
@@ -1017,7 +1032,12 @@ func (g *gltf) skins() ([]Skin, *int) {
 		var ns []int
 		for _, j := range js {
 			n, ok := intOf(j)
-			if !ok || n >= nodes {
+			if ok && n < len(nodes) && !slices.Contains(ns, n) {
+				_, ok = nodes[n].(map[string]any)
+			} else {
+				ok = false
+			}
+			if !ok {
 				valid = false
 				break
 			}
@@ -1031,7 +1051,7 @@ func (g *gltf) skins() ([]Skin, *int) {
 			}
 		} else {
 			known = false
-			g.warn(WarnJointsUnknown, "skin %d's joints are not a list of the file's nodes; its joints are unknown", i)
+			g.warn(WarnJointsUnknown, "skin %d's joints are not a list of distinct nodes of the file; its joints are unknown", i)
 		}
 		out = append(out, s)
 	}
@@ -1060,7 +1080,6 @@ func (g *gltf) animations() []Animation {
 			out = append(out, a)
 			continue
 		}
-		a.Channels = ptr(len(channels))
 		// Only the samplers a channel uses play.
 		end, known, used := 0.0, true, map[int]bool{}
 		for _, ch := range channels {
@@ -1083,9 +1102,13 @@ func (g *gltf) animations() []Animation {
 			end = math.Max(end, t)
 		}
 		if known {
+			a.Channels = ptr(len(channels))
 			a.DurationS = ptr(round6(end))
+		} else if slices.ContainsFunc(channels, func(ch any) bool { _, isObj := ch.(map[string]any); return !isObj }) {
+			g.warn(WarnDurationUnknown, "animation %d has a channel that is not an object; its channels and duration are unknown", i)
 		} else {
-			g.warn(WarnDurationUnknown, "animation %d has a channel whose sampler or input declares no max and cannot be read; its duration is unknown", i)
+			a.Channels = ptr(len(channels))
+			g.warn(WarnDurationUnknown, "animation %d has a channel whose sampler has no keyframe times it can read (none, negative, or no max and unreadable); its duration is unknown", i)
 		}
 		out = append(out, a)
 	}
@@ -1099,8 +1122,13 @@ func (g *gltf) lastTime(input any) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
-	if hi, ok := numbers(g.object("accessors", index)["max"], 1); ok {
-		return hi[0], true
+	// Keyframe times are at least one, none of them negative.
+	declared := g.object("accessors", index)
+	if count, ok := intOf(declared["count"]); !ok || count == 0 {
+		return 0, false
+	}
+	if hi, ok := numbers(declared["max"], 1); ok {
+		return hi[0], hi[0] >= 0
 	}
 	acc, why := g.accessor(index, "SCALAR")
 	if why != "" {
@@ -1116,7 +1144,7 @@ func (g *gltf) lastTime(input any) (float64, bool) {
 			return 0, false
 		}
 		for _, v := range values {
-			if math.IsNaN(v) || math.IsInf(v, 0) {
+			if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
 				return 0, false
 			}
 			end = math.Max(end, v)

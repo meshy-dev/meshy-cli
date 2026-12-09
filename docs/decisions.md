@@ -2281,8 +2281,10 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   normalized integers as `KHR_mesh_quantization` stores them, any stride), so
   a rotation does not inflate the box. Byte offsets and lengths are whole
   numbers up to 2^53, so data past 2 GiB is read where it is; one that is
-  not (negative, fractional, a stride above the specification's 252) makes
-  those positions unreadable, never read from 0. A meshopt-compressed view
+  not (negative, fractional, a stride other than the specification's 4 to
+  252 in steps of 4), or a view past the length its buffer declares or
+  holds, makes those positions unreadable, never read from 0. A
+  meshopt-compressed view
   is read through its uncompressed data wherever a buffer holds it, a
   buffer marked `fallback: true` included (gltfpack `-cf` writes real data
   there); only a placeholder buffer without data is not. Positions or
@@ -2297,8 +2299,10 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 - A clip's `duration_s` is the last keyframe time of the samplers its
   channels use; a sampler no channel plays does not lengthen it.
 - What the file gets wrong is unknown, not none: a skin whose joints are
-  not a list of the file's nodes, a clip without channels, or `skins`,
-  `animations` or `images` that is not a list gives `null` counts with a
+  not a list of distinct node objects, a clip without channels or with one
+  that is not an object, a sampler whose keyframe times are none or
+  negative, an image that is not an object, or `skins`, `animations` or
+  `images` that is not a list gives `null` counts or durations with a
   warning (`joints_unknown` for skins), and the rest is still measured.
 - Ctrl-C ends the run `interrupted` (exit 130), as every command does, and
   never with facts from a partial read. The cancellation wins over any error
@@ -2328,17 +2332,23 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 - An image's size comes from its bytes (the PNG, JPEG, WebP or KTX2 header),
   not its name or declared type, and only from a header that is all there:
   a PNG's whole IHDR chunk, KTX2's header and index, the WebP chunk holding
-  its size fields, a JPEG frame header within the file. A cut header is an
+  its size fields inside the length the RIFF header declares, a JPEG frame
+  header with its component records, within the file. A cut header is an
   unmeasured image.
 - OBJ is read by `mesh prepare-print`'s reader, with its parsing and
   refusals; a face of n vertices is n − 2 triangles. Measuring reads two
-  things prepare-print does not, only on its own path: a record continued
-  with a trailing backslash is one line, and a texture statement's options
-  (`-s 1 1 1`, `-bm 0.5`) are read as the MTL format defines them, so a
-  name with spaces after them stays whole; a statement with an option it
-  does not know gives a `material_dependency_unreadable` warning and an
-  unmeasured texture. prepare-print does none of that work, and counts no
-  triangles and lists no textures, as before. Its textures are the
+  things prepare-print does not, only on its own path. A record continued
+  with a backslash at the end of its text (before any comment) is one
+  line. A texture statement's options (`-s 1 1 1`, `-bm 0.5`) are read as
+  the MTL format defines them, values checked, so a name with spaces after
+  them stays whole; when optional numbers before the name make more than
+  one name possible (`-s 1 07 a b.png`), the one that exists is used. A
+  statement whose file cannot be told (a value that does not fit its
+  option, more than one existing file it could name, or an unknown option
+  before a name no file has) gives a `material_dependency_unreadable`
+  warning and an unmeasured texture; a single word that starts with `-`
+  and is no option is a file name. prepare-print does none of that work,
+  and counts no triangles and lists no textures, as before. Its textures are the
   texture files (`map_Kd` and the rest) its MTL files name, found inside its
   directory tree as prepare-print resolves them; one that is missing or
   outside is listed with a `null` size, and when an MTL file itself cannot

@@ -13,7 +13,6 @@ import (
 	"syscall"
 
 	"github.com/meshy-dev/meshy-cli/internal/files"
-	"github.com/meshy-dev/meshy-cli/internal/js"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
@@ -155,11 +154,9 @@ func asciiLower(s string) string {
 }
 
 // textureReferences lists the texture files an MTL names
-// (map_Kd [-options] file), in order, each once. Prepare takes the last
-// word after options as the name; when measuring, the options are read as
-// the MTL format defines them and the rest of the line, spaces and all, is
-// the name, and a line whose options are not known is listed in unknown.
-func textureReferences(text string, measuring bool) (refs, unknown []string) {
+// (map_Kd [-options] file), in order, each once.
+func textureReferences(text string) []string {
+	var refs []string
 	for _, raw := range strings.Split(text, "\n") {
 		line := trim(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -177,69 +174,14 @@ func textureReferences(text string, measuring bool) (refs, unknown []string) {
 		// options the whole remainder is the name, so spaces in it survive.
 		ref := rest
 		if strings.HasPrefix(rest, "-") {
-			if measuring {
-				var ok bool
-				if ref, ok = afterTextureOptions(rest); !ok {
-					unknown = append(unknown, line)
-					continue
-				}
-			} else {
-				f := fields(rest)
-				ref = f[len(f)-1]
-			}
+			f := fields(rest)
+			ref = f[len(f)-1]
 		}
 		if !slices.Contains(refs, ref) {
 			refs = append(refs, ref)
 		}
 	}
-	return refs, unknown
-}
-
-// textureOptions are the options of an MTL texture statement and how many
-// values each takes: at least the first, at most the second, the extra
-// ones only when they are numbers.
-var textureOptions = map[string][2]int{
-	"-blendu": {1, 1}, "-blendv": {1, 1}, "-bm": {1, 1}, "-boost": {1, 1},
-	"-cc": {1, 1}, "-clamp": {1, 1}, "-imfchan": {1, 1}, "-texres": {1, 1},
-	"-type": {1, 1}, "-mm": {2, 2}, "-o": {1, 3}, "-s": {1, 3}, "-t": {1, 3},
-}
-
-// afterTextureOptions is the file name that follows the options at the
-// start of rest, spaces in it kept; ok is false for an option it does not
-// know or a line with no name left.
-func afterTextureOptions(rest string) (name string, ok bool) {
-	next := func(s string) (string, string) {
-		s = strings.TrimLeftFunc(s, js.IsSpace)
-		if i := strings.IndexFunc(s, js.IsSpace); i >= 0 {
-			return s[:i], s[i:]
-		}
-		return s, ""
-	}
-	s := rest
-	for {
-		s = strings.TrimLeftFunc(s, js.IsSpace)
-		if !strings.HasPrefix(s, "-") {
-			break
-		}
-		opt, after := next(s)
-		n, known := textureOptions[asciiLower(opt)]
-		if !known {
-			return "", false
-		}
-		s = after
-		for i := 0; i < n[1]; i++ {
-			value, after := next(s)
-			if value == "" {
-				return "", false
-			}
-			if _, number := parseCoord(value); i >= n[0] && !number {
-				break
-			}
-			s = after
-		}
-	}
-	name = trim(s)
-	return name, name != ""
+	return refs
 }
 
 // materialCopy is one dependency to copy: target is where it goes beside
@@ -369,32 +311,21 @@ func planMaterials(refs []string, inputDir, outputDir string, wantCopies bool, m
 				continue
 			}
 			mtlDir := filepath.Dir(l.real)
-			texs, unknown := textureReferences(string(decodeUTF8(raw)), m != nil)
-			for _, line := range unknown {
-				// Only when measuring: the texture this line names is not
-				// known, so neither is the largest side.
-				plan.warnings = append(plan.warnings, output.Warning{
-					Code:    warnUnreadable,
-					Message: fmt.Sprintf("%s has '%s', whose options inspect model does not know; its texture is not measured", name, line),
-				})
-				plan.textures = append(plan.textures, Texture{Ref: line})
-			}
-			for _, tex := range texs {
-				t, err := locateDependency(tex, mtlDir, inputReal)
-				if err != nil && !unreadable(tex, name, err) {
+			text := string(decodeUTF8(raw))
+			if m != nil {
+				if err := m.textures(plan, text, name, mtlDir, inputReal, note, unreadable); err != nil {
 					return nil, err
 				}
-				if err != nil || t.kind != locatedFound {
-					if err == nil {
-						note(tex, t, name)
-					}
-					if m != nil && !slices.ContainsFunc(plan.textures, func(x Texture) bool { return x.Path == "" && x.Ref == tex }) {
-						plan.textures = append(plan.textures, Texture{Ref: tex})
-					}
-					continue
+				continue
+			}
+			for _, tex := range textureReferences(text) {
+				t, err := locateDependency(tex, mtlDir, inputReal)
+				if err != nil {
+					return nil, err
 				}
-				if m != nil && !slices.ContainsFunc(plan.textures, func(x Texture) bool { return x.Path == t.real }) {
-					plan.textures = append(plan.textures, Texture{Ref: tex, Path: t.real})
+				if t.kind != locatedFound {
+					note(tex, t, name)
+					continue
 				}
 				schedule(tex, t.real)
 			}
