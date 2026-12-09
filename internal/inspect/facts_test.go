@@ -223,20 +223,40 @@ func TestInspectGLBReadsPackedPositions(t *testing.T) {
 func TestInspectGLBBoundsHoldOnlyDrawnVertices(t *testing.T) {
 	// A triangle standing on the ground, and a vertex no index references
 	// at y = -8.
-	build := func(indicesView func(f *fixture, data []byte) int) []byte {
+	build := func(indicesView func(f *fixture, data []byte) int, skinned bool) []byte {
 		var f fixture
 		a := f.points([3]float32{0, 0, 0}, [3]float32{1, 0, 0}, [3]float32{0, 1, 0}, [3]float32{0, -8, 0})
 		f.accessors = append(f.accessors, map[string]any{"componentType": 5125, "type": "SCALAR", "count": 3,
 			"bufferView": indicesView(&f, le([]uint32{0, 1, 2}))})
 		prim := map[string]any{"indices": len(f.accessors) - 1, "attributes": map[string]any{"POSITION": a}}
-		return f.glb(oneMesh(map[string]any{}, prim))
+		if !skinned {
+			return f.glb(oneMesh(map[string]any{}, prim))
+		}
+		// Every vertex follows one joint at the origin, bound there.
+		attributes := prim["attributes"].(map[string]any)
+		attributes["JOINTS_0"] = f.accessor(map[string]any{"componentType": 5121, "type": "VEC4", "count": 4}, le(
+			[]uint8{0, 0, 0, 0}, []uint8{0, 0, 0, 0}, []uint8{0, 0, 0, 0}, []uint8{0, 0, 0, 0}), 0)
+		attributes["WEIGHTS_0"] = f.accessor(map[string]any{"componentType": 5126, "type": "VEC4", "count": 4}, le(
+			[]float32{1, 0, 0, 0}, []float32{1, 0, 0, 0}, []float32{1, 0, 0, 0}, []float32{1, 0, 0, 0}), 0)
+		ibm := f.accessor(map[string]any{"componentType": 5126, "type": "MAT4", "count": 1}, le(
+			[]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}), 0)
+		return f.glb(map[string]any{
+			"scene":  0,
+			"scenes": []any{map[string]any{"nodes": []any{0, 1}}},
+			"nodes":  []any{map[string]any{"mesh": 0, "skin": 0}, map[string]any{}},
+			"skins":  []any{map[string]any{"joints": []any{1}, "inverseBindMatrices": ibm}},
+			"meshes": []any{map[string]any{"primitives": []any{prim}}},
+		})
 	}
+	read := func(f *fixture, data []byte) int { return f.view(data, 0) }
 	cases := map[string]struct {
 		indicesView    func(f *fixture, data []byte) int
+		skinned        bool
 		height, bottom float64
 		method         string
 	}{
-		"indices read": {func(f *fixture, data []byte) int { return f.view(data, 0) }, 1, 0, BoundsVertices},
+		"indices read":          {read, false, 1, 0, BoundsVertices},
+		"skinned, indices read": {read, true, 1, 0, BoundsVertices},
 		// Indices that cannot be read: the declared box, which holds the
 		// undrawn vertex too.
 		"indices in a placeholder buffer": {func(f *fixture, data []byte) int {
@@ -245,10 +265,10 @@ func TestInspectGLBBoundsHoldOnlyDrawnVertices(t *testing.T) {
 			f.views = append(f.views, map[string]any{"buffer": len(f.buffers), "byteLength": len(data),
 				"extensions": map[string]any{"EXT_meshopt_compression": map[string]any{"buffer": 0, "byteLength": len(data), "byteStride": 4, "count": 3, "mode": "TRIANGLES"}}})
 			return len(f.views) - 1
-		}, 9, -8, BoundsAccessor},
+		}, false, 9, -8, BoundsAccessor},
 	}
 	for name, c := range cases {
-		got, w := inspectFile(t, "m.glb", build(c.indicesView))
+		got, w := inspectFile(t, "m.glb", build(c.indicesView, c.skinned))
 		if b := got.Bounds; b == nil || *b.Height != c.height || *b.Bottom != c.bottom || b.Method != c.method {
 			t.Errorf("%s: bounds %s, warnings %v; want height %v bottom %v %s", name, jsonOf(t, b), w, c.height, c.bottom, c.method)
 		}
