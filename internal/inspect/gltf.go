@@ -1108,15 +1108,15 @@ func (g *gltf) animations() []Animation {
 			g.warn(WarnDurationUnknown, "animation %d has a channel that is not an object; its channels and duration are unknown", i)
 		} else {
 			a.Channels = ptr(len(channels))
-			g.warn(WarnDurationUnknown, "animation %d has a channel whose sampler has no keyframe times it can read (none, negative, or no max and unreadable); its duration is unknown", i)
+			g.warn(WarnDurationUnknown, "animation %d has a channel whose sampler has no keyframe times it can use (none, negative, not float scalars, or no usable declared range and unreadable); its duration is unknown", i)
 		}
 		out = append(out, a)
 	}
 	return out
 }
 
-// lastTime is an animation input's last time: its declared max, else the
-// largest value read.
+// lastTime is an animation input's last time: its declared max when its
+// declared range can be used, else the largest value read.
 func (g *gltf) lastTime(input any) (float64, bool) {
 	index, ok := intOf(input)
 	if !ok {

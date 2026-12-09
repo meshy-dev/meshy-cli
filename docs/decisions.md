@@ -2319,8 +2319,9 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   and its scene walked and counted, whole; its texture step goes on through
   the images left, opening each to read its header (a `data:` URI is decoded
   whole), and its clips step, once a keyframe read has stopped, goes on
-  through the inputs left, opening the buffer of any that declares no max
-  but reading none of its keyframes; an OBJ checks before each MTL it opens
+  through the inputs left, opening the buffer of any whose declared time
+  range it cannot use (no `min` from 0 up with a `max`) but reading none of
+  its keyframes; an OBJ checks before each MTL it opens
   and each texture header, but looks up an `mtllib` line with spaces whole
   first, and locates every texture the MTL under way names. Checking inside
   those steps as well was considered and not done: what they read is the
