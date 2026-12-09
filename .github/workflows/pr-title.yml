@@ -1,0 +1,26 @@
+name: pr-title
+
+# A pull request is squash-merged with its title as the commit message, so
+# the title takes the form the history uses: type(scope): summary.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  title:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The title reads type(scope) summary
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          types='build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
+          if printf '%s' "$TITLE" | grep -Eq "^($types)(\([a-z0-9][a-z0-9,./-]*\))?!?: [^ ]" \
+            || printf '%s' "$TITLE" | grep -Eq '^Revert ".+"$'; then
+            exit 0
+          fi
+          echo "::error::The title becomes the commit message on main. Write it as type(scope): summary, with type one of ${types//|/, }; the scope is optional, lowercase."
+          exit 1
