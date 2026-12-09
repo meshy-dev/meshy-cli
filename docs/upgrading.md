@@ -28,8 +28,10 @@ first.
   `meshy auth`) and `--version` are plain text. The envelope keeps its six
   keys (`schema_version`, `command`, `ok`, `result`, `error`, `warnings`)
   and adds `meta`, which names the API reference the commands came from;
-  stdout is only the result. The exit-code table is unchanged, and
-  `error.code` uses the same names.
+  `schema_version` is now `meshy.cli/v2` (it was `meshy.cli/v1`), so a
+  script that compares it with the old value needs the new one. Stdout is
+  only the result. The exit-code table is unchanged, and `error.code` uses
+  the same names.
 - **A create is not sent again when its outcome is unknown.**
   `--operation-id`, `meshy operations` and `submission_unknown` (exit 10) work
   as before, on the commands' own `create`, and `meshy operations list` and
@@ -105,6 +107,13 @@ Creative Lab keeps its commands (`meshy creative-lab <product> prototype|build
 create|get|list|wait|download|delete`) and still takes an API key only. It is
 not part of API v2, so `meshy tasks` does not read its tasks.
 
+A downloaded OBJ still comes with its MTL and textures, and the MTL is not
+rewritten: a texture is saved under the name the server gives it when that is
+a plain image file name no other texture has (otherwise under a name of the
+CLI's own, which the MTL may not use). `result.downloads.material_links`,
+`result.downloads.files[].relinked` and the `material_reference_unresolved`
+warning are gone.
+
 ## Flags
 
 **A create sends only the flags you give.** 0.8 filled in some values of its
@@ -118,6 +127,17 @@ and 4K. `--dry-run` shows the request a create would send.
 **Booleans are switches.** `--enable-pbr` turns a field on and
 `--should-texture=false` turns it off; `--should-texture false` is a usage
 error (exit 2).
+
+**The API checks media URLs.** Before a paid create, 0.8 requested each
+http(s) media URL and checked each data URI, and stopped with a usage error
+(exit 2) when one could not be used. 1.0 sends URLs and data URIs as given,
+and the API checks them. For example, an `image-to-3d create` whose
+`--image-url` the API cannot download is refused with HTTP 400 (`validation`,
+exit 4, `input_download_failed` in `error.details.code`): no task is created
+and nothing is charged. Other inputs may not fail that early, and one the
+request does not use (a texture URL with `--should-texture=false`) is not
+checked at all, so read the exit code and the task's status. A local file is
+still read and sent inline.
 
 | 0.8 | 1.0 |
 |---|---|
@@ -223,8 +243,6 @@ migration guide at <https://docs.meshy.ai/en/api/migrate-to-v2>.
 
 ## Not in this beta
 
-- `DSH_MESHY_STATE_DIR` is not read: a host app's operations journal stays
-  under `MESHY_CONFIG_DIR`.
 - These variables are not read: `MESHY_BASE_URL_V1`,
   `MESHY_BASE_URL_CREATIVE_LAB`, `MESHY_OAUTH_AUTHORIZE_URL`,
   `MESHY_POLL_INTERVAL_MS` (waits follow the API's `Retry-After`) and

@@ -168,6 +168,28 @@ func TestReadAndListRecordsTheZeroXReleasesWrote(t *testing.T) {
 	}
 }
 
+// The journal is under a host app's state directory when it names one, as
+// 0.8 has it, and under the configuration directory otherwise.
+func TestDir(t *testing.T) {
+	config, state := filepath.Join(t.TempDir(), "config"), filepath.Join(t.TempDir(), "state")
+	cases := map[string]struct {
+		state string
+		want  string
+	}{
+		"no state directory":    {"", filepath.Join(config, "operations")},
+		"a blank one":           {"  ", filepath.Join(config, "operations")},
+		"a host app's, trimmed": {" " + state + " ", filepath.Join(state, "operations")},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			env := map[string]string{"MESHY_CONFIG_DIR": config, StateDirEnv: c.state}
+			if got, err := Dir(func(k string) string { return env[k] }); err != nil || got != c.want {
+				t.Errorf("Dir = %q, %v; want %q", got, err, c.want)
+			}
+		})
+	}
+}
+
 func TestListOfNoJournal(t *testing.T) {
 	recs, unreadable, err := (&Store{Root: filepath.Join(t.TempDir(), "none")}).List()
 	if err != nil || recs == nil || len(recs) != 0 || unreadable != nil {

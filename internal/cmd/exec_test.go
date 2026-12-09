@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/catalog/build"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
+	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden envelopes under testdata/exec")
@@ -248,6 +251,54 @@ func TestResolveAfterAnUnknownOutcome(t *testing.T) {
 	fail = false
 	if r := runEnv(t, env, args...); r.code != 0 || len(a.requests()) != 2 {
 		t.Fatalf("after --not-created: exit %d after %d requests; want 0 after 2", r.code, len(a.requests()))
+	}
+}
+
+// A host app's shell may read the configuration directory but not write
+// it. The host names a writable directory for the operations journal in
+// DSH_MESHY_STATE_DIR: a create records its operation there, and meshy
+// operations reads it from there. Without it the create sends nothing,
+// since its operation could not be recorded.
+func TestHostStateDirHoldsTheJournal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a read-only directory is not enforced on Windows")
+	}
+	for _, withState := range []bool{true, false} {
+		t.Run(fmt.Sprintf("state dir %v", withState), func(t *testing.T) {
+			a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusAccepted)
+				io.WriteString(w, createdTask)
+			})
+			env := a.env(t)
+			state := t.TempDir()
+			if withState {
+				env["DSH_MESHY_STATE_DIR"] = state
+			}
+			config := env["MESHY_CONFIG_DIR"]
+			if err := os.Chmod(config, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(config, 0o700) })
+
+			r := runEnv(t, env, append(remesh, "--operation-id", "op-host")...)
+			if !withState {
+				if r.code != output.ExitLocalIO || len(a.requests()) != 0 {
+					t.Errorf("exit %d after %d requests; want local_io and nothing sent\n%s", r.code, len(a.requests()), r.stdout)
+				}
+				return
+			}
+			if r.code != 0 || len(a.requests()) != 1 {
+				t.Fatalf("exit %d after %d requests; want the create sent\n%s", r.code, len(a.requests()), r.stdout)
+			}
+			if entries, err := os.ReadDir(filepath.Join(state, "operations")); err != nil || len(entries) == 0 {
+				t.Errorf("journal in %s: %v, %v; want the record there", state, entries, err)
+			}
+			r = runEnv(t, env, "operations", "show", "op-host", "--format", "json")
+			op, _ := field(r.envelope(t), "result.operation").(map[string]any)
+			if r.code != 0 || op["state"] != "accepted" {
+				t.Errorf("operations show: exit %d, record %v", r.code, op)
+			}
+		})
 	}
 }
 

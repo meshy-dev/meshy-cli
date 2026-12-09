@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"runtime"
+	"syscall"
 
 	"github.com/meshy-dev/meshy-cli/internal/output"
 	"github.com/meshy-dev/meshy-cli/internal/proxy"
@@ -125,13 +128,38 @@ func (s *Store) CheckWritable() error {
 	}
 	f, err := os.CreateTemp(s.dir(), ".write-check-*")
 	if err != nil {
-		return notWritable(s, err)
+		return notWritable(s, writeFailed(err))
 	}
 	name := f.Name()
 	_ = f.Close()
 	_ = os.Remove(name)
 	return nil
 }
+
+// errWriteRefused is in the chain of a write the system refused
+// (writeFailed).
+var errWriteRefused = errors.New("the system refused the write")
+
+// errorWriteProtect is Windows' ERROR_WRITE_PROTECT, a write to a
+// write-protected volume.
+const errorWriteProtect = syscall.Errno(19)
+
+// writeFailed is err, the failure of a write, with errWriteRefused in its
+// chain when the system refused the write: a directory that is read-only,
+// on a write-protected volume, or not this process's to write (a sandbox).
+// Only writes are passed to it: a read refused is not a write refused.
+func writeFailed(err error) error {
+	if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) ||
+		runtime.GOOS == "windows" && errors.Is(err, errorWriteProtect) {
+		return refusedWrite{err}
+	}
+	return err
+}
+
+// refusedWrite is a write error the system refused; it reads as the error.
+type refusedWrite struct{ error }
+
+func (r refusedWrite) Unwrap() []error { return []error{r.error, errWriteRefused} }
 
 func notWritable(s *Store, err error) *output.Error {
 	return &output.Error{

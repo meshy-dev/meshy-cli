@@ -197,6 +197,26 @@ func TestAuthErrorsSayHowToRecover(t *testing.T) {
 		},
 	}
 	if runtime.GOOS != "windows" { // a read-only directory is not enforced there
+		// A sandbox that reads the credentials but cannot write them: no
+		// refresh is sent, and the expired login is an auth failure (exit
+		// 3), which says where it can be refreshed.
+		cases["an expired login where the credentials cannot be written"] = recoveryCase{
+			setup: func(t *testing.T) authEnv {
+				e, srv := oauthEnv(t)
+				l := srv.Issue()
+				expiredOAuth(t, e, "default", "", l.AccessToken, l.RefreshToken)
+				dir := e["MESHY_CONFIG_DIR"]
+				if err := os.Chmod(dir, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+				return e
+			},
+			want: func(e authEnv) recoveryOf {
+				return recoveryOf{exit: output.ExitAuth, hint: "Run any meshy command where " + e["MESHY_CONFIG_DIR"] +
+					" is writable (outside a sandbox) to refresh the login, then retry; or export MESHY_API_KEY."}
+			},
+		}
 		cases["refreshed, but the new tokens cannot be stored"] = recoveryCase{
 			setup: func(t *testing.T) authEnv {
 				e, srv := oauthEnv(t)

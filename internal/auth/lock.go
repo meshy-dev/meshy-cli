@@ -33,7 +33,7 @@ func lockPathFor(file string) string {
 func lockFile(ctx context.Context, file string) (release func(), err error) {
 	lock := lockPathFor(file)
 	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
-		return nil, localIO(err, "creating the lock directory")
+		return nil, localIO(writeFailed(err), "creating the lock directory")
 	}
 	deadline := time.Now().Add(lockTimeout)
 	var refused error
@@ -70,7 +70,7 @@ func lockFile(ctx context.Context, file string) (release func(), err error) {
 			// until then.
 			refused = err
 		default:
-			return nil, localIO(err, "taking the credentials lock")
+			return nil, localIO(writeFailed(err), "taking the credentials lock")
 		}
 		if time.Now().After(deadline) {
 			if refused != nil {

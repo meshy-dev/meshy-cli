@@ -134,6 +134,42 @@ func TestPrinter(t *testing.T) {
 	}
 }
 
+// In pretty, which has no envelope, a failure with no hint of its own
+// shows the recovery command as one, so the person at the terminal can
+// pick up a wait that timed out or was interrupted. Other formats carry
+// the command in the envelope's error.recovery.
+func TestPrettyFailureFallsBackToTheRecoveryCommand(t *testing.T) {
+	wait := &Recovery{Action: "wait", Command: "meshy tasks wait t-1"}
+	cases := []struct {
+		name   string
+		format Format
+		err    *Error
+		stderr string
+	}{
+		{"pretty, no hint", Pretty, &Error{Code: CodeTimedOut, Message: "boom", Recovery: wait},
+			"error: boom\nhint: Run: meshy tasks wait t-1\n"},
+		{"pretty, a hint of its own", Pretty, &Error{Code: CodeTimedOut, Message: "boom", Hint: "do this", Recovery: wait},
+			"error: boom\nhint: do this\n"},
+		{"pretty, a recovery with no command", Pretty, &Error{Code: CodeRateLimit, Message: "boom", Recovery: &Recovery{Action: "wait"}},
+			"error: boom\n"},
+		{"json, no hint", JSON, &Error{Code: CodeTimedOut, Message: "boom", Recovery: wait},
+			"error: boom\n"},
+	}
+	for _, c := range cases {
+		var out, errOut bytes.Buffer
+		p := Printer{Format: c.format, Stdout: &out, Stderr: &errOut}
+		if err := p.Failure("tasks.wait", c.err); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if errOut.String() != c.stderr {
+			t.Errorf("%s: stderr = %q, want %q", c.name, errOut.String(), c.stderr)
+		}
+		if c.format != Pretty && !strings.Contains(out.String(), `"command": "meshy tasks wait t-1"`) {
+			t.Errorf("%s: stdout = %q, want the recovery command in the envelope", c.name, out.String())
+		}
+	}
+}
+
 func TestPretty(t *testing.T) {
 	type task struct {
 		ID     string         `json:"id"`

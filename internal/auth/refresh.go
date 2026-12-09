@@ -378,13 +378,21 @@ func legacyLeftHint(store *Store, then string) string {
 // cannotStore explains a refresh that was not sent because its result
 // could not have been stored, typically in a sandbox that can read the
 // credentials file but not write next to it: a refresh spends the refresh
-// token whether or not the new one is kept.
+// token whether or not the new one is kept. It is the error only once the
+// access token can no longer be used. Where the system refused one of the
+// writes before the refresh (errWriteRefused) it is an auth failure (exit
+// 3), as for any login that has to be renewed. Any other failure stays
+// local_io: a lock another process held past the wait keeps its retry, and
+// a read that failed or a broken path is not a login to renew.
 func cannotStore(name string, store *Store, err error) error {
 	e, ok := errors.AsType[*output.Error](err)
 	if !ok || e.Code != output.CodeLocalIO {
 		return err
 	}
 	wrapped := *e
+	if errors.Is(e.Err, errWriteRefused) {
+		wrapped.Code = output.CodeAuth
+	}
 	wrapped.Message = fmt.Sprintf("the login stored as profile '%s' is due for a refresh, which needs to write the credentials file: %s", name, e.Message)
 	wrapped.Hint = fmt.Sprintf("Run any meshy command where %s is writable (outside a sandbox) to refresh the login, then retry; or export MESHY_API_KEY.", store.dir())
 	return &wrapped

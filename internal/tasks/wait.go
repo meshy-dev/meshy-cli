@@ -57,9 +57,10 @@ const (
 //
 // The deadline is monotonic and binds everything: each request is bounded by
 // what is left of the budget, a sleep never passes it, and no request starts
-// after it. A response that arrives after the deadline is a timeout, never a
-// late success. With a zero Timeout, Wait reads the task once, bounded only
-// by the fetch's own timeout, and returns whatever status it saw.
+// after it. A response read at or after the deadline is a timeout, never a
+// late success or failure. With a zero Timeout, Wait reads the task once,
+// bounded only by the fetch's own timeout, and returns whatever status it
+// saw.
 func Wait(ctx context.Context, fetch Fetch, opts WaitOptions) (WaitResult, error) {
 	var res WaitResult
 	single := opts.Timeout <= 0
@@ -106,8 +107,19 @@ func Wait(ctx context.Context, fetch Fetch, opts WaitOptions) (WaitResult, error
 			reqCtx, cancel = context.WithDeadline(ctx, deadline)
 		}
 		body, hint, err := fetch(reqCtx)
-		cut := errors.Is(reqCtx.Err(), context.DeadlineExceeded)
+		// The request's timer can fire late, so the clock decides too: an
+		// answer read at or after the deadline is a timeout (an
+		// interruption after a Ctrl-C), whatever it says.
+		cut := !single && (errors.Is(reqCtx.Err(), context.DeadlineExceeded) || !time.Now().Before(deadline))
 		cancel()
+		if cut {
+			if ctx.Err() != nil {
+				res.Interrupted = true
+			} else {
+				res.TimedOut = true
+			}
+			return res, nil
+		}
 
 		var task *Task
 		if err == nil {
@@ -119,9 +131,6 @@ func Wait(ctx context.Context, fetch Fetch, opts WaitOptions) (WaitResult, error
 			switch {
 			case ctx.Err() != nil:
 				res.Interrupted = true
-				return res, nil
-			case cut:
-				res.TimedOut = true
 				return res, nil
 			case single || !transient(err):
 				return res, err

@@ -3,13 +3,16 @@ package auth
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/meshy-dev/meshy-cli/internal/auth/oauthtest"
@@ -431,7 +434,8 @@ func TestIssuerBase(t *testing.T) {
 
 // Where the credentials file cannot be written (a sandbox), no refresh is
 // sent: its result could not be stored. The access token is used while it
-// is valid; after that the error says where the login can be refreshed.
+// is valid; after that the error is an auth one (exit 3, as for any login
+// that has to be renewed) and says where the login can be refreshed.
 // The lock has a directory of its own, so a writable lock proves nothing.
 func TestNoRefreshWhereTheFileCannotBeWritten(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -445,10 +449,17 @@ func TestNoRefreshWhereTheFileCannotBeWritten(t *testing.T) {
 		"no lock can be taken, the token is still valid": {"locks", 6 * time.Minute, false},
 		"no lock can be taken, the token has expired":    {"locks", 16 * time.Minute, true},
 		"the lock, but not the file":                     {".", 16 * time.Minute, true},
+		// A directory a release before 1.0 wrote, with no lock directory.
+		"no lock directory, and none can be made": {".", 16 * time.Minute, true},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			fx := newOAuthFixture(t)
+			if name == "no lock directory, and none can be made" {
+				if err := os.RemoveAll(filepath.Join(filepath.Dir(fx.store.Path), "locks")); err != nil {
+					t.Fatal(err)
+				}
+			}
 			dir := filepath.Join(filepath.Dir(fx.store.Path), c.readOnly)
 			if err := os.Chmod(dir, 0o500); err != nil {
 				t.Fatal(err)
@@ -466,11 +477,115 @@ func TestNoRefreshWhereTheFileCannotBeWritten(t *testing.T) {
 				return
 			}
 			e, ok := errors.AsType[*output.Error](err)
-			if !ok || e.Code != output.CodeLocalIO || !strings.Contains(e.Hint, filepath.Dir(fx.store.Path)) {
-				t.Errorf("%v; want local_io naming the directory to refresh from", err)
+			if !ok || e.Code != output.CodeAuth || !strings.Contains(e.Hint, filepath.Dir(fx.store.Path)) {
+				t.Errorf("%v; want auth naming the directory to refresh from", err)
 			}
 		})
 	}
+}
+
+// Only a write the system refuses (a directory that is read-only or not
+// ours, as in a sandbox) makes the expired login an auth failure. Any other
+// local failure on the way, here a file where the lock directory should be,
+// stays local_io (exit 11): it is not a login to renew. No refresh is sent
+// either way.
+func TestNoRefreshWhereTheLockPathIsBroken(t *testing.T) {
+	fx := newOAuthFixture(t)
+	locks := filepath.Join(filepath.Dir(fx.store.Path), "locks")
+	if err := os.RemoveAll(locks); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(locks, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fx.clock.Advance(16 * time.Minute)
+	_, err := fx.resolve(t.Context())
+	if refreshes, _, _, _, _ := fx.srv.Counts(); refreshes != 0 {
+		t.Errorf("%d refresh requests, want none", refreshes)
+	}
+	if e, ok := errors.AsType[*output.Error](err); !ok || e.Code != output.CodeLocalIO {
+		t.Errorf("%v; want local_io", err)
+	}
+}
+
+// A read refused on the way to a refresh is not a write refused: the
+// credentials file becomes unreadable after the run read it, and the
+// re-read under the lock fails while the directory can still be written.
+// That stays local_io (exit 11), not a login to renew; no refresh is sent.
+func TestNoRefreshWhereTheReReadIsRefused(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes do not refuse reads on Windows")
+	}
+	fx := newOAuthFixture(t)
+	fx.clock.Advance(16 * time.Minute)
+	r := fx.resolver()
+	site, err := r.Site()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(fx.store.Path, 0o600) })
+	var once sync.Once
+	now := r.Now
+	r.Now = func() time.Time {
+		once.Do(func() {
+			if err := os.Chmod(fx.store.Path, 0o200); err != nil {
+				t.Error(err)
+			}
+		})
+		return now()
+	}
+	_, err = r.ResolveAt(t.Context(), site)
+	if refreshes, _, _, _, _ := fx.srv.Counts(); refreshes != 0 {
+		t.Errorf("%d refresh requests, want none", refreshes)
+	}
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok || e.Code != output.CodeLocalIO || !strings.Contains(e.Message, "reading the credentials file") {
+		t.Errorf("%v; want local_io from the re-read", err)
+	}
+}
+
+// A write the system refused is a permission error, a read-only file
+// system or, on Windows, a write-protected volume, as the OS reports them
+// under a path; nothing else is. The marked error reads as it did.
+func TestWriteFailedMarksARefusedWrite(t *testing.T) {
+	cases := map[error]bool{
+		syscall.EACCES: true,
+		syscall.EPERM:  true,
+		syscall.EROFS:  true,
+		// ERROR_WRITE_PROTECT on Windows; ENODEV elsewhere.
+		syscall.Errno(19): runtime.GOOS == "windows",
+		syscall.ENOTDIR:   false,
+		errors.New("x"):   false,
+	}
+	for errno, want := range cases {
+		err := &fs.PathError{Op: "open", Path: "credentials.v2.json", Err: errno}
+		got := writeFailed(err)
+		if errors.Is(got, errWriteRefused) != want || !errors.Is(got, errno) || got.Error() != err.Error() {
+			t.Errorf("writeFailed(%v) = %v, refused %v; want refused %v, the same error", err, got, errors.Is(got, errWriteRefused), want)
+		}
+	}
+}
+
+// A credentials lock another process holds past the wait says nothing about
+// whether the file can be written: the error stays local_io (exit 11) with
+// a retry, not the auth failure of a directory that cannot be written.
+func TestCannotStoreKeepsALockTimeoutRetryable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &Store{Path: filepath.Join(t.TempDir(), "credentials.v2.json")}
+		release, err := lockFile(t.Context(), store.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		_, err = lockFile(t.Context(), store.Path)
+		if err == nil {
+			t.Fatal("took a lock another holder has")
+		}
+		e, ok := errors.AsType[*output.Error](cannotStore("default", store, err))
+		if !ok || e.Code != output.CodeLocalIO || !e.Retryable || e.Recovery == nil || e.Recovery.Action != "retry" {
+			t.Errorf("%+v; want local_io, retryable, with a retry", e)
+		}
+	})
 }
 
 // readOnlyDuringTokenRequest makes the credentials directory read-only

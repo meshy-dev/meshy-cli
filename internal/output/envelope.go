@@ -158,12 +158,18 @@ func (p Printer) Success(command string, result any, warnings []Warning) error {
 }
 
 // Failure prints a failed command: the message and hint on stderr in every
-// format, and the envelope on stdout unless the format is pretty.
+// format, and the envelope on stdout unless the format is pretty. Pretty
+// has no envelope, so there a failure without a hint shows the recovery
+// command as one: the way to pick up a wait that timed out, say.
 func (p Printer) Failure(command string, e *Error) error {
 	env := Failure(command, e)
 	fmt.Fprintf(p.Stderr, "error: %s\n", e.Message)
-	if e.Hint != "" {
-		fmt.Fprintf(p.Stderr, "hint: %s\n", e.Hint)
+	hint := e.Hint
+	if hint == "" && p.Format == Pretty && e.Recovery != nil && e.Recovery.Command != "" {
+		hint = "Run: " + e.Recovery.Command
+	}
+	if hint != "" {
+		fmt.Fprintf(p.Stderr, "hint: %s\n", hint)
 	}
 	if p.Format == Pretty {
 		p.warnings(env.Warnings)
