@@ -72,10 +72,10 @@ jobs:
             LicenseRef-scancode-google-patent-license-golang
           show-openssf-scorecard: false
 
-      # The action only lists a dependency whose license GitHub cannot
-      # identify. Such a module fails here. GitHub Actions are let through:
-      # GitHub records no license for the actions these workflows use, and
-      # they run in CI only, nothing of them ships.
+      # The action only lists a dependency whose license it cannot identify.
+      # Such a module fails here. GitHub Actions are let through: they run in
+      # CI only, nothing of them ships, and one referenced by tag (@v7) has no
+      # repository on record for the action to look its license up in.
       - name: Every added module has a license GitHub identifies
         env:
           INVALID: ${{ steps.review.outputs.invalid-license-changes }}
