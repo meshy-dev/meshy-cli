@@ -20,9 +20,9 @@ on:
           - "@meshy-ai/cli"
         default: meshy-cli
       version:
-        description: Dist-tag or version to install (next, latest, 1.0.0)
+        description: Dist-tag or version to install (latest, next, 1.0.0)
         type: string
-        default: next
+        default: latest
 
 permissions:
   contents: read
