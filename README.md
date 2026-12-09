@@ -3,7 +3,7 @@
 > **This is meshy-cli 1.0, in beta**: a rewrite in Go that calls the Meshy API
 > v2. Install it as `meshy-cli@next`; `npm i -g meshy-cli` still installs 0.8,
 > whose guide is on the
-> [main branch](https://github.com/meshy-dev/meshy-cli/tree/main#readme).
+> [release/0.8 branch](https://github.com/meshy-dev/meshy-cli/tree/release/0.8#readme).
 > The commands changed: see
 > [Upgrading from 0.8](https://github.com/meshy-dev/meshy-cli/blob/main/docs/upgrading.md).
 
