@@ -241,6 +241,84 @@ before. Between
 steps of a pipeline, pass the task id (`--input-task-id`, `--rig-task-id`)
 instead of downloading. Files are fetched without any Meshy credential.
 
+## Measuring a model
+
+`meshy inspect model <file>` reads a local `.glb`, `.gltf`, `.obj` or `.stl`
+and reports what a delivery is checked against: how big the model is, where
+it stands, how many faces it has, how large its textures are, and its rig and
+clips. It needs no credential and sends nothing. It reports and never judges:
+compare its numbers with the request. It exits 0 whenever it read the file,
+and 2 (`usage`) when it cannot: a missing file, a format it does not read
+(FBX among them), or a malformed one.
+
+```json
+"result": {
+  "file": { "path": "/work/panda.glb", "format": "glb", "bytes": 4565496 },
+  "units": "m",
+  "up_axis": "+y",
+  "bounds": {
+    "min": { "x": -0.337891, "y": -0.498047, "z": -0.347656 },
+    "max": { "x": 0.341797, "y": 0.5, "z": 0.351562 },
+    "size": { "x": 0.679688, "y": 0.998047, "z": 0.699218 },
+    "center": { "x": 0.001953, "y": 0.000977, "z": 0.001953 },
+    "height": 0.998047,
+    "bottom": -0.498047,
+    "method": "vertices"
+  },
+  "geometry": { "triangles": 2158, "vertices": 2179, "meshes": 1, "mesh_instances": 1, "primitives": 1 },
+  "textures": {
+    "count": 4,
+    "max_dimension": 2048,
+    "images": [
+      { "name": null, "uri": null, "location": "embedded", "mime_type": "image/jpeg", "format": "jpeg", "width": 2048, "height": 2048, "bytes": 1589894 },
+      …
+    ]
+  },
+  "skins": [],
+  "joints": 0,
+  "animations": []
+}
+```
+
+- **Units and axes.** glTF is in metres with +Y up, so `units` is `"m"` and
+  `up_axis` `"+y"`. OBJ and STL define neither: both are `null`, the box is in
+  the file's own numbers and axes, and `height` and `bottom` are `null`. Which
+  axis is up, and what a unit is, then depends on where the file came from.
+- **The box** (`bounds`) holds everything the model draws, as a viewer shows
+  it before an animation plays: node transforms applied, and skinned meshes
+  posed by their joints as the file stores them. `height` is its size along
+  the up axis. `bottom` is the lowest point: `0` when the model stands on the
+  ground at the origin, below `0` when it reaches under it. `center` is the
+  box's centre, which is also its offset from the origin: `x` and `z` near `0`
+  with `bottom` at `0` put the origin at the bottom centre.
+- **How the box was measured** (`bounds.method`): `vertices` when every vertex
+  was read and placed. `accessor_bounds` when some positions could not be read
+  (compressed with Draco or meshopt, or sparse): the box the file declares for
+  them was placed instead. That box contains the model, and is larger than it
+  when a transform rotates it. A `bounds_approximate` warning names the meshes.
+- **Counts** (`geometry`) count every mesh instance: a mesh two nodes draw
+  counts twice, as in `inspect faces`, whose face count is `triangles`. An STL
+  stores three vertices per triangle, unshared, and `vertices` counts them so.
+  `meshes`, `mesh_instances` and `primitives` are `null` for OBJ and STL.
+- **Textures** are glTF's images, or the `map_*` files an OBJ's MTL names. Each
+  size is read from the image's bytes (PNG, JPEG, WebP, KTX2), not from its
+  name. `max_dimension` is the largest width or height, and `null` when there
+  is no image or any image could not be measured, so a limit is never met
+  by an image nobody measured.
+- **Rig and clips.** `skins` lists each skin with its joint count, `joints`
+  counts the distinct joints, and `animations` lists each clip's `name`,
+  `duration_s` (the time of its last keyframe) and `channels`.
+- **A value it cannot measure is `null`, never a guess,** and a warning says
+  why: `no_geometry`, `bounds_unknown`, `bounds_approximate`,
+  `vertices_unknown`, `image_size_unknown`, `animation_duration_unknown`, and
+  for an OBJ, `material_dependency_missing` or
+  `material_dependency_outside_input_dir`.
+
+```bash
+meshy inspect model chair.glb --format json |
+  jq '.result | {height: .bounds.height, bottom: .bounds.bottom, faces: .geometry.triangles, texture: .textures.max_dimension}'
+```
+
 ## Exit codes
 
 | Code | `error.code` | Meaning |

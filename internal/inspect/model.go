@@ -49,57 +49,107 @@ type ModelCount struct {
 // counted such a file as 0 faces, or crashed; a refusal is the answer that
 // cannot become a false pass.
 func CountModelFaces(path string, maxJSON int64) (*ModelCount, error) {
+	doc, err := openGLTF(path, maxJSON, "--model: ")
+	if err != nil {
+		return nil, err
+	}
+	doc.close()
+	c := counter{path: path, prefix: doc.prefix, root: doc.root}
+	triangles, instances, err := c.count()
+	if err != nil {
+		return nil, err
+	}
+	return &ModelCount{Path: doc.abs, Format: doc.format, Triangles: triangles, MeshInstances: instances}, nil
+}
+
+// gltfDoc is a glTF model read from disk: its JSON, and for a .glb where
+// its BIN chunk lies. The file stays open until close, for the buffers.
+type gltfDoc struct {
+	// path is the model as the caller typed it, abs its absolute path.
+	path, abs string
+	// prefix starts every error message ("--model: " for inspect faces).
+	prefix string
+	// format is "glb" or "gltf".
+	format string
+	size   int64
+	root   any
+	f      *os.File
+	// binOffset and binLength locate the .glb's BIN chunk; binLength is -1
+	// when there is none.
+	binOffset, binLength int64
+}
+
+func (d *gltfDoc) close() {
+	if d.f != nil {
+		d.f.Close()
+		d.f = nil
+	}
+}
+
+// openGLTF reads a .glb (by its magic) or a .gltf (anything else, read as
+// JSON) and parses its JSON. Every problem with the file is a usage error
+// naming it, path as the caller typed it, after prefix.
+func openGLTF(path string, maxJSON int64, prefix string) (*gltfDoc, error) {
 	abs, err := files.Abs(path)
 	if err != nil {
-		return nil, usage("--model: cannot open %s (%s)", path, errnoName(err))
+		return nil, usage("%scannot open %s (%s)", prefix, path, errnoName(err))
 	}
 	f, err := os.Open(abs)
 	if err != nil {
-		return nil, usage("--model: cannot open %s (%s)", path, errnoName(err))
+		return nil, usage("%scannot open %s (%s)", prefix, path, errnoName(err))
 	}
-	defer f.Close()
+	doc := &gltfDoc{path: path, abs: abs, prefix: prefix, format: "gltf", f: f, binLength: -1}
+	ok := false
+	defer func() {
+		if !ok {
+			doc.close()
+		}
+	}()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, usage("--model: cannot open %s (%s)", path, errnoName(err))
+		return nil, usage("%scannot open %s (%s)", prefix, path, errnoName(err))
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, usage("--model: not a regular file: %s", path)
+		return nil, usage("%snot a regular file: %s", prefix, path)
 	}
+	doc.size = fi.Size()
 	var header [20]byte
 	got, _ := io.ReadFull(f, header[:])
 	var text []byte
-	format := "gltf"
 	if got >= 4 && string(header[:4]) == "glTF" {
-		format = "glb"
+		doc.format = "glb"
 		if got < 20 || binary.LittleEndian.Uint32(header[4:]) != 2 || string(header[16:20]) != "JSON" {
-			return nil, usage("--model: %s is not a glTF 2.0 binary (bad header or first chunk)", path)
+			return nil, usage("%s%s is not a glTF 2.0 binary (bad header or first chunk)", prefix, path)
 		}
 		n := int64(binary.LittleEndian.Uint32(header[12:]))
 		if n > maxJSON {
-			return nil, usage("--model: %s has a %d-byte JSON chunk, above the %d-byte limit", path, n, maxJSON)
+			return nil, usage("%s%s has a %d-byte JSON chunk, above the %d-byte limit", prefix, path, n, maxJSON)
 		}
 		text = make([]byte, n)
 		if _, err := io.ReadFull(io.NewSectionReader(f, 20, n), text); err != nil {
-			return nil, usage("--model: %s is truncated (JSON chunk)", path)
+			return nil, usage("%s%s is truncated (JSON chunk)", prefix, path)
+		}
+		// The BIN chunk, when there is one, follows the JSON chunk.
+		var chunk [8]byte
+		if _, err := f.ReadAt(chunk[:], 20+n); err == nil && string(chunk[4:]) == "BIN\x00" {
+			doc.binOffset = 28 + n
+			doc.binLength = int64(binary.LittleEndian.Uint32(chunk[:4]))
 		}
 	} else {
 		if fi.Size() > maxJSON {
-			return nil, usage("--model: %s is %d bytes, above the %d-byte limit for a .gltf (use the .glb)", path, fi.Size(), maxJSON)
+			return nil, usage("%s%s is %d bytes, above the %d-byte limit for a .gltf (use the .glb)", prefix, path, fi.Size(), maxJSON)
 		}
 		text = make([]byte, fi.Size())
 		n, _ := io.ReadFull(io.NewSectionReader(f, 0, fi.Size()), text)
 		text = text[:n]
 	}
-	root, ok := ParseJSON(text)
-	if !ok {
-		return nil, usage("--model: %s is not a .glb or .gltf model", path)
+	root, parsed := ParseJSON(text)
+	if !parsed {
+		return nil, usage("%s%s is not a .glb or .gltf model", prefix, path)
 	}
-	c := counter{path: path, root: root}
-	triangles, instances, err := c.count()
-	if err != nil {
-		return nil, err
-	}
-	return &ModelCount{Path: abs, Format: format, Triangles: triangles, MeshInstances: instances}, nil
+	doc.root = root
+	ok = true
+	return doc, nil
 }
 
 // ParseJSON decodes one JSON document as JSON.parse does, numbers kept as
@@ -118,12 +168,12 @@ func ParseJSON(b []byte) (any, bool) {
 }
 
 type counter struct {
-	path string
-	root any
+	path, prefix string
+	root         any
 }
 
 func (c counter) malformed(format string, args ...any) error {
-	return usage("--model: %s is malformed (%s)", c.path, fmt.Sprintf(format, args...))
+	return usage("%s%s is malformed (%s)", c.prefix, c.path, fmt.Sprintf(format, args...))
 }
 
 func (c counter) count() (triangles float64, instances int, err error) {

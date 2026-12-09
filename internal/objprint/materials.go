@@ -194,6 +194,16 @@ type materialPlan struct {
 	copies   []materialCopy
 	missing  []string
 	warnings []output.Warning
+	// textures are the texture files the MTL files name, each once: the
+	// reference as written and the file's real path, "" when it is not
+	// found inside the input's tree (a warning says which).
+	textures []Texture
+}
+
+// Texture is a texture file an MTL names. Path is its real path, or ""
+// when it is missing or outside the input's directory tree.
+type Texture struct {
+	Ref, Path string
 }
 
 // planMaterials resolves every mtllib and the textures inside each MTL,
@@ -270,7 +280,13 @@ func planMaterials(refs []string, inputDir, outputDir string, wantCopies bool) (
 				}
 				if t.kind != locatedFound {
 					note(tex, t, name)
+					if !slices.ContainsFunc(plan.textures, func(x Texture) bool { return x.Path == "" && x.Ref == tex }) {
+						plan.textures = append(plan.textures, Texture{Ref: tex})
+					}
 					continue
+				}
+				if !slices.ContainsFunc(plan.textures, func(x Texture) bool { return x.Path == t.real }) {
+					plan.textures = append(plan.textures, Texture{Ref: tex, Path: t.real})
 				}
 				schedule(tex, t.real)
 			}

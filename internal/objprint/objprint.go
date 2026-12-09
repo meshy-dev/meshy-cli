@@ -396,7 +396,9 @@ func rotate(v [3]float64) [3]float64 { return [3]float64{v[0], -v[2], v[1]} }
 type scanResult struct {
 	raw, rotated                         box
 	vertices, normals, uvs, faces, lines int
-	mtllib                               []string
+	// triangles counts each face of n vertices as n - 2 triangles.
+	triangles int64
+	mtllib    []string
 }
 
 // scan is pass 1: bounding boxes, counts and material references.
@@ -426,6 +428,9 @@ func scan(input string) (*scanResult, error) {
 			sc.uvs++
 		case "f":
 			sc.faces++
+			if refs := len(fields(t)) - 1; refs > 2 {
+				sc.triangles += int64(refs - 2)
+			}
 		case "mtllib":
 			if ref := trim(t[len("mtllib"):]); ref != "" && !seen[ref] {
 				seen[ref] = true
