@@ -10,8 +10,10 @@ on:
   schedule:
     - cron: "41 3 * * 1" # Mondays, 03:41 UTC
 
+# A pull request's new push cancels its previous run; every other run gets a
+# group of its own, so a run on main is never replaced by the next one.
 concurrency:
-  group: codeql-${{ github.ref }}
+  group: codeql-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

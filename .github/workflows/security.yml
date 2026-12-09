@@ -11,8 +11,10 @@ on:
     - cron: "17 3 * * 1" # Mondays, 03:17 UTC
   workflow_dispatch:
 
+# A pull request's new push cancels its previous run; every other run gets a
+# group of its own, so a run on main is never replaced by the next one.
 concurrency:
-  group: security-${{ github.ref }}
+  group: security-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
