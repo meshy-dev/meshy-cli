@@ -54,12 +54,43 @@ per event plus a final `outcome` line). Errors are envelopes too:
   (`~/.config/meshy/operations/<operation-id>.json`, no key material). A lost
   response, a 5xx or a malformed success is `submission_unknown` (exit 10): the
   server may have created the task, so the CLI never retries and never suggests
-  re-running the create. Reconcile with `list`, then record what it showed:
-  `meshy operations resolve <operation-id> --task-id <id>` when the task is
-  there (a replay of that `--operation-id` then returns it), or
-  `--not-created` when it is not (the record moves to `operations/resolved/`
-  and the same `--operation-id` submits again). A record still at `started`
-  means the process was killed mid-request; resolve it the same way.
+  re-running the create. Reconciling is a check you make by hand; the CLI cannot
+  see whether the server created a task:
+  - Run `<resource> list` with the credential the create used, because `list`
+    shows only that account's tasks. The CLI uses the first of `--api-key`,
+    `MESHY_API_KEY`, `--api-key-file`, a credential a host app injects
+    (`DSH_MESHY_CREDENTIAL`) and the stored login (active profile) that is set,
+    so give `list` the same one the create had and make sure none ahead of it
+    is set (for example, unset `MESHY_API_KEY` when the create used
+    `--api-key-file`). A create a host app sent is checked from that host's
+    session, but a host can switch logins within one session: if you cannot
+    confirm the session still uses the account the create used, leave the
+    operation unresolved. Keep `MESHY_REGION` and any base-URL override the
+    same.
+  - `list` is newest first, 10 per page. Page on with `--page 2`, `--page 3`, …
+    until the tasks are older than the operation's `started_at`
+    (`meshy operations show <operation-id>`) or the list runs out. Compare
+    `result.items[].created_at` (epoch milliseconds) from `--format json`; the
+    terminal view shows only relative times. A larger `--page-size` covers the
+    range in fewer requests, ideally one.
+  - Found: `meshy operations resolve <operation-id> --task-id <task-id>`
+    (a replay of that `--operation-id` then returns it).
+  - Not found: that does not prove no task exists yet; the server may still be
+    creating it. Check again a few minutes after `started_at`, paging back the
+    same way. Only if that check also gets past `started_at`, or to the end of
+    the list (an empty list included), without finding it, run
+    `meshy operations resolve <operation-id> --not-created` (the record moves to
+    `operations/resolved/` and the same `--operation-id` submits again). Leave
+    the operation unresolved and do not create again if a `list` call fails, you
+    cannot page back that far, the task may have been deleted since (a deleted
+    task does not show in `list`), the check took more than one page and you
+    cannot rule out deletions between those requests (later pages shift and can
+    skip it, and the pages look the same either way), or you are unsure for any
+    other reason: a second create is billed again. Reaching past `started_at` or
+    the end of the list is not enough on its own in those cases.
+
+  A record still at `started` means the process was killed mid-request;
+  reconcile it the same way.
   `meshy operations list [--state …]` and `show <id>` read the journal. SIGINT,
   SIGTERM and SIGHUP all stop the command cooperatively (exit 130), so the
   journal records what is known; only a hard kill leaves `started`. After a
