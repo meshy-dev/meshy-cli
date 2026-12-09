@@ -22,6 +22,7 @@ const (
 	warnMissing      = "material_dependency_missing"
 	warnNotCopied    = "material_dependencies_not_copied"
 	warnAlreadyThere = "material_dependency_already_present"
+	warnUnreadable   = "material_dependency_unreadable"
 	locatedFound     = "found"
 	locatedOutside   = "outside"
 	locatedMissing   = "missing"
@@ -194,13 +195,34 @@ type materialPlan struct {
 	copies   []materialCopy
 	missing  []string
 	warnings []output.Warning
+	// texturesUnknown is set when an MTL file could not be read, so the
+	// textures it names are not in textures.
+	texturesUnknown bool
+	// textures are the texture files the MTL files name, each once: the
+	// reference as written and the file's real path, "" when it is not
+	// found inside the input's tree (a warning says which).
+	textures []Texture
+}
+
+// Texture is a texture file an MTL names. Path is its real path, or ""
+// when it is missing or outside the input's directory tree.
+type Texture struct {
+	Ref, Path string
+}
+
+// measuring is how inspect model plans: an MTL file or texture it cannot
+// reach or read is a warning (the textures it would name are unknown), not
+// an error, and stop is asked before each MTL file.
+type measuring struct {
+	stop func() error
 }
 
 // planMaterials resolves every mtllib and the textures inside each MTL,
 // relative to the input's directory and only inside it. With wantCopies it
 // also lists where each found file goes below outputDir, keeping its place
-// relative to the input.
-func planMaterials(refs []string, inputDir, outputDir string, wantCopies bool) (*materialPlan, error) {
+// relative to the input. m is nil for prepare-print, which fails on a file
+// it cannot reach or read.
+func planMaterials(refs []string, inputDir, outputDir string, wantCopies bool, m *measuring) (*materialPlan, error) {
 	plan := &materialPlan{missing: []string{}, warnings: []output.Warning{}}
 	inputReal, err := files.RealPath(inputDir)
 	if err != nil {
@@ -222,6 +244,18 @@ func planMaterials(refs []string, inputDir, outputDir string, wantCopies bool) (
 			Message: fmt.Sprintf("%s references '%s', which does not exist next to the input", origin, ref),
 		})
 	}
+	// unreadable records, when measuring, a file that could not be reached
+	// or read; it reports whether err was handled so.
+	unreadable := func(ref, origin string, err error) bool {
+		if m == nil {
+			return false
+		}
+		plan.warnings = append(plan.warnings, output.Warning{
+			Code:    warnUnreadable,
+			Message: fmt.Sprintf("%s references '%s', which cannot be read (%v)", origin, ref, err),
+		})
+		return true
+	}
 	schedule := func(ref, real string) {
 		if !wantCopies {
 			return
@@ -241,29 +275,48 @@ func planMaterials(refs []string, inputDir, outputDir string, wantCopies bool) (
 		names := []string{written}
 		if hasSpace(written) {
 			l, err := locateDependency(written, inputDir, inputReal)
-			if err != nil {
+			if err != nil && m == nil {
 				return nil, err
 			}
-			if l.kind != locatedFound {
+			if err != nil || l.kind != locatedFound {
 				names = fields(written)
 			}
 		}
 		for _, name := range names {
+			if m != nil {
+				if err := m.stop(); err != nil {
+					return nil, err
+				}
+			}
 			l, err := locateDependency(name, inputDir, inputReal)
 			if err != nil {
-				return nil, err
+				if !unreadable(name, "mtllib", err) {
+					return nil, err
+				}
+				plan.texturesUnknown = true
+				continue
 			}
 			if l.kind != locatedFound {
 				note(name, l, "mtllib")
+				plan.texturesUnknown = m != nil
 				continue
 			}
 			schedule(name, l.real)
 			raw, err := os.ReadFile(l.real)
 			if err != nil {
-				return nil, &output.Error{Code: output.CodeLocalIO, Message: fmt.Sprintf("failed to read material file %s: %v", l.path, err), Err: err}
+				if !unreadable(name, "mtllib", err) {
+					return nil, &output.Error{Code: output.CodeLocalIO, Message: fmt.Sprintf("failed to read material file %s: %v", l.path, err), Err: err}
+				}
+				plan.texturesUnknown = true
+				continue
 			}
 			mtlDir := filepath.Dir(l.real)
-			for _, tex := range textureReferences(string(decodeUTF8(raw))) {
+			text := string(decodeUTF8(raw))
+			if m != nil {
+				m.textures(plan, text, name, mtlDir, inputReal, note, unreadable)
+				continue
+			}
+			for _, tex := range textureReferences(text) {
 				t, err := locateDependency(tex, mtlDir, inputReal)
 				if err != nil {
 					return nil, err

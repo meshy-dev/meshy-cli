@@ -197,7 +197,7 @@ func Prepare(input string, o Options) (*Report, error) {
 	outputDir := filepath.Dir(out)
 
 	// Pass 1: validate and measure. Nothing has been written yet.
-	sc, err := scan(input)
+	sc, err := scan(input, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +226,7 @@ func Prepare(input string, o Options) (*Report, error) {
 	// refused up front.
 	crossDir := !o.InPlace && !files.SameDir(outputDir, inputDir)
 	wantCopies := crossDir && !o.GeometryOnly
-	plan, err := planMaterials(sc.mtllib, inputDir, outputDir, wantCopies)
+	plan, err := planMaterials(sc.mtllib, inputDir, outputDir, wantCopies, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -397,17 +397,20 @@ type scanResult struct {
 	raw, rotated                         box
 	vertices, normals, uvs, faces, lines int
 	mtllib                               []string
+	// triangles, counted only when measuring, takes each face of n
+	// vertices as n - 2 triangles.
+	triangles int64
 }
 
-// scan is pass 1: bounding boxes, counts and material references.
-func scan(input string) (*scanResult, error) {
+// scan is pass 1: bounding boxes, counts and material references. Prepare
+// passes a nil m and gets what it always did. Measure passes m: m.stop is
+// asked every few thousand lines whether to give up, a record continued
+// with a trailing backslash is read as one line, and faces are counted as
+// triangles.
+func scan(input string, m *measuring) (*scanResult, error) {
 	sc := &scanResult{raw: emptyBox(), rotated: emptyBox(), mtllib: []string{}}
 	seen := map[string]bool{}
-	n, err := forEachLine(input, func(text, _ string, lineNo int) error {
-		t := trim(text)
-		if t == "" {
-			return nil
-		}
+	record := func(t string, lineNo int) error {
 		switch keywordOf(t) {
 		case "v":
 			v, err := parseVec3(fields(t), lineNo, "v")
@@ -426,6 +429,13 @@ func scan(input string) (*scanResult, error) {
 			sc.uvs++
 		case "f":
 			sc.faces++
+			if m != nil {
+				// A comment can follow the vertex references.
+				refsText, _, _ := strings.Cut(t, "#")
+				if refs := len(fields(refsText)) - 1; refs > 2 {
+					sc.triangles += int64(refs - 2)
+				}
+			}
 		case "mtllib":
 			if ref := trim(t[len("mtllib"):]); ref != "" && !seen[ref] {
 				seen[ref] = true
@@ -433,7 +443,47 @@ func scan(input string) (*scanResult, error) {
 			}
 		}
 		return nil
+	}
+	// pending holds a measured record whose lines end in a backslash, and
+	// pendingLine the number of its first line.
+	var pending string
+	pendingLine := 0
+	n, err := forEachLine(input, func(text, _ string, lineNo int) error {
+		if m != nil && lineNo%4096 == 0 {
+			if err := m.stop(); err != nil {
+				return err
+			}
+		}
+		t := trim(text)
+		if m == nil {
+			if t == "" {
+				return nil
+			}
+			return record(t, lineNo)
+		}
+		if pending != "" {
+			t = trim(pending + " " + t)
+		} else {
+			pendingLine = lineNo
+		}
+		// A comment runs to the end of the line, so only a backslash
+		// before it continues the record.
+		code := t
+		if i := strings.IndexByte(t, '#'); i >= 0 {
+			code = trim(t[:i])
+		}
+		if strings.HasSuffix(code, "\\") {
+			pending = code[:len(code)-1]
+			return nil
+		}
+		pending = ""
+		return record(t, pendingLine)
 	})
+	if err == nil && pending != "" {
+		if t := trim(pending); t != "" {
+			err = record(t, pendingLine)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

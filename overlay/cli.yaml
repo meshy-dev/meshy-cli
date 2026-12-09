@@ -45,6 +45,7 @@ commands:
   - download
   - view
   - inspect faces
+  - inspect model
   - mesh prepare-print
   - slicer detect
   - slicer open

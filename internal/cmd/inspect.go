@@ -14,12 +14,40 @@ import (
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
-// newInspectCommand is inspect, the local checks on task results. Its one
-// check is faces, the face-count gate.
+// newInspectCommand is inspect, the local checks on models and task
+// results: faces, the face-count gate, and model, the facts of a local
+// model file.
 func newInspectCommand() *cobra.Command {
-	group := &cobra.Command{Use: "inspect", Short: "Local checks on task results (face-count gate)"}
-	group.AddCommand(newInspectFacesCommand())
+	group := &cobra.Command{Use: "inspect", Short: "Local checks on models and task results (face-count gate, model facts)"}
+	group.AddCommand(newInspectFacesCommand(), newInspectModelCommand())
 	return group
+}
+
+// newInspectModelCommand is inspect model, which measures a local model
+// file: no API, no credential, no network.
+func newInspectModelCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "model <file>",
+		Short: "Measure a local model: size, grounding, faces, textures, rig and clips",
+		Long: "Measure a local .glb, .gltf, .obj or .stl and report the facts a delivery is checked against:\n" +
+			"the bounding box (size, centre, lowest point), triangles, vertices, meshes, every texture's\n" +
+			"pixel size, skins and joints, and each animation's name and duration. It reports and never\n" +
+			"judges: compare the numbers with the request's limits. No API, no credential, no network.\n\n" +
+			"glTF is in metres with +Y up, and its box is in the scene's space (node transforms applied,\n" +
+			"skinned meshes in their stored pose, no animation playing). OBJ and STL define no unit and no\n" +
+			"up axis: units, up_axis, height and bottom are null, and the box is in the file's numbers. A\n" +
+			"value that cannot be measured is null, with a warning that says why; FBX is not read.",
+		Example: "  meshy inspect model car.glb\n" +
+			"  meshy inspect model character.glb --format json | jq '.result.bounds.size'",
+		Args: cobra.ExactArgs(1),
+		RunE: RunE(func(ctx context.Context, _ *Invocation, args []string) (any, []output.Warning, error) {
+			facts, warnings, err := inspect.InspectModel(ctx, args[0], inspect.MaxModelJSON)
+			if err != nil {
+				return nil, nil, err
+			}
+			return facts, warnings, nil
+		}),
+	}
 }
 
 // facesResult is the result of inspect faces, in 0.8.8's key order.
