@@ -365,11 +365,19 @@ These need no credential and send nothing.
 ```bash
 meshy view ./model.glb                               # an interactive viewer in the browser, served on 127.0.0.1
 meshy inspect faces --model ./model.glb --max-faces 300000   # pass (0), fail (12) or unknown (13)
+meshy inspect model ./model.glb                      # size, lowest point, faces, texture sizes, rig and clips
 meshy mesh prepare-print ./model.obj --height-mm 75  # Y-up to Z-up, scaled, on the bed: model.print.obj
 meshy slicer detect
 meshy slicer open --slicer orca-slicer --file ./model.stl
 meshy operations list                                # the local journal of creates
 ```
+
+`inspect model` reads `.glb`, `.gltf`, `.obj` and `.stl` (not FBX) and
+reports the numbers a delivery is checked against: the bounding box in
+metres with +Y up for glTF (OBJ and STL define no unit or up axis), the
+lowest point, triangles, every texture's pixel size, skins, joints, and each
+animation's name and duration. It never judges them; compare them with the
+request ([Measuring a model](scripting.md#measuring-a-model)).
 
 `meshy doctor` checks the configuration directory, the credential, the key
 store and the API base, and names the AI agent API requests will name (see
