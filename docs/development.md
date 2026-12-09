@@ -18,6 +18,17 @@ A few tests also run meshy-cli 0.8.8, to show that each release reads the
 credentials the other wrote: point `MESHY_TEST_TS_CLI` at an installed
 `meshy-cli@0.8.8` package directory to include them, as CI does.
 
+CI also runs [golangci-lint](https://golangci-lint.run) with
+`.golangci.yml`, for each of `GOOS=linux`, `darwin` and `windows`, and
+[actionlint](https://github.com/rhysd/actionlint) on the workflows; the
+`lint` job in `.github/workflows/go.yml` names the versions. To run them
+locally:
+
+```bash
+GOOS=windows golangci-lint run ./...
+actionlint
+```
+
 `go run ./cmd/dist -out dist` builds what a release publishes: the binary for
 each platform, one npm package per platform, and the release archives with
 `checksums.txt`. The version comes from `package.json`, whose
