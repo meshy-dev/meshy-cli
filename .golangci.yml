@@ -1,0 +1,52 @@
+# golangci-lint v2. CI runs it for GOOS=linux, darwin and windows (see
+# .github/workflows/go.yml), since much of the code is platform-specific.
+#
+# The set is the default one (errcheck, govet, ineffassign, staticcheck,
+# unused) plus linters that find bugs rather than restyle code. A linter that
+# would rewrite much of the code base is left out rather than silenced line
+# by line.
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - asasalint # []any passed as one value to a variadic ...any
+    - bidichk # dangerous Unicode bidirectional characters
+    - copyloopvar # loop variable copies that Go 1.22 made unnecessary
+    - durationcheck # two durations multiplied together
+    - exptostd # golang.org/x/exp functions the standard library now has
+    - fatcontext # contexts nested in a loop
+    - gocheckcompilerdirectives # malformed //go: directives
+    - nolintlint # malformed or unused //nolint directives
+    - nosprintfhostport # host:port built with Sprintf, which breaks IPv6
+    - reassign # package variables of other packages reassigned
+    - unconvert # conversions to the type a value already has
+
+  settings:
+    staticcheck:
+      # The default set, without the QF suggestions (De Morgan, tagged
+      # switches), which restyle working code.
+      checks: ["all", "-ST1000", "-ST1003", "-ST1016", "-ST1020", "-ST1021", "-ST1022", "-QF*"]
+    errcheck:
+      # Cleanup whose failure the caller cannot act on, and writes to the
+      # terminal: the CLI reports errors through its JSON envelope instead.
+      exclude-functions:
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (*os.Root).Close
+        - os.Remove
+        - os.RemoveAll
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - golang.org/x/sys/windows.CloseHandle
+        - golang.org/x/sys/windows.LocalFree
+
+  exclusions:
+    rules:
+      # Test code and the test proxy ignore errors that would fail the test
+      # anyway.
+      - path: _test\.go$
+        linters: [errcheck]
+      - path: internal/proxy/proxytest/
+        linters: [errcheck]

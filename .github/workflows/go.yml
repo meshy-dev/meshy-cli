@@ -46,6 +46,7 @@ jobs:
         run: |
           test -z "$(gofmt -l .)" || { gofmt -l .; echo "::error::run gofmt -w"; exit 1; }
           go mod tidy -diff
+          go mod verify
 
       # The credential store tests also run meshy-cli 0.8.8 itself, so each
       # release is shown to read what the other wrote, and on macOS and
@@ -60,10 +61,45 @@ jobs:
         run: npm install --prefix "$RUNNER_TEMP/ts" --ignore-scripts --no-audit --no-fund meshy-cli@0.8.8
 
       - run: go vet ./...
-      - run: go test ./...
+      # With the race detector on Linux only: the Windows leg takes longer
+      # anyway, so this adds nothing to the run's length.
+      - run: go test ${{ runner.os == 'Linux' && '-race' || '' }} ./...
         env:
           MESHY_TEST_TS_CLI: ${{ runner.temp }}/ts/node_modules/meshy-cli
           MESHY_TEST_OS_KEYRING: ${{ runner.os != 'Linux' && '1' || '' }}
+
+  # golangci-lint with .golangci.yml, once per GOOS the CLI ships for, and
+  # actionlint (with the runner's shellcheck) on the workflows. Both are built
+  # from source at a fixed version; the Go checksum database vouches for it.
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install golangci-lint and actionlint
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: golangci-lint
+        run: |
+          status=0
+          for goos in linux darwin windows; do
+            echo "GOOS=$goos"
+            GOOS=$goos golangci-lint run ./... || status=1
+          done
+          exit $status
+
+      - name: actionlint
+        run: actionlint
 
   package:
     uses: ./.github/workflows/package.yml
@@ -168,6 +204,8 @@ jobs:
 
       - name: npm installed this platform's package and no other
         run: |
+          # The ${...} below are JavaScript template literals, not shell.
+          # shellcheck disable=SC2016
           node -e '
             const fs = require("fs"), path = require("path");
             const dir = path.join(process.argv[1], "meshy-cli", "node_modules", "@meshy-ai");
