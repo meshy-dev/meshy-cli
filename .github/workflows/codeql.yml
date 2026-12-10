@@ -1,0 +1,61 @@
+name: codeql
+
+# CodeQL code scanning: the Go code, and the workflows themselves (injection
+# through expressions, excessive permissions, untrusted checkouts). Alerts go
+# to the repository's Security tab.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "41 3 * * 1" # Mondays, 03:41 UTC
+
+# A pull request's new push cancels its previous run; every other run gets a
+# group of its own, so a run on main is never replaced by the next one.
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: analyze (${{ matrix.language }})
+    # A Dependabot pull request merged with "Squash and merge" leaves a commit
+    # Dependabot authored, and GitHub runs workflows on such a commit with a
+    # read-only token, so uploading the results would fail. Its code was
+    # analyzed on the pull request, and the weekly run covers main.
+    if: >-
+      github.event_name != 'push' ||
+      github.event.head_commit.author.email != '49699333+dependabot[bot]@users.noreply.github.com'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { language: go, build-mode: autobuild }
+          - { language: actions, build-mode: none }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Before init, so CodeQL builds with the Go go.mod names.
+      - if: matrix.language == 'go'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:${{ matrix.language }}

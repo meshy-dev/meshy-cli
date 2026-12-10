@@ -1,0 +1,93 @@
+name: security
+
+# Known vulnerabilities in what the CLI ships, and in the dependencies a pull
+# request adds or changes. The weekly run catches vulnerabilities published
+# after the code last changed.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays, 03:17 UTC
+  workflow_dispatch:
+
+# A pull request's new push cancels its previous run; every other run gets a
+# group of its own, so a run on main is never replaced by the next one.
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # govulncheck reports the vulnerabilities the code can reach, in the modules
+  # and in the standard library of the Go that runs it, which is the Go
+  # go.mod names, as for a release build. It loads the code once for each
+  # target cmd/dist builds, with cgo off as there, since some fixes are for
+  # one OS or architecture only.
+  govulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install govulncheck
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: govulncheck
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go version
+          status=0
+          for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64 windows/arm64 windows/amd64; do
+            echo "$target"
+            GOOS=${target%/*} GOARCH=${target#*/} govulncheck ./... || status=1
+          done
+          exit $status
+
+  # A dependency the pull request adds or changes must have no known
+  # vulnerability and a license on this list. The list includes the Go
+  # patent grant, which GitHub records for golang.org/x/sys beside
+  # BSD-3-Clause.
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - id: review
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: low
+          allow-licenses: >-
+            MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD,
+            LicenseRef-scancode-google-patent-license-golang
+          show-openssf-scorecard: false
+
+      # The action only lists a dependency whose license it cannot identify.
+      # Such a module fails here. GitHub Actions are let through: they run in
+      # CI only, nothing of them ships, and one referenced by tag (@v7) has no
+      # repository on record for the action to look its license up in.
+      - name: Every added module has a license GitHub identifies
+        env:
+          INVALID: ${{ steps.review.outputs.invalid-license-changes }}
+        run: |
+          json="${INVALID:-}"
+          [ -n "$json" ] || json='{}'
+          unknown="$(printf '%s' "$json" | jq -r '.unlicensed // [] | .[]
+            | select(.change_type == "added" and .ecosystem != "actions")
+            | "\(.manifest): \(.name)@\(.version)"')"
+          if [ -n "$unknown" ]; then
+            printf '%s\n' "$unknown"
+            echo "::error::GitHub cannot identify the license of the dependencies above; check each by hand before merging."
+            exit 1
+          fi
