@@ -1,0 +1,20 @@
+name: Feature request
+description: Something meshy-cli should do that it does not.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: The task, and where meshy-cli gets in the way of it today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help
+      description: A command, a flag, an output. If it needs something the Meshy API does not offer, say so.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do instead today

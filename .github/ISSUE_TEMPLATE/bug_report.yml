@@ -1,0 +1,62 @@
+name: Bug report
+description: A command fails, or does something other than the docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Before you paste anything, remove:
+        - API keys (`msy_…`), access or refresh tokens, and the contents of your credentials file;
+        - download links (`model_urls`, `texture_urls`, `thumbnail_url` and the like): they are signed, and anyone with one can download your asset until it expires;
+        - private inputs on the command line, such as the URL of an image you would not share.
+
+        `meshy doctor` prints no key or token, but it does print local paths: edit out any you would rather not share.
+
+        To report a security vulnerability, do not open an issue: see [SECURITY.md](https://github.com/meshy-dev/meshy-cli/blob/main/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `meshy --version`.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How meshy-cli was installed
+      options:
+        - npm install -g meshy-cli
+        - npm install -g @meshy-ai/cli
+        - npm exec / npx, without installing
+        - An archive from the GitHub releases
+        - Built from source
+        - Other (say below)
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The command you ran, as typed, with any key, token or private URL replaced.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: What the command printed, on stdout (the JSON envelope) and stderr, with signed download links and other private values replaced.
+      render: text
+  - type: textarea
+    id: doctor
+    attributes:
+      label: meshy doctor
+      description: The output of `meshy doctor`. It shows the platform, the API base and which credential is in effect, but not the credential itself.
+      render: text

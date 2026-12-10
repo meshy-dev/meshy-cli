@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Meshy API reference
+    url: https://docs.meshy.ai/en/api/
+    about: Parameters, credit costs and limits of each API endpoint.
+  - name: Report a security vulnerability
+    url: https://github.com/meshy-dev/meshy-cli/security/advisories/new
+    about: Privately, to the maintainers. Do not open a public issue.
