@@ -1,0 +1,31 @@
+# Weekly version updates, each ecosystem's in one pull request. Security
+# updates are switched on in the repository settings and come as soon as an
+# advisory is published, whatever this schedule says.
+#
+# npm is left out on purpose: package.json has no dependencies of its own,
+# only the platform packages each release publishes, at its own version.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      go-modules:
+        patterns: ["*"]
+    commit-message:
+      prefix: chore
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope
