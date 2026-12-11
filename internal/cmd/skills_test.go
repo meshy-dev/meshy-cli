@@ -408,34 +408,67 @@ func TestInstall(t *testing.T) {
 		}
 	})
 
-	t.Run("what npm has installed cannot be told", func(t *testing.T) {
-		unreadable := func(t *testing.T) toolReply {
-			r := globalRoot(t, nil)
-			if err := os.MkdirAll(filepath.Join(strings.TrimSpace(r.stdout), "meshy-cli"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			return r // a meshy-cli directory with no package.json
-		}
-		for name, reply := range map[string]func(*testing.T) toolReply{
-			"npm root fails":   func(*testing.T) toolReply { return toolReply{code: 1} },
-			"no package.json":  unreadable,
-			"no version in it": func(t *testing.T) toolReply { return globalRoot(t, map[string]string{"meshy-cli": ""}) },
+	t.Run("what npm has installed decides, when it is known", func(t *testing.T) {
+		for _, c := range []struct {
+			name     string
+			globals  map[string]string
+			status   string
+			wantCall string
+		}{
+			{"an empty package directory is not an install", map[string]string{"meshy-cli": emptyDir}, "installed", "npm install -g meshy-cli@1.1.0"},
+			{"a later version beside an empty directory", map[string]string{"meshy-cli": "1.2.0", "@meshy-ai/cli": emptyDir}, "already_installed", ""},
+			{"a later version beside an unreadable one", map[string]string{"@meshy-ai/cli": "1.2.0", "meshy-cli": noManifest}, "already_installed", ""},
 		} {
-			t.Run(name, func(t *testing.T) {
-				f := &fakeTools{replies: map[string]toolReply{npxList: allSkills, npmRoot: reply(t)}}
+			t.Run(c.name, func(t *testing.T) {
+				f := &fakeTools{replies: map[string]toolReply{npxList: allSkills, npmRoot: globalRoot(t, c.globals)}}
 				f.install(t)
 				r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
 				e := decodeEnv[installResult](t, r)
-				if r.code != 11 || e.Result.CLI.Status != "failed" || !strings.Contains(e.Result.CLI.Reason, "could not tell which CLI npm has installed") || e.Result.Skills == nil {
+				if r.code != 0 || e.Result.CLI.Status != c.status {
 					t.Fatalf("exit %d: %s", r.code, r.stdout)
 				}
-				if len(npmInstalls(f)) != 0 {
-					t.Errorf("calls %q", f.calls)
-				}
-				if e.Error.Recovery.Command != npmCheck || !strings.Contains(e.Error.Hint, npmCheck) || !strings.Contains(e.Error.Hint, "only when neither package is at 1.1.0 or later, run: npm install -g meshy-cli@1.1.0") {
-					t.Errorf("recovery %+v, hint %q", e.Error.Recovery, e.Error.Hint)
+				if want := slices.DeleteFunc([]string{c.wantCall}, func(s string) bool { return s == "" }); !slices.Equal(npmInstalls(f), want) {
+					t.Errorf("npm installs %q, want %q", npmInstalls(f), want)
 				}
 			})
+		}
+	})
+
+	t.Run("what npm has installed cannot be told: nothing is written", func(t *testing.T) {
+		for _, c := range []struct {
+			name   string
+			reply  func(*testing.T) toolReply
+			reason string
+		}{
+			{"npm root fails", func(*testing.T) toolReply { return toolReply{code: 1} }, "npm root -g exited 1"},
+			{"files but no package.json", func(t *testing.T) toolReply { return globalRoot(t, map[string]string{"meshy-cli": noManifest}) }, "package.json"},
+			{"no version in package.json", func(t *testing.T) toolReply { return globalRoot(t, map[string]string{"meshy-cli": ""}) }, "package.json"},
+			{"an older one beside an unreadable one", func(t *testing.T) toolReply {
+				return globalRoot(t, map[string]string{"@meshy-ai/cli": "1.0.1", "meshy-cli": noManifest})
+			}, "package.json"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				f := &fakeTools{replies: map[string]toolReply{npxList: allSkills, npmRoot: c.reply(t)}}
+				f.install(t)
+				r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
+				e := decodeEnv[installResult](t, r)
+				if r.code != 11 || e.Result.CLI.Status != "failed" || e.Result.CLI.Command != "" || !strings.Contains(e.Result.CLI.Reason, c.reason) || e.Result.Skills == nil {
+					t.Fatalf("exit %d: %s", r.code, r.stdout)
+				}
+				if len(npmInstalls(f)) != 0 || e.Error.Recovery != nil || strings.Contains(e.Error.Hint, "npm install -g") || !strings.Contains(e.Error.Hint, "npm exec --yes --package=meshy-cli@1.1.0 -- meshy") {
+					t.Errorf("calls %q, recovery %+v, hint %q", f.calls, e.Error.Recovery, e.Error.Hint)
+				}
+			})
+		}
+	})
+
+	t.Run("an unknown CLI and a failed skill: the skill's command is the recovery", func(t *testing.T) {
+		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[]`}, npmRoot: {code: 1}, addCLI: {code: 1}}}
+		f.install(t)
+		r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
+		e := decodeEnv[installResult](t, r)
+		if r.code != 11 || e.Error.Recovery == nil || e.Error.Recovery.Command != addCLI || !strings.Contains(e.Error.Hint, addCLI) {
+			t.Fatalf("exit %d: %s", r.code, r.stdout)
 		}
 	})
 
@@ -471,11 +504,11 @@ func TestInstall(t *testing.T) {
 		f.install(t)
 		r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
 		e := decodeEnv[installResult](t, r)
-		if r.code != 11 || e.Error.Code != "local_io" || e.Result.CLI.Status != "failed" || e.Result.CLI.Reason != "npm is not on PATH" {
+		if r.code != 11 || e.Error.Code != "local_io" || e.Result.CLI.Status != "failed" || !strings.HasPrefix(e.Result.CLI.Reason, "npm is not on PATH") {
 			t.Fatalf("exit %d: %s", r.code, r.stdout)
 		}
-		if e.Error.Recovery.Command != "npm install -g meshy-cli@1.1.0" || e.Result.Skills == nil {
-			t.Errorf("recovery %+v, skills %+v", e.Error.Recovery, e.Result.Skills)
+		if e.Error.Recovery != nil || e.Result.CLI.Command != "" || e.Result.Skills == nil {
+			t.Errorf("recovery %+v, cli %+v, skills %+v", e.Error.Recovery, e.Result.CLI, e.Result.Skills)
 		}
 	})
 
@@ -525,9 +558,17 @@ func TestInstall(t *testing.T) {
 	})
 }
 
+// Package layouts for globalRoot besides a version: an empty directory, and
+// files with no package.json.
+const (
+	emptyDir   = "(empty)"
+	noManifest = "(no package.json)"
+)
+
 // globalRoot is npm's global node_modules holding the packages given, each
-// with a package.json of that version (none when it is ""), as the reply
-// of npm root -g.
+// with a package.json of that version (one without a version when it is
+// ""), or laid out as emptyDir or noManifest say, as the reply of npm root
+// -g.
 func globalRoot(t *testing.T, pkgs map[string]string) toolReply {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "lib", "node_modules")
@@ -535,6 +576,15 @@ func globalRoot(t *testing.T, pkgs map[string]string) toolReply {
 		dir := filepath.Join(root, filepath.FromSlash(name))
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
+		}
+		switch v {
+		case emptyDir:
+			continue
+		case noManifest:
+			if err := os.WriteFile(filepath.Join(dir, "index.js"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			continue
 		}
 		body := fmt.Sprintf(`{"name":%q,"version":%q}`, name, v)
 		if v == "" {

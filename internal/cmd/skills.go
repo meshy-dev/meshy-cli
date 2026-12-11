@@ -431,8 +431,9 @@ type cliInstall struct {
 	// InstalledVersion is the version found installed.
 	InstalledVersion string `json:"installed_version,omitempty"`
 	Reason           string `json:"reason,omitempty"`
-	// Command is what to run by hand: the install this run tried, or the
-	// check to run first when it could not tell what npm has installed.
+	// Command installs the CLI by hand, as this run tried to. It is left
+	// out when the step wrote nothing because what npm has installed could
+	// not be told: Reason then says what to check.
 	Command  string `json:"command,omitempty"`
 	ExitCode *int   `json:"exit_code,omitempty"`
 }
@@ -451,7 +452,7 @@ func newInstallCommand() *cobra.Command {
 			"  1. Install the CLI globally with npm (npm install -g meshy-cli@<this version>), unless\n" +
 			"     this version or a later one is installed already, as meshy-cli or @meshy-ai/cli\n" +
 			"     (read from their package.json under npm root -g). When that cannot be told, the\n" +
-			"     step fails and says how to check first.\n" +
+			"     step installs nothing and says which file to check.\n" +
 			"     Skipped for a binary npm did not start, such as one from a release archive.\n" +
 			"  2. Install the agent skills, as meshy skills install does (--cli-skill-only for the\n" +
 			"     meshy-cli skill alone).\n\n" +
@@ -473,22 +474,27 @@ func newInstallCommand() *cobra.Command {
 		case serr != nil && serr.Code == output.CodeInterrupted:
 			fail = serr
 		case res.CLI.Status == "failed":
+			// With a command, npm's install failed; without one, the step
+			// wrote nothing and its reason says what to check.
 			hint := "Run by hand: " + res.CLI.Command
-			if res.CLI.Command == npmCheck {
-				hint = "Check what npm has installed: " + npmCheck + "; only when neither package is at " + res.CLI.Version + " or later, run: npm install -g " + res.CLI.Package + "@" + res.CLI.Version
+			msg := "npm could not install " + res.CLI.Package + "@" + res.CLI.Version
+			var recovery *output.Recovery
+			if res.CLI.Command != "" {
+				recovery = &output.Recovery{Action: "run_hint", Command: res.CLI.Command}
+			} else {
+				hint, msg = "The CLI: "+res.CLI.Reason, "the CLI was not installed: "+res.CLI.Reason
 			}
 			if serr != nil {
-				hint += " ; " + manualCommands(res.Skills)
-			}
-			msg := "npm could not install " + res.CLI.Package + "@" + res.CLI.Version
-			if res.CLI.Reason != "" {
-				msg = "the CLI was not installed: " + res.CLI.Reason
+				hint += " ; the skills, run by hand: " + manualCommands(res.Skills)
+				if recovery == nil {
+					recovery = serr.Recovery
+				}
 			}
 			fail = &output.Error{
 				Code:     output.CodeLocalIO,
 				Message:  msg,
-				Recovery: &output.Recovery{Action: "run_hint", Command: res.CLI.Command},
-				Hint:     hint + ". Where global installs are refused, npm exec --yes --package=" + res.CLI.Package + "@" + res.CLI.Version + " -- meshy runs the CLI without installing it.",
+				Recovery: recovery,
+				Hint:     hint + ". Meanwhile npm exec --yes --package=" + res.CLI.Package + "@" + res.CLI.Version + " -- meshy runs the CLI without installing it.",
 			}
 		case serr != nil:
 			fail = serr
@@ -517,32 +523,41 @@ func installCLI(ctx context.Context, inv *Invocation) cliInstall {
 		r.Status, r.Reason = "skipped", "a development build, which npm does not publish"
 		return r
 	}
+	// The CLI is written only once what npm has installed is known: a
+	// package at this version or later stops the step; an older one is
+	// upgraded rather than the other added (both install the meshy command,
+	// and npm refuses the second); with neither, the launching package is
+	// installed. Otherwise the step fails and says what to check, with no
+	// command that writes.
 	npm, err := lookPath("npm")
 	if err != nil {
-		r.Status, r.Reason, r.Command = "failed", "npm is not on PATH", "npm install -g "+pkg+"@"+version.Version
+		r.Status, r.Reason = "failed", "npm is not on PATH; install Node.js, which ships npm, then run this install again"
 		return r
 	}
-	globals, err := npmInstalled(ctx, npm)
+	root, states, err := npmInstalled(ctx, npm)
 	if err != nil {
-		// Installing without knowing what is there could downgrade the CLI
-		// or install a second package over the meshy command: the command
-		// to run first is the check.
-		r.Status, r.Reason, r.Command = "failed", "could not tell which CLI npm has installed: "+err.Error(), npmCheck
+		r.Status, r.Reason = "failed", "could not tell which CLI npm has installed: "+err.Error()+"; fix npm's global setup, then run this install again"
 		return r
 	}
-	for _, name := range []string{pkg, otherPackage(pkg)} {
-		have, ok := globals[name]
-		if !ok {
-			continue
-		}
-		// Upgrade the one installed rather than add the other: both
-		// install the meshy command, and npm refuses the second.
-		r.Package, r.InstalledVersion = name, have
-		if !versionBefore(have, version.Version) {
-			r.Status = "already_installed"
+	names := []string{pkg, otherPackage(pkg)}
+	for _, name := range names {
+		if st, ok := states[name]; ok && st.version != "" && !versionBefore(st.version, version.Version) {
+			r.Package, r.InstalledVersion, r.Status = name, st.version, "already_installed"
 			return r
 		}
-		break
+	}
+	for _, name := range names {
+		if st, ok := states[name]; ok && st.version == "" {
+			r.Status, r.Reason = "failed", fmt.Sprintf("could not tell which CLI npm has installed: %v; check %s and %s, then run this install again",
+				st.unknown, filepath.Join(root, "meshy-cli", "package.json"), filepath.Join(root, "@meshy-ai", "cli", "package.json"))
+			return r
+		}
+	}
+	for _, name := range names {
+		if st, ok := states[name]; ok {
+			r.Package, r.InstalledVersion = name, st.version
+			break
+		}
 	}
 	r.Command = "npm install -g " + r.Package + "@" + version.Version
 	fmt.Fprintf(inv.Stderr, "Installing %s@%s with npm…\n", r.Package, version.Version)
@@ -566,30 +581,34 @@ func otherPackage(pkg string) string {
 	return "meshy-cli"
 }
 
-// npmCheck shows which of the two packages npm has installed globally: the
-// command to run by hand when the install could not tell.
-const npmCheck = "npm ls -g meshy-cli @meshy-ai/cli"
+// npmPackage is what npm's global node_modules holds of one package: its
+// version, or why it cannot be told.
+type npmPackage struct {
+	version string
+	unknown error
+}
 
-// npmInstalled reads the versions of meshy-cli and @meshy-ai/cli installed
-// globally, from their package.json in npm's global node_modules (npm root
-// -g). It reads the packages themselves rather than npm ls, whose list can
-// leave installed packages out (npm settings, a directory it cannot read)
-// and fails on a prefix where npm has installed nothing yet. A package, or
-// the whole directory, that is not there is not installed.
-func npmInstalled(ctx context.Context, npm string) (map[string]string, error) {
+// npmInstalled reads meshy-cli and @meshy-ai/cli in npm's global
+// node_modules (npm root -g), from their package.json, rather than from npm
+// ls, whose list can leave installed packages out (npm settings, a
+// directory it cannot read) and fails on a prefix where npm has installed
+// nothing yet. A package whose directory is missing or empty is not
+// installed and is left out; one whose directory holds files but no
+// readable version is there with unknown set.
+func npmInstalled(ctx context.Context, npm string) (string, map[string]npmPackage, error) {
 	var out, errOut bytes.Buffer
 	code, err := runTool(ctx, npm, []string{"root", "-g"}, &out, &errOut)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	root := strings.TrimSpace(out.String())
 	if code != 0 || root == "" {
-		return nil, fmt.Errorf("npm root -g exited %d: %s", code, strings.TrimSpace(errOut.String()))
+		return "", nil, fmt.Errorf("npm root -g exited %d: %s", code, strings.TrimSpace(errOut.String()))
 	}
-	m := map[string]string{}
+	m := map[string]npmPackage{}
 	for _, name := range []string{"meshy-cli", "@meshy-ai/cli"} {
 		dir := filepath.Join(root, filepath.FromSlash(name))
-		if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		if entries, err := os.ReadDir(dir); errors.Is(err, fs.ErrNotExist) || err == nil && len(entries) == 0 {
 			continue
 		}
 		// A package.json that is missing, unreadable or not JSON leaves
@@ -602,11 +621,12 @@ func npmInstalled(ctx context.Context, npm string) (map[string]string, error) {
 			_ = json.Unmarshal(b, &manifest)
 		}
 		if manifest.Version == "" {
-			return nil, fmt.Errorf("no version could be read from %s", file)
+			m[name] = npmPackage{unknown: fmt.Errorf("no version could be read from %s", file)}
+			continue
 		}
-		m[name] = manifest.Version
+		m[name] = npmPackage{version: manifest.Version}
 	}
-	return m, nil
+	return root, m, nil
 }
 
 // versionBefore reports whether version a comes before b; a version that

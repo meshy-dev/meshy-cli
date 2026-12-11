@@ -2491,12 +2491,16 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   from the two packages' `package.json` in the directory `npm root -g`
   names, not from `npm ls -g`, whose list can leave an installed package out
   (npm settings such as `link`, a directory it cannot read) and which fails
-  on a prefix where npm has installed nothing yet. A package directory, or
-  the whole one, that does not exist is not installed. When `npm root -g`
-  fails or a package's version cannot be read, the CLI step fails rather
-  than install over what may be there: its recovery is the check,
-  `npm ls -g meshy-cli @meshy-ai/cli`, and the hint says to install only
-  when neither is at this version or later. When the other
+  on a prefix where npm has installed nothing yet. A package directory that
+  is missing or empty (or a whole directory that is missing) is not
+  installed. The CLI is written only on what is known: a package at this
+  version or later stops the step, even beside one whose version cannot be
+  read; otherwise, when `npm root -g` fails or a package directory holds
+  files but no readable version, the step installs nothing and gives no
+  command that writes: its reason names the two `package.json` files to
+  check, and the run's recovery is a failed skill's command if there is
+  one. With npm's view known, an older package is upgraded, and with
+  neither installed the launching package is installed. When the other
   package is installed at an older version, that one is upgraded: both
   install the `meshy` command, and npm refuses the second. No `sudo`, no
   npm setting. Then the skills, as `skills install`. A failed step does not
