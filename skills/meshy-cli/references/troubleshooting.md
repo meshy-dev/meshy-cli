@@ -19,7 +19,7 @@ submission, failure and timeout · deleting a task · local files.
 
 - **`meshy: command not found`**, **a 0.x version** or **1.0.0**: install the newest 1.x as
   [setup.md](setup.md), section 1 describes. If the install is refused, use the temporary
-  package (`npm exec --yes --package=meshy-cli@1.1.0 -- meshy …`) and carry on with the same
+  package (`npm exec --yes --package=meshy-cli@1.1.1 -- meshy …`) and carry on with the same
   job.
 - **A global 2.0 or newer** answers `--version`. Do not uninstall or downgrade it; use the
   temporary package for this work and mention the mismatch once.
