@@ -42,8 +42,8 @@ each reference the same way: `meshy skills read meshy-cli/references/setup.md`.
    identity: pass its `result.profile` as `--profile` on every later signed-in command
    ([Auth](references/auth.md), section 3). A stored login the site stopped accepting, or one this
    shell cannot read, is not a missing one: never start a first login for it ([Auth](references/auth.md),
-   section 1). With no credential stored at all (`auth status` lists no `profiles`), run
-   `meshy auth login --format json`,
+   section 1). With no credential stored at all (`auth status` exits 3 with `result.profiles`
+   `[]`; a failure without that list is not one), run `meshy auth login --format json`,
    show the user the link and code it prints on stderr as soon as they appear, word for word,
    and keep waiting on that same command until it exits ([Auth](references/auth.md)).
 3. **Where files go.** Settle the output directory from the user's words before anything is
