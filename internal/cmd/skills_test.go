@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -183,7 +184,7 @@ const (
 	add3D     = "npx --yes skills@1 add meshy-dev/meshy-3d-agent -g -y"
 	addCLIRun = addCLI + " --json"
 	add3DRun  = add3D + " --json"
-	npmList   = "npm ls -g --depth=0 --json --link=false --package-lock-only=false"
+	npmRoot   = "npm root -g"
 )
 
 func TestSkillsInstall(t *testing.T) {
@@ -354,30 +355,30 @@ func TestInstall(t *testing.T) {
 	cases := []struct {
 		name     string
 		pkg      string
-		globals  string
-		wantCall string // the npm install it runs, or ""
+		globals  map[string]string // package → version in npm's global node_modules
+		wantCall string            // the npm install it runs, or ""
 		want     cliInstall
 	}{
-		{"not installed", "meshy-cli", `{"dependencies":{"npm":{"version":"11.0.0"}}}`, "npm install -g meshy-cli@1.1.0",
+		{"not installed", "meshy-cli", map[string]string{"npm": "11.0.0"}, "npm install -g meshy-cli@1.1.0",
 			cliInstall{Package: "meshy-cli", Version: "1.1.0", Status: "installed", Command: "npm install -g meshy-cli@1.1.0"}},
-		{"this version", "meshy-cli", `{"dependencies":{"meshy-cli":{"version":"1.1.0"}}}`, "",
+		{"this version", "meshy-cli", map[string]string{"meshy-cli": "1.1.0"}, "",
 			cliInstall{Package: "meshy-cli", Version: "1.1.0", Status: "already_installed", InstalledVersion: "1.1.0"}},
-		{"a later version", "meshy-cli", `{"dependencies":{"meshy-cli":{"version":"1.2.0"}}}`, "",
+		{"a later version", "meshy-cli", map[string]string{"meshy-cli": "1.2.0"}, "",
 			cliInstall{Package: "meshy-cli", Version: "1.1.0", Status: "already_installed", InstalledVersion: "1.2.0"}},
-		{"an older version", "meshy-cli", `{"dependencies":{"meshy-cli":{"version":"1.0.1"}}}`, "npm install -g meshy-cli@1.1.0",
+		{"an older version", "meshy-cli", map[string]string{"meshy-cli": "1.0.1"}, "npm install -g meshy-cli@1.1.0",
 			cliInstall{Package: "meshy-cli", Version: "1.1.0", Status: "installed", InstalledVersion: "1.0.1", Command: "npm install -g meshy-cli@1.1.0"}},
-		{"the other package, older", "meshy-cli", `{"dependencies":{"@meshy-ai/cli":{"version":"1.0.1"}}}`, "npm install -g @meshy-ai/cli@1.1.0",
+		{"the other package, older", "meshy-cli", map[string]string{"@meshy-ai/cli": "1.0.1"}, "npm install -g @meshy-ai/cli@1.1.0",
 			cliInstall{Package: "@meshy-ai/cli", Version: "1.1.0", Status: "installed", InstalledVersion: "1.0.1", Command: "npm install -g @meshy-ai/cli@1.1.0"}},
-		{"the other package, this version", "@meshy-ai/cli", `{"dependencies":{"meshy-cli":{"version":"1.1.0"}}}`, "",
+		{"the other package, this version", "@meshy-ai/cli", map[string]string{"meshy-cli": "1.1.0"}, "",
 			cliInstall{Package: "meshy-cli", Version: "1.1.0", Status: "already_installed", InstalledVersion: "1.1.0"}},
-		{"a prerelease of this version", "meshy-cli", `{"dependencies":{"meshy-cli":{"version":"1.1.0-beta.1"}}}`, "npm install -g meshy-cli@1.1.0",
+		{"a prerelease of this version", "meshy-cli", map[string]string{"meshy-cli": "1.1.0-beta.1"}, "npm install -g meshy-cli@1.1.0",
 			cliInstall{Package: "meshy-cli", Version: "1.1.0", Status: "installed", InstalledVersion: "1.1.0-beta.1", Command: "npm install -g meshy-cli@1.1.0"}},
-		{"not started by npm", "", "", "",
+		{"not started by npm", "", nil, "",
 			cliInstall{Version: "1.1.0", Status: "skipped", Reason: "this binary was not started by the npm package; it is the installed CLI"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			f := &fakeTools{replies: map[string]toolReply{npxList: allSkills, npmList: {stdout: c.globals}}}
+			f := &fakeTools{replies: map[string]toolReply{npxList: allSkills, npmRoot: globalRoot(t, c.globals)}}
 			f.install(t)
 			r := runEnv(t, withPackage(t, c.pkg), "install", "--format", "json")
 			e := decodeEnv[installResult](t, r)
@@ -387,20 +388,56 @@ func TestInstall(t *testing.T) {
 			if e.Result.CLI != c.want {
 				t.Errorf("cli %+v, want %+v", e.Result.CLI, c.want)
 			}
-			var npmInstalls []string
-			for _, call := range f.calls {
-				if strings.HasPrefix(call, "npm install") {
-					npmInstalls = append(npmInstalls, call)
-				}
-			}
-			if want := slices.DeleteFunc([]string{c.wantCall}, func(s string) bool { return s == "" }); !slices.Equal(npmInstalls, want) {
-				t.Errorf("npm installs %q, want %q", npmInstalls, want)
+			if want := slices.DeleteFunc([]string{c.wantCall}, func(s string) bool { return s == "" }); !slices.Equal(npmInstalls(f), want) {
+				t.Errorf("npm installs %q, want %q", npmInstalls(f), want)
 			}
 			if e.Result.Skills == nil || !slices.Equal(statuses(e.Result.Skills.Sources), []string{"already_installed", "already_installed"}) {
 				t.Errorf("skills %+v", e.Result.Skills)
 			}
 		})
 	}
+
+	t.Run("a prefix npm has not installed anything in yet", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "lib", "node_modules")
+		f := &fakeTools{replies: map[string]toolReply{npxList: allSkills, npmRoot: {stdout: missing + "\n"}}}
+		f.install(t)
+		r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
+		e := decodeEnv[installResult](t, r)
+		if r.code != 0 || e.Result.CLI.Status != "installed" || !slices.Equal(npmInstalls(f), []string{"npm install -g meshy-cli@1.1.0"}) {
+			t.Fatalf("exit %d, calls %q, %s", r.code, f.calls, r.stdout)
+		}
+	})
+
+	t.Run("what npm has installed cannot be told", func(t *testing.T) {
+		unreadable := func(t *testing.T) toolReply {
+			r := globalRoot(t, nil)
+			if err := os.MkdirAll(filepath.Join(strings.TrimSpace(r.stdout), "meshy-cli"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return r // a meshy-cli directory with no package.json
+		}
+		for name, reply := range map[string]func(*testing.T) toolReply{
+			"npm root fails":   func(*testing.T) toolReply { return toolReply{code: 1} },
+			"no package.json":  unreadable,
+			"no version in it": func(t *testing.T) toolReply { return globalRoot(t, map[string]string{"meshy-cli": ""}) },
+		} {
+			t.Run(name, func(t *testing.T) {
+				f := &fakeTools{replies: map[string]toolReply{npxList: allSkills, npmRoot: reply(t)}}
+				f.install(t)
+				r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
+				e := decodeEnv[installResult](t, r)
+				if r.code != 11 || e.Result.CLI.Status != "failed" || !strings.Contains(e.Result.CLI.Reason, "could not tell which CLI npm has installed") || e.Result.Skills == nil {
+					t.Fatalf("exit %d: %s", r.code, r.stdout)
+				}
+				if len(npmInstalls(f)) != 0 {
+					t.Errorf("calls %q", f.calls)
+				}
+				if e.Error.Recovery.Command != npmCheck || !strings.Contains(e.Error.Hint, npmCheck) || !strings.Contains(e.Error.Hint, "only when neither package is at 1.1.0 or later, run: npm install -g meshy-cli@1.1.0") {
+					t.Errorf("recovery %+v, hint %q", e.Error.Recovery, e.Error.Hint)
+				}
+			})
+		}
+	})
 
 	t.Run("a development build installs no CLI", func(t *testing.T) {
 		setVersion(t, "0.0.0-dev")
@@ -414,7 +451,7 @@ func TestInstall(t *testing.T) {
 	})
 
 	t.Run("a failed npm install still installs the skills, then fails", func(t *testing.T) {
-		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[]`}, npmList: {stdout: `{}`}, "npm install": {code: 243}}}
+		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[]`}, npmRoot: globalRoot(t, nil), "npm install": {code: 243}}}
 		f.install(t)
 		r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
 		e := decodeEnv[installResult](t, r)
@@ -443,7 +480,7 @@ func TestInstall(t *testing.T) {
 	})
 
 	t.Run("an npm failure and a skills failure: every step tried, both commands given", func(t *testing.T) {
-		f := &fakeTools{replies: map[string]toolReply{npxList: {code: 7}, npmList: {stdout: `{}`}, "npm install": {code: 1}, addCLI: {code: 1}}}
+		f := &fakeTools{replies: map[string]toolReply{npxList: {code: 7}, npmRoot: globalRoot(t, nil), "npm install": {code: 1}, addCLI: {code: 1}}}
 		f.install(t)
 		r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
 		e := decodeEnv[installResult](t, r)
@@ -462,40 +499,10 @@ func TestInstall(t *testing.T) {
 		}
 	})
 
-	t.Run("an unreadable npm list installs no CLI", func(t *testing.T) {
-		for name, reply := range map[string]toolReply{
-			"an error object": {code: 1, stdout: `{"error":{"code":"ENOLOCK","summary":"no lockfile"}}`},
-			"no JSON":         {code: 1, stdout: "npm ERR! oops"},
-		} {
-			t.Run(name, func(t *testing.T) {
-				f := &fakeTools{replies: map[string]toolReply{npxList: allSkills, npmList: reply}}
-				f.install(t)
-				r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
-				e := decodeEnv[installResult](t, r)
-				if r.code != 11 || e.Result.CLI.Status != "failed" || !strings.Contains(e.Result.CLI.Reason, "could not read the globally installed npm packages") || e.Result.Skills == nil {
-					t.Fatalf("exit %d: %s", r.code, r.stdout)
-				}
-				if slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "npm install") }) {
-					t.Errorf("calls %q", f.calls)
-				}
-			})
-		}
-	})
-
-	t.Run("npm ls with problems still gives the list", func(t *testing.T) {
-		f := &fakeTools{replies: map[string]toolReply{npxList: allSkills, npmList: {code: 1, stdout: `{"dependencies":{"meshy-cli":{"version":"1.2.0"}},"problems":["extraneous: x"],"error":{"code":"ELSPROBLEMS"}}`}}}
-		f.install(t)
-		r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
-		e := decodeEnv[installResult](t, r)
-		if r.code != 0 || e.Result.CLI.Status != "already_installed" || e.Result.CLI.InstalledVersion != "1.2.0" {
-			t.Fatalf("exit %d: %s", r.code, r.stdout)
-		}
-	})
-
 	t.Run("Ctrl-C during the npm install installs no skills", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		f := &fakeTools{replies: map[string]toolReply{npmList: {stdout: `{}`}}, interrupt: "npm install", cancel: cancel}
+		f := &fakeTools{replies: map[string]toolReply{npmRoot: globalRoot(t, nil)}, interrupt: "npm install", cancel: cancel}
 		f.install(t)
 		r := runUnder(ctx, withPackage(t, "meshy-cli"), "install", "--format", "json")
 		e := decodeEnv[installResult](t, r)
@@ -508,7 +515,7 @@ func TestInstall(t *testing.T) {
 	})
 
 	t.Run("cli skill only", func(t *testing.T) {
-		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[]`}, npmList: {stdout: `{"dependencies":{"meshy-cli":{"version":"1.1.0"}}}`}}}
+		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[]`}, npmRoot: globalRoot(t, map[string]string{"meshy-cli": "1.1.0"})}}
 		f.install(t)
 		r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--cli-skill-only", "--format", "json")
 		e := decodeEnv[installResult](t, r)
@@ -516,6 +523,42 @@ func TestInstall(t *testing.T) {
 			t.Fatalf("exit %d, calls %q, %s", r.code, f.calls, r.stdout)
 		}
 	})
+}
+
+// globalRoot is npm's global node_modules holding the packages given, each
+// with a package.json of that version (none when it is ""), as the reply
+// of npm root -g.
+func globalRoot(t *testing.T, pkgs map[string]string) toolReply {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "lib", "node_modules")
+	for name, v := range pkgs {
+		dir := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := fmt.Sprintf(`{"name":%q,"version":%q}`, name, v)
+		if v == "" {
+			body = fmt.Sprintf(`{"name":%q}`, name)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return toolReply{stdout: root + "\n"}
+}
+
+// npmInstalls are the npm install calls f saw.
+func npmInstalls(f *fakeTools) []string {
+	var out []string
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, "npm install") {
+			out = append(out, call)
+		}
+	}
+	return out
 }
 
 func TestVersionBefore(t *testing.T) {

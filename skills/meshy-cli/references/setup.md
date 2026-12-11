@@ -178,7 +178,8 @@ meshy skills install --format json
 
 It installs this skill and the 3D skills with the open skills installer (`npx skills`, Node.js
 22.20 or later), for the agents the installer picks (the one it runs in, else those it finds,
-else every agent with a global skills directory), and leaves alone a repository whose skills are
+with the agents that read the shared skills directory; finding none, every agent with a global
+skills directory), and leaves alone a repository whose skills are
 all installed; `--cli-skill-only` installs this skill alone. A step that fails exits 11
 (`local_io`), with the command that does it by hand in `error.recovery.command`; without `npx`
 it exits 5 (`not_found`). An installed copy of this skill stays at its release: the `command` of

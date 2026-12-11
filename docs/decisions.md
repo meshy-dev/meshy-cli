@@ -2455,10 +2455,11 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 - `meshy skills install` runs the open skills installer,
   `npx --yes skills@1 add <source> -g -y`, for the meshy-cli skill and for
   the skills of meshy-dev/meshy-3d-agent (`--cli-skill-only` leaves those
-  out). Global scope with `-y`: the installer picks the agent it runs in
-  (plus the agents that read the shared directory), else the agents it finds
-  on the machine, else every agent it supports that has a global skills
-  directory; the CLI passes no agent of its own. It runs with `--json`, so
+  out). Global scope with `-y`: the installer picks the agent it runs in,
+  else the agents it finds on the machine, either way with the agents that
+  read the shared global skills directory; when it finds none, every agent
+  it supports that has a global skills directory. The CLI passes no agent of
+  its own. It runs with `--json`, so
   the installer exits 1 when it installed a skill nowhere (`skipped`, as on
   a conflict with a category directory) as well as when one failed; its
   JSON goes to stderr only then. Its major version is pinned, since its
@@ -2485,12 +2486,17 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   `npx meshy-cli@latest install`: the launcher passes `install` to the
   binary like any argument. First the CLI: when the launcher started the
   binary (`MESHY_CLI_NPM_PACKAGE`) and it is a release,
-  `npm install -g <package>@<this version>`, unless `npm ls -g` shows
-  meshy-cli or @meshy-ai/cli at this version or a later one. The list runs
-  with `--link=false --package-lock-only=false`, which would otherwise leave
-  installed packages out; a list npm cannot give (an error other than
-  `ELSPROBLEMS`, which still lists everything, or no JSON) fails the CLI
-  step rather than install over what may be there. When the other
+  `npm install -g <package>@<this version>`, unless meshy-cli or
+  @meshy-ai/cli is installed at this version or a later one. That is read
+  from the two packages' `package.json` in the directory `npm root -g`
+  names, not from `npm ls -g`, whose list can leave an installed package out
+  (npm settings such as `link`, a directory it cannot read) and which fails
+  on a prefix where npm has installed nothing yet. A package directory, or
+  the whole one, that does not exist is not installed. When `npm root -g`
+  fails or a package's version cannot be read, the CLI step fails rather
+  than install over what may be there: its recovery is the check,
+  `npm ls -g meshy-cli @meshy-ai/cli`, and the hint says to install only
+  when neither is at this version or later. When the other
   package is installed at an older version, that one is upgraded: both
   install the `meshy` command, and npm refuses the second. No `sudo`, no
   npm setting. Then the skills, as `skills install`. A failed step does not

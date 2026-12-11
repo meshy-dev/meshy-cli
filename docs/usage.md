@@ -404,8 +404,9 @@ meshy skills read meshy-cli             # its SKILL.md; meshy-cli/references/aut
 your home directory with the open skills installer (`npx skills`, which needs
 Node.js 22.20 or later): `meshy-cli` from this release's tag on GitHub, and
 the 3D skills from meshy-3d-agent. The installer picks the agents: the one it
-runs in, else those it finds on this machine, else every agent it supports
-that has a global skills directory. A repository whose skills are installed
+runs in, else those it finds on this machine, either way with the agents
+that read the shared global skills directory; when it finds none, every agent
+it supports that has a global skills directory. A repository whose skills are installed
 already is left alone. `npx skills update -g` updates the 3D skills; the
 `meshy-cli` skill stays at the release it came from, and to bring it to this
 one, run the `command` of its source in the result, which installs from this

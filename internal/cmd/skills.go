@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	osexec "os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -239,8 +241,9 @@ func newSkillsInstallCommand() *cobra.Command {
 			"Node.js 22.20 or later) into skill directories in your home directory: the\n" +
 			"meshy-cli skill from meshy-dev/meshy-cli, as this release has it, and the 3D skills\n" +
 			"from meshy-dev/meshy-3d-agent (--cli-skill-only leaves those out). The installer\n" +
-			"picks the agents: the one it runs in, else those it finds on this machine, else\n" +
-			"every agent it supports that has a global skills directory.\n\n" +
+			"picks the agents: the one it runs in, else those it finds on this machine, either\n" +
+			"way with the agents that read the shared global skills directory; when it finds\n" +
+			"none, every agent it supports that has a global skills directory.\n\n" +
 			"A repository whose skills are all installed already is left alone. npx skills update\n" +
 			"-g updates the 3D skills; the meshy-cli skill stays at the release it came from, and\n" +
 			"its source's command in the result installs this release's over it. The installer's\n" +
@@ -428,7 +431,8 @@ type cliInstall struct {
 	// InstalledVersion is the version found installed.
 	InstalledVersion string `json:"installed_version,omitempty"`
 	Reason           string `json:"reason,omitempty"`
-	// Command installs the CLI by hand, as this run tried to.
+	// Command is what to run by hand: the install this run tried, or the
+	// check to run first when it could not tell what npm has installed.
 	Command  string `json:"command,omitempty"`
 	ExitCode *int   `json:"exit_code,omitempty"`
 }
@@ -445,7 +449,9 @@ func newInstallCommand() *cobra.Command {
 		Short: "Set up Meshy for your agents: install this CLI with npm, then the agent skills",
 		Long: "The setup to run once, usually as npx meshy-cli@latest install:\n\n" +
 			"  1. Install the CLI globally with npm (npm install -g meshy-cli@<this version>), unless\n" +
-			"     this version or a later one is installed already, as meshy-cli or @meshy-ai/cli.\n" +
+			"     this version or a later one is installed already, as meshy-cli or @meshy-ai/cli\n" +
+			"     (read from their package.json under npm root -g). When that cannot be told, the\n" +
+			"     step fails and says how to check first.\n" +
 			"     Skipped for a binary npm did not start, such as one from a release archive.\n" +
 			"  2. Install the agent skills, as meshy skills install does (--cli-skill-only for the\n" +
 			"     meshy-cli skill alone).\n\n" +
@@ -468,6 +474,9 @@ func newInstallCommand() *cobra.Command {
 			fail = serr
 		case res.CLI.Status == "failed":
 			hint := "Run by hand: " + res.CLI.Command
+			if res.CLI.Command == npmCheck {
+				hint = "Check what npm has installed: " + npmCheck + "; only when neither package is at " + res.CLI.Version + " or later, run: npm install -g " + res.CLI.Package + "@" + res.CLI.Version
+			}
 			if serr != nil {
 				hint += " ; " + manualCommands(res.Skills)
 			}
@@ -513,11 +522,12 @@ func installCLI(ctx context.Context, inv *Invocation) cliInstall {
 		r.Status, r.Reason, r.Command = "failed", "npm is not on PATH", "npm install -g "+pkg+"@"+version.Version
 		return r
 	}
-	globals, err := npmGlobals(ctx, npm)
+	globals, err := npmInstalled(ctx, npm)
 	if err != nil {
 		// Installing without knowing what is there could downgrade the CLI
-		// or install a second package over the meshy command.
-		r.Status, r.Reason, r.Command = "failed", "could not read the globally installed npm packages: "+err.Error(), "npm install -g "+pkg+"@"+version.Version
+		// or install a second package over the meshy command: the command
+		// to run first is the check.
+		r.Status, r.Reason, r.Command = "failed", "could not tell which CLI npm has installed: "+err.Error(), npmCheck
 		return r
 	}
 	for _, name := range []string{pkg, otherPackage(pkg)} {
@@ -556,34 +566,45 @@ func otherPackage(pkg string) string {
 	return "meshy-cli"
 }
 
-// npmGlobals maps the globally installed npm packages to their versions.
-// The settings that would leave installed packages out of the list (link,
-// package-lock-only) are turned off for this call.
-func npmGlobals(ctx context.Context, npm string) (map[string]string, error) {
-	var out bytes.Buffer
-	// npm ls exits 1 on problems it also reports in the JSON (ELSPROBLEMS,
-	// an extraneous or invalid package): the list is still whole.
-	code, err := runTool(ctx, npm, []string{"ls", "-g", "--depth=0", "--json", "--link=false", "--package-lock-only=false"}, &out, io.Discard)
+// npmCheck shows which of the two packages npm has installed globally: the
+// command to run by hand when the install could not tell.
+const npmCheck = "npm ls -g meshy-cli @meshy-ai/cli"
+
+// npmInstalled reads the versions of meshy-cli and @meshy-ai/cli installed
+// globally, from their package.json in npm's global node_modules (npm root
+// -g). It reads the packages themselves rather than npm ls, whose list can
+// leave installed packages out (npm settings, a directory it cannot read)
+// and fails on a prefix where npm has installed nothing yet. A package, or
+// the whole directory, that is not there is not installed.
+func npmInstalled(ctx context.Context, npm string) (map[string]string, error) {
+	var out, errOut bytes.Buffer
+	code, err := runTool(ctx, npm, []string{"root", "-g"}, &out, &errOut)
 	if err != nil {
 		return nil, err
 	}
-	var tree struct {
-		Dependencies map[string]struct {
-			Version string `json:"version"`
-		} `json:"dependencies"`
-		Error *struct {
-			Code string `json:"code"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(out.Bytes(), &tree); err != nil {
-		return nil, fmt.Errorf("npm ls exited %d with no JSON list", code)
-	}
-	if tree.Error != nil && tree.Error.Code != "ELSPROBLEMS" {
-		return nil, fmt.Errorf("npm ls exited %d: %s", code, tree.Error.Code)
+	root := strings.TrimSpace(out.String())
+	if code != 0 || root == "" {
+		return nil, fmt.Errorf("npm root -g exited %d: %s", code, strings.TrimSpace(errOut.String()))
 	}
 	m := map[string]string{}
-	for name, d := range tree.Dependencies {
-		m[name] = d.Version
+	for _, name := range []string{"meshy-cli", "@meshy-ai/cli"} {
+		dir := filepath.Join(root, filepath.FromSlash(name))
+		if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		// A package.json that is missing, unreadable or not JSON leaves
+		// the version empty.
+		file := filepath.Join(dir, "package.json")
+		var manifest struct {
+			Version string `json:"version"`
+		}
+		if b, err := os.ReadFile(file); err == nil {
+			_ = json.Unmarshal(b, &manifest)
+		}
+		if manifest.Version == "" {
+			return nil, fmt.Errorf("no version could be read from %s", file)
+		}
+		m[name] = manifest.Version
 	}
 	return m, nil
 }
