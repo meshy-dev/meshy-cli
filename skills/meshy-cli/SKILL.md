@@ -35,7 +35,9 @@ decide *what* to run; this skill says *how* the CLI behaves.
    measuring a file, finding or starting a slicer), `schema` and `operations` need none. Reuse
    what is there:
    `meshy auth status --format json`, then the free `meshy balance get --format json`. Exit 0
-   means it works: no new login. With no credential at all, run `meshy auth login --format json`,
+   means it works: no new login. A login stored in a profile (`source: "file"`) fixes the job's
+   identity: pass its `result.profile` as `--profile` on every later signed-in command
+   ([Auth](references/auth.md), section 3). With no credential at all, run `meshy auth login --format json`,
    show the user the link and code it prints on stderr as soon as they appear, word for word,
    and keep waiting on that same command until it exits ([Auth](references/auth.md)).
 3. **Where files go.** Settle the output directory from the user's words before anything is
@@ -46,7 +48,8 @@ decide *what* to run; this skill says *how* the CLI behaves.
 
 Add `--format json` to every command. stdout then carries exactly one `meshy.cli/v2` envelope:
 `ok`, `result`, `error`, `warnings`. Progress and messages go to stderr. `ok: true` and exit 0
-mean the command did what it was asked; otherwise `error.code` names the class of failure,
+mean the command did what it was asked (a save asked of a task still running is the exception:
+see *Wait for tasks*); otherwise `error.code` names the class of failure,
 `error.recovery` says what to do next (with a `command` to run when there is one), and `result`
 still carries what must not be lost, such as the id of a task already created. Keep task ids,
 operation ids and saved paths from every envelope. [Output](references/output.md) has the
@@ -79,7 +82,9 @@ meshy balance get --format json
 ```
 
 - What spends: `make`, every API command whose `billing` is `may-charge` in `meshy schema`
-  (the `… create` commands), and a request other than `GET` through `meshy api` can. Reads,
+  (the `… create` commands), the Creative Lab `create` commands, which `schema` does not list
+  (their `--help` says `Billing: may spend credits`), and a request other than `GET` through
+  `meshy api` can. Reads,
   lists, waits, downloads, `--dry-run`, `schema` and the local helpers are free.
 - `--dry-run` prints the request and sends nothing. `make --dry-run` also returns
   `estimated_credits`, and `make --max-credits N` refuses to start above N. Other prices are in
@@ -110,6 +115,9 @@ meshy download TASK_ID --list --format json
 - Keep a command that waits running in this turn, and read it with the host's tool for a
   running command until it exits. Do not detach it or end the turn while it runs: nobody would
   read its result.
+- Files are delivered when the envelope lists the saved paths. `tasks get -o` of a task still
+  running exits 0 with `result.downloads.state: "not_ready"`, a `task_not_ready` warning and no
+  file, and a `download` of one exits 8: wait on the same task, then save again.
 - `meshy download TASK_ID --list` shows the files a task has, by key; `--asset KEY` picks one,
   `-o` saves. A file already in the way is refused, never overwritten, except the files the same
   task's earlier download saved there: run the same download again to finish a partial one.
