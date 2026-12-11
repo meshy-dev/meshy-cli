@@ -51,8 +51,8 @@ each reference the same way: `meshy skills read meshy-cli/references/setup.md`.
 
 Add `--format json` to every command. stdout then carries exactly one `meshy.cli/v2` envelope:
 `ok`, `result`, `error`, `warnings`. Progress and messages go to stderr. `ok: true` and exit 0
-mean the command did what it was asked (a save asked of a task still running is the exception:
-see *Wait for tasks*); otherwise `error.code` names the class of failure,
+mean the command did what it was asked (a save from a task that has not succeeded is the
+exception: see *Wait for tasks*); otherwise `error.code` names the class of failure,
 `error.recovery` says what to do next (with a `command` to run when there is one), and `result`
 still carries what must not be lost, such as the id of a task already created. Keep task ids,
 operation ids and saved paths from every envelope. [Output](references/output.md) has the
@@ -118,9 +118,12 @@ meshy download TASK_ID --list --format json
 - Keep a command that waits running in this turn, and read it with the host's tool for a
   running command until it exits. Do not detach it or end the turn while it runs: nobody would
   read its result.
-- Files are delivered when the envelope lists the saved paths. `tasks get -o` of a task still
-  running exits 0 with `result.downloads.state: "not_ready"`, a `task_not_ready` warning and no
-  file, and a `download` of one exits 8: wait on the same task, then save again.
+- A save is done when `result.downloads.state` is `completed` and each file you need is in
+  `files[]` with `status: "written"`. `partial` (the command failed): report only the written files and
+  repeat the failed step ([Troubleshooting](references/troubleshooting.md)). `not_ready`:
+  `tasks get -o` of a task that has not succeeded exits 0 with no file and a `task_not_ready`
+  warning; read `result.task.status`: still running, wait on the same task with the command the
+  warning names; `FAILED` or `CANCELED`, report it. A `download` of a running task exits 8.
 - `meshy download TASK_ID --list` shows the files a task has, by key; `--asset KEY` picks one,
   `-o` saves. A file already in the way is refused, never overwritten, except the files the same
   task's earlier download saved there: run the same download again to finish a partial one.
