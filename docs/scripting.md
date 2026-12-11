@@ -363,7 +363,11 @@ meshy inspect model chair.glb --format json |
 
 ## Agent skill
 
-Meshy's agent skills for Claude Code, Cursor and other agents are in
+The `meshy-cli` skill, in [`skills/meshy-cli`](../skills/meshy-cli), teaches
+an agent to run this CLI; from 1.1.0 the binary carries it
+(`meshy skills read meshy-cli`), and `meshy skills install` installs it with
+the 3D skills ([usage](usage.md#agent-skills)). The 3D skills for Claude Code,
+Cursor and other agents are in
 [meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent). Its 1.x
 releases are written for meshy-cli 1.x (1.0.1 or later) and install it; its
 0.9.x releases are for 0.8. An agent can also learn the commands on demand:
