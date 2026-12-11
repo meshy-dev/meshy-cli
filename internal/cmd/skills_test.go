@@ -419,6 +419,8 @@ func TestInstall(t *testing.T) {
 			{"an empty package directory is not an install", map[string]string{"meshy-cli": emptyDir}, "installed", "npm install -g meshy-cli@1.1.0"},
 			{"a later version beside an empty directory", map[string]string{"meshy-cli": "1.2.0", "@meshy-ai/cli": emptyDir}, "already_installed", ""},
 			{"a later version beside an unreadable one", map[string]string{"@meshy-ai/cli": "1.2.0", "meshy-cli": noManifest}, "already_installed", ""},
+			{"a later version beside one npm does not read", map[string]string{"@meshy-ai/cli": "1.2.0", "meshy-cli": "not-a-version"}, "already_installed", ""},
+			{"a later version with build metadata", map[string]string{"meshy-cli": "1.2.0+build.1"}, "already_installed", ""},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				f := &fakeTools{replies: map[string]toolReply{npxList: allSkills, npmRoot: globalRoot(t, c.globals)}}
@@ -444,6 +446,7 @@ func TestInstall(t *testing.T) {
 			{"npm root fails", func(*testing.T) toolReply { return toolReply{code: 1} }, "npm root -g exited 1"},
 			{"files but no package.json", func(t *testing.T) toolReply { return globalRoot(t, map[string]string{"meshy-cli": noManifest}) }, "package.json"},
 			{"no version in package.json", func(t *testing.T) toolReply { return globalRoot(t, map[string]string{"meshy-cli": ""}) }, "package.json"},
+			{"a version npm does not read", func(t *testing.T) toolReply { return globalRoot(t, map[string]string{"meshy-cli": "not-a-version"}) }, "npm does not read as one"},
 			{"an older one beside an unreadable one", func(t *testing.T) toolReply {
 				return globalRoot(t, map[string]string{"@meshy-ai/cli": "1.0.1", "meshy-cli": noManifest})
 			}, "package.json"},
@@ -470,6 +473,30 @@ func TestInstall(t *testing.T) {
 		e := decodeEnv[installResult](t, r)
 		if r.code != 11 || e.Error.Recovery == nil || e.Error.Recovery.Command != addCLI || !strings.Contains(e.Error.Hint, addCLI) {
 			t.Fatalf("exit %d: %s", r.code, r.stdout)
+		}
+	})
+
+	t.Run("a later prerelease is not downgraded", func(t *testing.T) {
+		setVersion(t, "1.1.0-beta.2")
+		f := &fakeTools{replies: map[string]toolReply{npxList: allSkills, npmRoot: globalRoot(t, map[string]string{"meshy-cli": "1.1.0-beta.10"})}}
+		f.install(t)
+		r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
+		e := decodeEnv[installResult](t, r)
+		if r.code != 0 || e.Result.CLI.Status != "already_installed" || len(npmInstalls(f)) != 0 {
+			t.Fatalf("exit %d, npm installs %q: %s", r.code, npmInstalls(f), r.stdout)
+		}
+	})
+
+	t.Run("no npm and no npx: not_found", func(t *testing.T) {
+		f := &fakeTools{missing: []string{"npm", "npx"}}
+		f.install(t)
+		r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
+		e := decodeEnv[installResult](t, r)
+		if r.code != 5 || e.Error.Code != "not_found" || e.Result.CLI.Status != "failed" || !strings.Contains(e.Error.Message, "npx is not on PATH") || !strings.Contains(e.Error.Message, "npm is not on PATH") {
+			t.Fatalf("exit %d: %s", r.code, r.stdout)
+		}
+		if strings.Contains(e.Error.Hint, "npm exec") || !strings.Contains(e.Error.Hint, "Node.js") {
+			t.Errorf("hint %q", e.Error.Hint)
 		}
 	})
 
@@ -612,23 +639,40 @@ func npmInstalls(f *fakeTools) []string {
 	return out
 }
 
-func TestVersionBefore(t *testing.T) {
+func TestCompareVersions(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
-		want bool
+		want int
 	}{
-		{"1.0.1", "1.1.0", true},
-		{"1.1.0", "1.1.0", false},
-		{"1.2.0", "1.1.0", false},
-		{"1.10.0", "1.9.0", false},
-		{"1.1.0-beta.1", "1.1.0", true},
-		{"1.1.0", "1.1.0-beta.1", false},
-		{"1.1.0-beta.1", "1.1.0-beta.2", true},
-		{"junk", "1.1.0", true},
-		{"1.1.0", "junk", false},
+		{"1.0.1", "1.1.0", -1},
+		{"1.1.0", "1.1.0", 0},
+		{"1.2.0", "1.1.0", 1},
+		{"1.10.0", "1.9.0", 1}, // numbers, not text
+		{"1.99999999999999999999.0", "1.2.0", 1},
+		{"1.1.0-beta.1", "1.1.0", -1}, // a prerelease comes before its release
+		{"1.1.0", "1.1.0-beta.1", 1},
+		{"1.1.0-beta.1", "1.1.0-beta.2", -1},
+		{"1.1.0-beta.10", "1.1.0-beta.2", 1}, // numeric identifiers by value
+		{"1.1.0-1", "1.1.0-alpha", -1},       // numbers before words
+		{"1.1.0-1", "1.1.0--x", -1},          // even a word ASCII puts first
+		{"1.1.0-alpha", "1.1.0-alpha.1", -1}, // the shorter list first
+		{"1.1.0-beta", "1.1.0-rc", -1},
+		{"1.2.0+build.1", "1.1.0", 1}, // build metadata is ignored
+		{"1.2.0+build.1", "1.2.0", 0},
+		{"v1.2.0", "1.2.0", 0},
 	} {
-		if got := versionBefore(c.a, c.b); got != c.want {
-			t.Errorf("versionBefore(%q, %q) = %v", c.a, c.b, got)
+		if got, ok := compareVersions(c.a, c.b); !ok || got != c.want {
+			t.Errorf("compareVersions(%q, %q) = %d, %v; want %d", c.a, c.b, got, ok, c.want)
+		}
+	}
+	for _, v := range []string{"", "junk", "not-a-version", "1.1", "01.1.0", "1.1.0-", "1.1.0-01", "1.1.0+"} {
+		if _, ok := compareVersions(v, "1.1.0"); ok {
+			t.Errorf("compareVersions(%q, 1.1.0) reads it as a version", v)
+		}
+	}
+	for v, want := range map[string]bool{"1.1.0": true, "1.1.0-beta.1": true, "0.0.0-dev": false, "v1.1.0": false, "1.1.0+build.1": false, "junk": false} {
+		if got := isRelease(v); got != want {
+			t.Errorf("isRelease(%q) = %v", v, got)
 		}
 	}
 }

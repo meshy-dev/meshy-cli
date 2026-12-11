@@ -2506,15 +2506,19 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   installed. The CLI is written only on what is known: a package at this
   version or later stops the step, even beside one whose version cannot be
   read; otherwise, when `npm root -g` fails or a package directory holds
-  files but no readable version, the step installs nothing and gives no
+  files but no version npm reads (a missing or unreadable `package.json`,
+  no `version`, or one that is not SemVer), the step installs nothing and gives no
   command that writes: its reason names the two `package.json` files to
   check, or, when `npm root -g` fails, gives npm's error to fix before
   running again. With npm's view known, an older package is upgraded, and with
   neither installed the launching package is installed. When the other
   package is installed at an older version, that one is upgraded: both
-  install the `meshy` command, and npm refuses the second. No `sudo`, no
-  npm setting. Then the skills, as `skills install`. A failed step does not
-  stop the other; the run then fails `local_io`. Its recovery is the
+  install the `meshy` command, and npm refuses the second. Versions are
+  ordered as npm orders them (SemVer 2.0: prerelease identifiers that are
+  numbers by value, build metadata ignored), so `1.1.0-beta.10` is not
+  replaced by `1.1.0-beta.2`. No `sudo`, no npm setting. Then the skills, as `skills install`. A failed step does not
+  stop the other; the run then fails `local_io`, or `not_found` (exit 5)
+  when `npx` is missing, since Node.js comes first. Its recovery is the
   command of a write that ran and failed: npm's install of the CLI, else the
   first failed skills source; the hint lists each of them, and the CLI's
   reason when it wrote nothing.

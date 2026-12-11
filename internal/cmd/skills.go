@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,7 +15,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -238,7 +238,7 @@ func newSkillsInstallCommand() *cobra.Command {
 		Use:   "install",
 		Short: "Install the Meshy agent skills into your agents' skill directories",
 		Long: "Install the agent skills with the open skills installer (npx skills, which needs\n" +
-			"Node.js 22.20 or later) into skill directories in your home directory: the\n" +
+			"Node.js 22.20 or later and Git on PATH) into skill directories in your home directory: the\n" +
 			"meshy-cli skill from meshy-dev/meshy-cli, as this release has it, and the 3D skills\n" +
 			"from meshy-dev/meshy-3d-agent (--cli-skill-only leaves those out). The installer\n" +
 			"picks the agents: the one it runs in, else those it finds on this machine, either\n" +
@@ -411,13 +411,19 @@ func interrupted(what string) *output.Error {
 	return &output.Error{Code: output.CodeInterrupted, Message: "interrupted while " + what}
 }
 
-// releaseVersion is a version npm publishes: 1.1.0, 1.1.0-beta.1.
-var releaseVersion = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$`)
+// npmVersion is a version as npm reads one (SemVer 2.0, with an optional
+// leading v): 1.1.0, 1.1.0-beta.10, 1.2.0+build.1. Its groups are the
+// major, minor and patch numbers, the prerelease and the build metadata.
+var npmVersion = regexp.MustCompile(`^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)` +
+	`(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?` +
+	`(\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
 
 // isRelease reports whether v is a published version, with a tag and npm
-// packages; a plain go build is 0.0.0-dev, which has neither.
+// packages: 1.1.0 or 1.1.0-beta.1, as the release workflow names them. A
+// plain go build is 0.0.0-dev, which has neither.
 func isRelease(v string) bool {
-	return releaseVersion.MatchString(v) && !strings.HasPrefix(v, "0.0.0")
+	m := npmVersion.FindStringSubmatch(v)
+	return m != nil && !strings.HasPrefix(v, "v") && m[5] == "" && !strings.HasPrefix(v, "0.0.0")
 }
 
 // cliInstall is the install of the CLI itself.
@@ -492,11 +498,18 @@ func newInstallCommand() *cobra.Command {
 					recovery = serr.Recovery
 				}
 			}
+			code := output.CodeLocalIO
+			hint += ". Meanwhile npm exec --yes --package=" + res.CLI.Package + "@" + res.CLI.Version + " -- meshy runs the CLI without installing it."
+			if serr != nil && serr.Code == output.CodeNotFound {
+				// No npx, and so no npm exec either: installing Node.js
+				// comes first.
+				code, msg, hint = serr.Code, serr.Message+"; and "+msg, serr.Hint
+			}
 			fail = &output.Error{
-				Code:     output.CodeLocalIO,
+				Code:     code,
 				Message:  msg,
 				Recovery: recovery,
-				Hint:     hint + ". Meanwhile npm exec --yes --package=" + res.CLI.Package + "@" + res.CLI.Version + " -- meshy runs the CLI without installing it.",
+				Hint:     hint,
 			}
 		case serr != nil:
 			fail = serr
@@ -543,7 +556,7 @@ func installCLI(ctx context.Context, inv *Invocation) cliInstall {
 	}
 	names := []string{pkg, otherPackage(pkg)}
 	for _, name := range names {
-		if st, ok := states[name]; ok && st.version != "" && !versionBefore(st.version, version.Version) {
+		if st, ok := states[name]; ok && st.version != "" && atLeast(st.version, version.Version) {
 			r.Package, r.InstalledVersion, r.Status = name, st.version, "already_installed"
 			return r
 		}
@@ -626,33 +639,72 @@ func npmInstalled(ctx context.Context, npm string) (string, map[string]npmPackag
 			m[name] = npmPackage{unknown: fmt.Errorf("no version could be read from %s", file)}
 			continue
 		}
+		if !npmVersion.MatchString(manifest.Version) {
+			m[name] = npmPackage{unknown: fmt.Errorf("%s gives the version %q, which npm does not read as one", file, manifest.Version)}
+			continue
+		}
 		m[name] = npmPackage{version: manifest.Version}
 	}
 	return root, m, nil
 }
 
-// versionBefore reports whether version a comes before b; a version that
-// does not parse comes before any other.
-func versionBefore(a, b string) bool {
-	pa, pb := releaseVersion.FindStringSubmatch(a), releaseVersion.FindStringSubmatch(b)
+// atLeast reports whether version a is b or later.
+func atLeast(a, b string) bool {
+	c, ok := compareVersions(a, b)
+	return ok && c >= 0
+}
+
+// compareVersions orders two versions as npm does (SemVer 2.0): -1, 0 or
+// +1, and false when either is not a version npm reads. Numbers compare by
+// value, a prerelease comes before its release, prerelease identifiers
+// compare one by one (numbers by value and before words, words in ASCII
+// order, the shorter list first), and build metadata is ignored.
+func compareVersions(a, b string) (int, bool) {
+	pa, pb := npmVersion.FindStringSubmatch(a), npmVersion.FindStringSubmatch(b)
 	if pa == nil || pb == nil {
-		return pa == nil && pb != nil
+		return 0, false
 	}
 	for i := 1; i <= 3; i++ {
-		x, _ := strconv.Atoi(pa[i])
-		y, _ := strconv.Atoi(pb[i])
-		if x != y {
-			return x < y
+		if c := compareNumbers(pa[i], pb[i]); c != 0 {
+			return c, true
 		}
 	}
-	// A prerelease comes before its release.
 	switch {
 	case pa[4] == pb[4]:
-		return false
+		return 0, true
 	case pa[4] == "":
-		return false
+		return 1, true
 	case pb[4] == "":
-		return true
+		return -1, true
 	}
-	return pa[4] < pb[4]
+	x, y := strings.Split(pa[4], "."), strings.Split(pb[4], ".")
+	for i := 0; i < len(x) && i < len(y); i++ {
+		nx, ny := isNumber(x[i]), isNumber(y[i])
+		c := strings.Compare(x[i], y[i])
+		switch {
+		case nx && ny:
+			c = compareNumbers(x[i], y[i])
+		case nx:
+			c = -1
+		case ny:
+			c = 1
+		}
+		if c != 0 {
+			return c, true
+		}
+	}
+	return cmp.Compare(len(x), len(y)), true
+}
+
+// compareNumbers compares two decimal numbers written without leading
+// zeros, of any length.
+func compareNumbers(a, b string) int {
+	if c := cmp.Compare(len(a), len(b)); c != 0 {
+		return c
+	}
+	return strings.Compare(a, b)
+}
+
+func isNumber(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
 }

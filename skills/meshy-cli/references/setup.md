@@ -177,7 +177,7 @@ meshy skills install --format json
 ```
 
 It installs this skill and the 3D skills with the open skills installer (`npx skills`, Node.js
-22.20 or later), for the agents the installer picks (the one it runs in, else those it finds,
+22.20 or later and Git), for the agents the installer picks (the one it runs in, else those it finds,
 with the agents that read the shared skills directory; finding none, every agent with a global
 skills directory), and leaves alone a repository whose skills are
 all installed; `--cli-skill-only` installs this skill alone. A step that fails exits 11

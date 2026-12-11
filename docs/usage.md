@@ -402,7 +402,7 @@ meshy skills read meshy-cli             # its SKILL.md; meshy-cli/references/aut
 
 `install` and `skills install` put the skills into skill directories in
 your home directory with the open skills installer (`npx skills`, which needs
-Node.js 22.20 or later): `meshy-cli` from this release's tag on GitHub, and
+Node.js 22.20 or later and Git on `PATH`, since it clones the repositories): `meshy-cli` from this release's tag on GitHub, and
 the 3D skills from meshy-3d-agent. The installer picks the agents: the one it
 runs in, else those it finds on this machine, either way with the agents
 that read the shared global skills directory; when it finds none, every agent
@@ -412,7 +412,9 @@ already is left alone. `npx skills update -g` updates the 3D skills; the
 one, run the `command` of its source in the result, which installs from this
 release's tag over it:
 `npx --yes skills@1 add https://github.com/meshy-dev/meshy-cli/tree/v<version>/skills/meshy-cli -g -y`.
-A step that fails prints the command that does it by hand.
+An install that fails prints the command that does it by hand; when what npm
+has installed cannot be told, the CLI step installs nothing and says what to
+check instead.
 
 Started through npm (`npx meshy-cli@latest install`), `install` first
 installs this version of the CLI with npm, unless it or a later one is

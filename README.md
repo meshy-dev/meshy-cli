@@ -139,7 +139,8 @@ approves.
 | [meshy-3d-printing](https://github.com/meshy-dev/meshy-3d-agent/tree/main/skills/meshy-3d-printing) | White models, multi-color 3MF, printability analysis and repair, Creative Lab products, slicers |
 
 From 1.1.0, one command installs the CLI and all three skills, for the
-agents on this machine (the skills installer needs Node.js 22.20 or later):
+agents on this machine (the skills installer needs Node.js 22.20 or later and
+Git):
 
 ```bash
 npx meshy-cli@latest install
