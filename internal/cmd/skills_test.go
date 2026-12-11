@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/meshy-dev/meshy-cli/internal/notifier"
 	"github.com/meshy-dev/meshy-cli/internal/version"
 	"github.com/meshy-dev/meshy-cli/skills"
 )
@@ -125,6 +127,10 @@ type fakeTools struct {
 	calls   []string
 	replies map[string]toolReply
 	missing []string // programs not on PATH
+	// interrupt, when set, is the call during which the user presses
+	// Ctrl-C: cancel is called and the call ends as a killed one does.
+	interrupt string
+	cancel    context.CancelFunc
 }
 
 type toolReply struct {
@@ -146,6 +152,10 @@ func (f *fakeTools) install(t *testing.T) {
 	runTool = func(_ context.Context, name string, args []string, stdout, _ io.Writer) (int, error) {
 		call := filepath.Base(name) + " " + strings.Join(args, " ")
 		f.calls = append(f.calls, call)
+		if f.interrupt != "" && strings.HasPrefix(call, f.interrupt) {
+			f.cancel()
+			return -1, context.Canceled
+		}
 		for prefix, r := range f.replies {
 			if strings.HasPrefix(call, prefix) {
 				_, _ = io.WriteString(stdout, r.stdout)
@@ -247,6 +257,21 @@ func TestSkillsInstall(t *testing.T) {
 		}
 	})
 
+	t.Run("Ctrl-C stops before the next source", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[]`}}, interrupt: addCLI, cancel: cancel}
+		f.install(t)
+		r := runUnder(ctx, testEnv(t), "skills", "install", "--format", "json")
+		e := decodeEnv[skillsInstallResult](t, r)
+		if r.code != 130 || e.Error.Code != "interrupted" || slices.Contains(f.calls, add3D) {
+			t.Fatalf("exit %d, calls %q, %s", r.code, f.calls, r.stdout)
+		}
+		if got := statuses(e.Result.Sources); !slices.Equal(got, []string{"failed", ""}) {
+			t.Errorf("statuses %v", got)
+		}
+	})
+
 	t.Run("a development build installs the default branch", func(t *testing.T) {
 		setVersion(t, "0.0.0-dev")
 		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[]`}}}
@@ -271,7 +296,7 @@ func TestInstall(t *testing.T) {
 	allSkills := toolReply{stdout: `[{"name":"meshy-cli"},{"name":"meshy-3d-generation"},{"name":"meshy-3d-printing"}]`}
 	withPackage := func(t *testing.T, pkg string) map[string]string {
 		env := testEnv(t)
-		env[npmPackageEnv] = pkg
+		env[notifier.PackageEnv] = pkg
 		return env
 	}
 
@@ -353,6 +378,21 @@ func TestInstall(t *testing.T) {
 		}
 	})
 
+	t.Run("Ctrl-C during the npm install installs no skills", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		f := &fakeTools{replies: map[string]toolReply{npmList: {stdout: `{}`}}, interrupt: "npm install", cancel: cancel}
+		f.install(t)
+		r := runUnder(ctx, withPackage(t, "meshy-cli"), "install", "--format", "json")
+		e := decodeEnv[installResult](t, r)
+		if r.code != 130 || e.Error.Code != "interrupted" || e.Result.CLI.Status != "failed" || e.Result.Skills != nil {
+			t.Fatalf("exit %d: %s", r.code, r.stdout)
+		}
+		if slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "npx") }) {
+			t.Errorf("calls %q", f.calls)
+		}
+	})
+
 	t.Run("cli skill only", func(t *testing.T) {
 		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[]`}, npmList: {stdout: `{"dependencies":{"meshy-cli":{"version":"1.1.0"}}}`}}}
 		f.install(t)
@@ -387,6 +427,18 @@ func TestVersionBefore(t *testing.T) {
 
 // testEnv is a fresh configuration directory and the embedded catalog, with
 // no credential.
+// runUnder runs the CLI as runEnv does, under ctx.
+func runUnder(ctx context.Context, env map[string]string, args ...string) run {
+	var out, errOut bytes.Buffer
+	code := Execute(ctx, Options{
+		Args:   args,
+		Stdout: &out,
+		Stderr: &errOut,
+		Getenv: func(k string) string { return env[k] },
+	})
+	return run{code, out.String(), errOut.String()}
+}
+
 func testEnv(t *testing.T) map[string]string {
 	t.Helper()
 	return map[string]string{

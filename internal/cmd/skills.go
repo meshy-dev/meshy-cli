@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/meshy-dev/meshy-cli/internal/notifier"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 	"github.com/meshy-dev/meshy-cli/internal/version"
 	"github.com/meshy-dev/meshy-cli/skills"
@@ -420,10 +421,6 @@ type installResult struct {
 	Skills *skillsInstallResult `json:"skills"`
 }
 
-// npmPackageEnv is set by the npm package's launcher (npm/meshy.js) to the
-// package that started the binary.
-const npmPackageEnv = "MESHY_CLI_NPM_PACKAGE"
-
 func newInstallCommand() *cobra.Command {
 	var cliOnly bool
 	cmd := &cobra.Command{
@@ -477,7 +474,7 @@ func newInstallCommand() *cobra.Command {
 // package started this binary and neither package is installed at this
 // version or a later one.
 func installCLI(ctx context.Context, inv *Invocation) cliInstall {
-	pkg := inv.Getenv(npmPackageEnv)
+	pkg := inv.Getenv(notifier.PackageEnv)
 	r := cliInstall{Package: pkg, Version: version.Version}
 	switch {
 	case pkg == "":
