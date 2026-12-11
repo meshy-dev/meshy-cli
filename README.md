@@ -29,8 +29,8 @@ it, from a terminal, a script or an AI agent.
 
 | You are | Start with |
 |---|---|
-| A person at a terminal | [Quick start for people](#for-people), then [Using meshy-cli](https://github.com/meshy-dev/meshy-cli/blob/main/docs/usage.md) |
-| Setting up an AI agent | [Quick start for agents](#for-ai-agents) and the [agent skills](#agent-skills) |
+| A person at a terminal | [Quick start for people](#quick-start), then [Using meshy-cli](https://github.com/meshy-dev/meshy-cli/blob/main/docs/usage.md) |
+| Setting up an AI agent | [Quick start for agents](#quick-start) and the [agent skills](#agent-skills) |
 | Writing a script or a CI job | [Going further](#going-further), then [Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/main/docs/scripting.md) |
 | Preparing 3D prints | The [printing skill](#agent-skills) and the [local helpers](https://github.com/meshy-dev/meshy-cli/blob/main/docs/usage.md#local-helpers) |
 
@@ -66,7 +66,7 @@ meshy view car/model.glb                    # an interactive viewer in your brow
 
 The binary is an optional dependency: do not use `--omit=optional`. Its
 launcher needs Node.js; the [release archives](https://github.com/meshy-dev/meshy-cli/releases)
-do not. `meshy doctor` checks the setup.
+do not.
 [`@meshy-ai/cli`](https://www.npmjs.com/package/@meshy-ai/cli) is the same
 build; install only one, as both provide `meshy`.
 
@@ -79,8 +79,9 @@ Read results from stdout with `--format json`; messages go to stderr.
 2. **Check the login** with `meshy balance get --format json` (free). Exit 0:
    go to step 4. Exit 3: if `meshy auth status --format json` says
    `"source": "env"`, `MESHY_API_KEY` was refused and a login will not replace
-   it, so ask the user to fix or unset it; otherwise sign in.
-   Any other exit: follow `error.hint`.
+   it: ask the user to fix or unset it, then repeat this step. Otherwise sign
+   in. Other exits: follow `error.recovery` or `error.hint`, else report and
+   stop.
 3. **Sign in.** Run `meshy auth login` and keep it running. It prints:
 
    ```text
@@ -88,16 +89,16 @@ Read results from stdout with `--format json`; messages go to stderr.
      (or open https://www.meshy.ai/oauth/device?user_code=ABCD-1234)
    ```
 
-   Send the link and code to the user exactly as printed, and wait: the
-   command exits once they approve (within about 10 minutes). Do not ask for
-   an API key or start a second login.
+   Send the link and code to the user exactly as printed, and wait: it exits
+   once they approve (within about 10 minutes). Do not ask for an API key or
+   start a second login.
 4. **Estimate.** `meshy make "a low-poly fox" --dry-run --format json` sends
    nothing. Tell the user `result.estimated_credits` and wait for their go-ahead.
 5. **Run,** refusing an estimate above the approved one:
    `meshy make "a low-poly fox" -o fox/ --max-credits 30 --format json`.
    Check `ok` or the exit code, then read `result.submission.task_id` and
    `result.downloads.files[].path`.
-6. **On failure,** follow `error.recovery` or `error.hint`. When
+6. **On failure,** follow `error.recovery` or `error.hint`, else report it. When
    `error.recovery.action` is `reconcile` (exit 10, or 130 after an
    interrupt), a task may exist: do not create again until you have settled
    it as [Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/main/docs/scripting.md#create-wait-and-money) says.
@@ -112,19 +113,17 @@ that teach coding agents to use meshy-cli 1.x within a budget the user approves:
 | [meshy-3d-generation](https://github.com/meshy-dev/meshy-3d-agent/tree/main/skills/meshy-3d-generation) | Generating, texturing, remeshing, converting, rigging and animating models; 2D images |
 | [meshy-3d-printing](https://github.com/meshy-dev/meshy-3d-agent/tree/main/skills/meshy-3d-printing) | White models, multi-color 3MF, printability analysis and repair, Creative Lab, slicers |
 
-To install the CLI and both skills, give your agent:
+To install the CLI and both skills, give your agent the prompt below; to do
+it by hand, see the [meshy-3d-agent README](https://github.com/meshy-dev/meshy-3d-agent#readme).
 
 > Help me install Meshy CLI and the meshy-3d-agent skills:
 > https://raw.githubusercontent.com/meshy-dev/meshy-3d-agent/main/INSTALL.md
-
-To install them by hand, see the
-[meshy-3d-agent README](https://github.com/meshy-dev/meshy-3d-agent#readme).
 
 ## Log in
 
 | Command | What it does |
 |---|---|
-| `meshy auth login` | Prints a link and a code on stderr and waits while you approve the code in any browser; works over SSH and in containers |
+| `meshy auth login` | Prints a link and a code, and waits while you approve it in any browser; works over SSH and in containers |
 | `meshy auth login --with-key msy_…` | Stores an API key instead |
 | `meshy auth status` | Which credential is in effect, from where, and whose; exit 3 when there is none |
 | `meshy auth logout` | Removes the stored login and asks the server to revoke an OAuth login; after a `revoke_failed` warning it may stay valid until it expires. `--all` removes this environment's credentials file |
@@ -172,7 +171,7 @@ meshy api GET /v2/balance
 ### Output and exit codes
 
 `--format` takes `json`, `pretty` or `ndjson`. Unset, it is `pretty` on a
-terminal and `json` elsewhere; do not parse `pretty`, which drops
+terminal and `json` elsewhere; never parse `pretty`: it drops
 fields. `ndjson` puts the envelope on one line, and `tasks stream` a line per
 event. Help, a command group run alone (`meshy auth`) and `--version` print
 plain text. A success, from
@@ -247,8 +246,8 @@ has the full table and the rules for creates, waits and downloads.
 - **An agent spends your credits.** `meshy schema` marks the commands that
   may (`"billing": "may-charge"`).
 - **Estimate first.** `meshy make … --dry-run` shows the estimate and
-  `--max-credits` refuses a run whose estimate is higher. `meshy balance get` is free;
-  prices are at <https://docs.meshy.ai/en/api/pricing>.
+  `--max-credits` refuses a run whose estimate is higher. Prices are at
+  <https://docs.meshy.ai/en/api/pricing>.
 - **No blind retries.** A create whose outcome is unknown is not sent again;
   settle it as [Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/main/docs/scripting.md#create-wait-and-money)
   says before creating again. Running `make` again pays again.
