@@ -51,8 +51,9 @@ Exit 0 means the session works: continue with this account. **No new login.** Ex
   `--profile`, or without one `result.needs_login.profile` of the refused `auth status` (a
   refused status carries no `result.profile` or `result.base_url`); the site is the one the job
   has used so far (section 3). When you cannot tell which profile or site that is, say so and let
-  the user name it, still before any paid step. When they say it is done, run the free
-  `balance get` with the job's own flags before continuing.
+  the user name it, still before any paid step. When they say it is done, run `auth status`
+  and the free `balance get` with the job's own flags, and check the account and site as
+  section 3, *After a new sign-in*, says before any paid step.
 - `kind: "api_key"`, from any source (`env`, `env-file` or a key stored in a profile): the key
   itself was refused. Tell the user; a login would not replace an environment key (section 4),
   and would make another profile active, possibly for another account.
@@ -99,7 +100,9 @@ wakes the session when a background command exits follows that procedure instead
 On approval the CLI prints the envelope with `result.status: "logged_in"` to stdout and exits 0.
 Then:
 
-1. Run `meshy balance get --format json`; its exit 0 is the proof that the login works.
+1. Run `meshy balance get --format json`; its exit 0 is the proof that the login works. A
+   login in the middle of a job, one that already has tasks or paid steps to come, is a new
+   sign-in: check it as section 3, *After a new sign-in*, says before any paid step.
 2. **Continue the request the user originally made**, with the same inputs, output path and
    budget they already gave. Logging in is not the deliverable.
 
@@ -121,8 +124,8 @@ Failure branches — each is a different recovery, so read the error rather than
   credentials file", before any code appears): the login could not be stored here, so the CLI
   does not ask the user to approve it. Run the same command outside the sandbox.
 - **The site offers no device sign-in** (exit 3, `error.code: "auth"`, `error.recovery.action:
-  "use_api_key"`): ask the user to store their own key with `meshy auth login --with-key KEY`
-  privately in their own terminal. Never ask for the key in chat.
+  "use_api_key"`): ask the user to hand the CLI their own key as section 4 says, never typed
+  into a command. Never ask for the key in chat.
 - **The host cannot wait in the turn** (no tool reads a running command, or progress messages
   reach the user only when the turn ends): ask the user to run the login in their own terminal,
   as the same OS user, and to reply when it says they are signed in. Give them the command you
@@ -130,8 +133,9 @@ Failure branches — each is a different recovery, so read the error rather than
   `--base-url-v2`, through the same runner, and with the job's `MESHY_CONFIG_DIR` or
   `MESHY_CREDENTIALS_PATH` set when it has one (section 3), or the login lands on another site or
   in a store this job does not read. Then run `auth status` and `balance get` with the job's own
-  flags: continue only when both succeed and `result.base_url` of the status is the job's site.
-  There is no split two-step login in 1.x.
+  flags: continue only when both succeed and `result.base_url` of the status is the job's site,
+  and, for a job that already ran, as section 3, *After a new sign-in*, says. There is no split
+  two-step login in 1.x.
 
 Never show a token or a signed URL to the user or copy one into chat or a file: task results and
 sidecars carry signed URLs, so report paths and task ids instead of pasting them. Do not pass
@@ -167,6 +171,17 @@ stored login for one command; `auth login --profile NAME` stores a login under t
 makes it the shared active profile, so do not log in to another profile independently in
 concurrent workflows.
 
+**After a new sign-in.** A sign-in in the middle of a job (the user signed in again, or handed
+over another key) can be another account: the browser approves whichever account is signed in
+to Meshy there, the profile name and site stay the same, and a balance call succeeds on any
+account. So once a job has run (it has tasks, or paid steps still to come), run
+`meshy auth status --format json` with the job's own flags after the sign-in. Its paid steps go
+on only when `result.account` and `result.base_url` are the ones the job's first `auth status`
+reported. When the account was not reported, then or now, or anything differs, its paid steps
+stay stopped, and the user's word does not lift that: tell them which account and site the job
+ran on. Its free reads go on (following, reading and downloading its tasks): on another account
+they find no task and spend nothing. A job started after the sign-in runs on it.
+
 The CLI refreshes stored OAuth tokens as commands need it. Where it cannot write the store (a
 sandboxed shell) it leaves the login alone instead: a still-valid token keeps working, and one
 due for a refresh fails with exit 3 (`auth`) whose message says the refresh needs to write the
@@ -191,9 +206,14 @@ meshy balance get --api-key-file ./.env --format json
 The CLI reads only `MESHY_API_KEY` from that file and never executes it. Do not source or
 display it. Never ask for an API key when browser login is available (Creative Lab, which takes
 only an API key, is the exception), and never copy keys or tokens into the conversation, shell
-profiles or a new file. Keys are made at <https://www.meshy.ai/developers/keys>; the user
-stores one with `meshy auth login --with-key KEY` in their own terminal, or sets
-`MESHY_API_KEY` (in CI, for one). Share masked status and actionable errors only.
+profiles or a new file. Share masked status and actionable errors only.
+
+Keys are made at <https://www.meshy.ai/developers/keys>. The user hands one to the CLI without
+typing it into a command line, which a shell keeps in its history: `MESHY_API_KEY` set through
+the host app's, the CI system's or the operating system's secret settings, or a key file only
+they can read that holds `MESHY_API_KEY=` and the key (written with an editor), passed with
+`--api-key-file`. For that reason do not suggest `auth login --with-key`, which takes the key as
+an argument.
 
 ## 5. The China site
 

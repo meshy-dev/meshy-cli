@@ -243,12 +243,17 @@ func TestSkillCommandsRun(t *testing.T) {
 	}
 	bin := buildCLI(t)
 	env := cliEnv(t)
+	rootHelp, _, code := run(t, bin, env, []string{"--help"})
+	if code != 0 {
+		t.Fatalf("meshy --help exited %d", code)
+	}
+	global := parseFlags(string(rootHelp))
 	n := 0
 	for _, s := range loadSkills(t) {
 		for _, ex := range examples(t, s) {
 			n++
 			t.Run(fmt.Sprintf("%s/%s:%d/meshy %s", s.name, ex.file, ex.line, strings.Join(ex.args, " ")), func(t *testing.T) {
-				checkCommand(t, bin, env, ex)
+				checkCommand(t, bin, env, global, ex)
 			})
 		}
 	}
@@ -274,15 +279,23 @@ func examples(t *testing.T, s skill) []example {
 			if !slices.Contains([]string{"bash", "sh", "shell", "console"}, lang) {
 				continue
 			}
-			block := text[m[4]:m[5]]
-			start := lineOf(m[4])
-			for i, line := range strings.Split(strings.ReplaceAll(block, "\\\n", "  \n"), "\n") {
+			lines := strings.Split(text[m[4]:m[5]], "\n")
+			first := lineOf(m[4])
+			for i := 0; i < len(lines); i++ {
+				// A line ending in a backslash continues on the next: one
+				// command, reported at its first line.
+				start, line := i, strings.TrimRight(lines[i], " \t")
+				for strings.HasSuffix(line, "\\") && i+1 < len(lines) {
+					i++
+					line = strings.TrimSuffix(line, "\\") + " " + strings.TrimRight(lines[i], " \t")
+				}
 				line = strings.TrimPrefix(strings.TrimSpace(line), "$ ")
 				for _, args := range meshyCommands(t, line) {
-					out = append(out, example{path, start + i, line, args})
+					out = append(out, example{path, first + start, line, args})
 				}
 			}
 		}
+		// stripFences keeps the lines, not the offsets: count lines in prose.
 		prose := stripFences(text)
 		for _, m := range inlineCode.FindAllStringSubmatchIndex(prose, -1) {
 			span := strings.Join(strings.Fields(prose[m[2]:m[3]]), " ")
@@ -290,7 +303,7 @@ func examples(t *testing.T, s skill) []example {
 				continue
 			}
 			for _, args := range meshyCommands(t, span) {
-				out = append(out, example{path, lineOf(m[2]), span, args})
+				out = append(out, example{path, strings.Count(prose[:m[2]], "\n") + 1, span, args})
 			}
 		}
 	}
@@ -422,7 +435,7 @@ func isPlaceholder(w string) bool {
 		strings.Contains(w, "…") || strings.Contains(w, "...") || strings.ContainsAny(w, "<>")
 }
 
-func checkCommand(t *testing.T, bin string, env []string, ex example) {
+func checkCommand(t *testing.T, bin string, env []string, global flagArity, ex example) {
 	args := ex.args
 	placeholder := slices.ContainsFunc(args, isPlaceholder)
 	runAsIs := !placeholder && len(args) > 0 && (args[0] == "schema" || slices.Contains(args, "--dry-run"))
@@ -436,60 +449,154 @@ func checkCommand(t *testing.T, bin string, env []string, ex example) {
 		}
 		return
 	}
+	// --help fails on a flag the command does not have, wherever it is.
 	stdout, stderr, code := run(t, bin, env, append(slices.Clone(args), "--help"))
 	if code != 0 {
 		t.Errorf("%s\n`meshy %s --help` exited %d: %s", ex.text, strings.Join(args, " "), code, clip(stderr))
 		return
 	}
-	// --help on a command group prints the group's help for a word that
-	// names none of its commands, and exits 0, so the command path the help
-	// describes is compared with the example's words.
-	path, ok := usagePath(string(stdout))
+	help := string(stdout)
+	// It also prints a group's help, and exits 0, for a word that names none
+	// of the group's commands, and it does not check the arguments: the
+	// command its help describes is compared with the example's words, and
+	// the arguments with its Usage line.
+	path, usage, ok := usageLine(help)
 	if !ok {
 		t.Errorf("%s\nno Usage line in its help:\n%s", ex.text, clip(stdout))
 		return
 	}
-	words := leadingWords(args)
+	// The words up to the command's own flags; the global flags can come
+	// first.
+	words := commandWords(args, global)
 	if len(words) < len(path) || !slices.Equal(words[:len(path)], path) {
 		t.Errorf("%s\nthe help is for `meshy %s`", ex.text, strings.Join(path, " "))
 		return
 	}
-	rest := words[len(path):]
-	group := strings.Contains(string(stdout), "\nAvailable Commands:")
-	if group && len(rest) > 0 && !isPlaceholder(rest[0]) {
-		t.Errorf("%s\n`meshy %s` has no command %q", ex.text, strings.Join(path, " "), rest[0])
+	if strings.Contains(help, "\nAvailable Commands:") {
+		if rest := words[len(path):]; len(rest) > 0 && !isPlaceholder(rest[0]) {
+			t.Errorf("%s\n`meshy %s` has no command %q", ex.text, strings.Join(path, " "), rest[0])
+		}
+		return
+	}
+	positional := nonFlags(args, parseFlags(help))[len(path):]
+	lo, hi := argBounds(usage)
+	// A command named in prose with no arguments (`meshy tasks delete`), or
+	// asked for its help, is a mention, not a command line to check.
+	mention := len(positional) == 0 || slices.Contains(args, "--help") || slices.Contains(args, "-h")
+	if !mention && (len(positional) < lo || (hi >= 0 && len(positional) > hi)) {
+		t.Errorf("%s\n`meshy %s` takes %s, got %d: %q", ex.text, strings.Join(path, " "), usage, len(positional), positional)
 	}
 }
 
-// usagePath is the command path of the first Usage line of a help text:
-// "meshy tasks wait <id> [flags]" is [tasks wait].
-func usagePath(help string) ([]string, bool) {
+// flagArity says, per flag (--name, and -x for a shorthand), whether it
+// takes a value.
+type flagArity map[string]bool
+
+var flagLine = regexp.MustCompile(`^\s+(?:-(\w), )?--([a-z0-9-]+)(\[=[^\]]*\])?(?: (\w+))?(?:\s|$)`)
+
+// parseFlags reads the flags a help text lists. A flag with a type after
+// it takes a value; one marked [=true|false] does not.
+func parseFlags(help string) flagArity {
+	a := flagArity{}
+	for _, line := range strings.Split(help, "\n") {
+		m := flagLine.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		takes := m[3] == "" && m[4] != ""
+		a["--"+m[2]] = takes
+		if m[1] != "" {
+			a["-"+m[1]] = takes
+		}
+	}
+	return a
+}
+
+// nonFlags drops the flags of args, and the values of those that take one.
+func nonFlags(args []string, arity flagArity) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			out = append(out, a)
+			continue
+		}
+		if !strings.Contains(a, "=") && arity[a] {
+			i++
+		}
+	}
+	return out
+}
+
+// commandWords are the arguments that name the command: the words before
+// the first flag that is not a global one, global flags and their values
+// left out.
+func commandWords(args []string, global flagArity) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") {
+			out = append(out, a)
+			continue
+		}
+		name, _, hasValue := strings.Cut(a, "=")
+		takes, known := global[name]
+		if !known {
+			break
+		}
+		if takes && !hasValue {
+			i++
+		}
+	}
+	return out
+}
+
+// usageLine reads the first Usage line of a help text: "meshy tasks wait
+// <id> [flags]" is the path [tasks wait] and the rest, "<id> [flags]".
+func usageLine(help string) (path []string, rest string, ok bool) {
 	_, after, ok := strings.Cut(help, "Usage:\n")
 	if !ok {
-		return nil, false
+		return nil, "", false
 	}
 	line, _, _ := strings.Cut(after, "\n")
 	fields := strings.Fields(line)
 	if len(fields) == 0 || fields[0] != "meshy" {
-		return nil, false
+		return nil, "", false
 	}
-	var path []string
-	for _, f := range fields[1:] {
-		if strings.ContainsAny(f[:1], "[<(-") {
-			break
-		}
-		path = append(path, f)
+	i := 1
+	for ; i < len(fields) && !strings.ContainsAny(fields[i][:1], "[<(-"); i++ {
+		path = append(path, fields[i])
 	}
-	return path, true
+	return path, strings.Join(fields[i:], " "), true
 }
 
-// leadingWords are the arguments before the first flag.
-func leadingWords(args []string) []string {
-	i := slices.IndexFunc(args, func(a string) bool { return strings.HasPrefix(a, "-") })
-	if i < 0 {
-		return args
+// argBounds is how many arguments a Usage line's rest takes: each <arg> is
+// one, and an optional [arg] makes the most unbounded (-1). Flags with their
+// values (--slicer <name>) and alternatives in parentheses are not
+// arguments.
+func argBounds(usage string) (lo, hi int) {
+	fields := strings.Fields(usage)
+	optional, depth := false, 0
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		depth += strings.Count(f, "(") - strings.Count(f, ")")
+		switch {
+		case depth > 0 || strings.HasSuffix(f, ")"):
+		case strings.HasPrefix(f, "-"):
+			if i+1 < len(fields) && strings.HasPrefix(fields[i+1], "<") {
+				i++
+			}
+		case f == "[flags]":
+		case strings.HasPrefix(f, "["):
+			optional = true
+		case strings.HasPrefix(f, "<"):
+			lo++
+		}
 	}
-	return args[:i]
+	if optional {
+		return lo, -1
+	}
+	return lo, lo
 }
 
 func run(t *testing.T, bin string, env, args []string) (stdout, stderr []byte, code int) {

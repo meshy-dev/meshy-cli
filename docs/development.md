@@ -91,13 +91,20 @@ on it. It changes with the CLI, so `go test ./...` holds it to this commit:
   description says when to use it and which skills take the work it does not
   do) and its size, and runs every `meshy …` command it shows against the CLI
   built from this commit, with the built-in API reference, no credential and
-  no network: `schema` and `--dry-run` commands as written, any other with
-  `--help`. Write a value the reader fills in as an UPPER_CASE word
-  (`TASK_ID`), so the check knows it is one.
-- `internal/output/skill_test.go` pairs the skill with the output contract:
-  a change to an envelope field, an error code or an exit code fails there
-  until `references/output.md` and `references/troubleshooting.md` say the
-  same.
+  no network: `schema` and `--dry-run` commands as written; any other with
+  `--help`, which fails on a flag the command lacks, and against the
+  command's Usage line, for the command it names and how many arguments it
+  takes. Global flags may come first, and a line ending in `\` goes on to
+  the next. A command named in prose without arguments is a mention: only
+  its name and flags are checked. Write a value the reader fills in as an
+  UPPER_CASE word (`TASK_ID`), so the check knows it is one.
+- `internal/output/skill_test.go` pairs the skill with the output contract,
+  both ways: the table of fields in `references/output.md` against the JSON
+  fields of the envelope, its `error`, `error.recovery` and the items of
+  `warnings`, and the tables of `output.md` and `troubleshooting.md` against
+  every error code and the exit code `ExitCode` gives it. Adding, removing or
+  renaming one fails there until the skill says the same; what a field or a
+  code means is for review to check.
 
 ## Design decisions
 

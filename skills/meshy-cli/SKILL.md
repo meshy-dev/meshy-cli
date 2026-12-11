@@ -88,8 +88,9 @@ meshy balance get --format json
 - Spend only what the request covers. When it says nothing about cost, show the estimate and
   ask before the first paid command. A skill built on this one may set its own budget rules:
   follow those.
-- Never send a create again because its outcome is unknown (exit 10, or
-  `result.submission.state: "unknown"`): it may have created and charged a task already.
+- Never send a create again because its outcome is unknown (exit 10,
+  `result.submission.state: "unknown"`, or `error.recovery.action: "reconcile"` from
+  `meshy api`): it may have created and charged a task already.
   [Troubleshooting](references/troubleshooting.md) says how to find out.
 
 ## Wait for tasks and save their files

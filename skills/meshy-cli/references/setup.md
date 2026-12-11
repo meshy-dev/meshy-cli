@@ -2,7 +2,9 @@
 
 Two things are settled before the first command: **how to run the CLI** and **where files
 go**. Signing in is [auth.md](auth.md). The supported CLI is **1.x, from 1.0.1**. npm installs
-it; the installed `meshy` is a native binary, so no particular Node.js version is needed.
+it: the `meshy` command npm puts on `PATH` is a small Node.js script that starts the native
+binary, so it needs Node.js (any current release). The binaries in the release archives on
+GitHub run without Node.js.
 
 Contents: 1 find or install the CLI · 2 DeepSeek Harness · 3 where files go.
 

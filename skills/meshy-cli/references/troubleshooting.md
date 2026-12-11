@@ -51,10 +51,12 @@ answer, with the same `--api-key-file` or `--profile` the job uses.
 - **Works in another terminal**: compare `auth status`'s `source`, `active_profile`, the OS user,
   and the configuration and API variables. An environment key overrides a stored login.
 - **`use_api_key`** in `error.recovery.action`: on `auth login`, this API host offers no device
-  sign-in, so the user stores their own key privately (`meshy auth login --with-key KEY` in their
-  own terminal). On a Creative Lab command (HTTP 403, exit 1): Creative Lab takes an API key, not
-  a login, and a create refused this way made no task. Run the same command again with the key in
-  `MESHY_API_KEY`, on the same site, as `error.hint` says, and do not sign in again.
+  sign-in, so the user hands the CLI their own key as [auth.md](auth.md), section 4 says, never
+  typed into a command. On a Creative Lab command (HTTP 403, exit 1): Creative Lab takes an API
+  key, not a login, and a create refused this way made no task. Run the same command again with
+  the user's key in `MESHY_API_KEY`, set through their secret settings (auth.md, section 4), on
+  the same site, as `error.hint` says, and do not sign in again. When the job already spent
+  under the login, the key must be that account's: auth.md, section 3, *After a new sign-in*.
 
 ## What to do for each error code
 
@@ -65,7 +67,7 @@ answer, with the same `--api-key-file` or `--profile` the job uses.
 | `usage` (2) | Correct the arguments, looking the command up (`meshy schema`, `--help`). |
 | `operation_conflict` (2) | The `--operation-id` already records another request or outcome: do not invent a fresh id to get around it; see *Unknown submission* below. |
 | `auth` (3) | The sign-in checks above and [auth.md](auth.md). |
-| `validation` (4) | No task exists and nothing was charged. Read `error.message` and `error.details.code`, correct the input it names or explain the unsupported request; never send it again unchanged. |
+| `validation` (4) | First read `result.submission`. With a `task_id`, the API accepted that task and this error came from a later step, such as a download the file host refused (a link that expired, a file that is not a model): keep the task and repeat only that step (*Local files* below). Otherwise the request was refused before any task was made, and nothing was charged: read `error.message` and `error.details.code`, correct the input it names or explain the unsupported request; never send it again unchanged. |
 | `not_found` (5) | `task_not_found`: check the task id, the account and the site (a task older than Meshy's 3-day retention is gone). `route_not_found`: the API has no such route here; report it, since a retry does not change it. |
 | `rate_limit` (6) | Back off for reads; respect `Retry-After`. A create refused with `pending_task_limit_reached` or `concurrent_task_limit_reached` made no task: too many of the account's tasks are queued or running, so wait for one to finish, then submit once. |
 | `network` (7) | Retry reads once the network is back; check `result.submission` before doing anything about a create. |
@@ -79,10 +81,26 @@ answer, with the same `--api-key-file` or `--profile` the job uses.
 
 ## Unknown submission, failure and timeout
 
-A create may have reached Meshy even if the response was lost. On `submission_unknown`
-(exit 10), or `result.submission.state: "unknown"` (Ctrl-C during a create is exit 130 and can
-be one too), keep the operation id (`result.submission.operation_id`, the local record of that
-create; `meshy operations show OPERATION_ID` gives its `started_at`). Then look for the task
+A create may have reached Meshy even if the response was lost. Three commands can end that way,
+and they recover differently:
+
+- **An API `… create`** (`text-to-3d create`, `remesh create`, …): `submission_unknown` (exit 10)
+  or `result.submission.state: "unknown"` (Ctrl-C during the request is exit 130 and can be one
+  too). The local journal records it under `result.submission.operation_id`, the id
+  `--operation-id` takes: the steps below.
+- **`make`**: the same, with a journal record, but `make` takes no `--operation-id`. Once the
+  task is found, carry on with that task (`meshy tasks wait TASK_ID -o DIR`, or
+  `meshy download TASK_ID -o DIR`) and bind the record with `operations resolve … --task-id`;
+  running `make` again is a new paid create.
+- **`meshy api POST …`**: no journal and no `result.submission`; on `submission_unknown`
+  (exit 10) or Ctrl-C during the request (exit 130), the error's `recovery.action` is
+  `reconcile`. Look for the task as below, in the list
+  `error.recovery.command` names, and once found carry on with that task; there is no record to
+  resolve.
+
+All three: look for the task before anything else, and never send the request again on your
+own. For a create or `make`, keep the operation id (`result.submission.operation_id`;
+`meshy operations show OPERATION_ID` gives its `started_at`). Then look for the task
 with the create's own identity ([auth.md](auth.md), section 3): the same profile or
 `--api-key-file`, the same `MESHY_API_KEY` when the create took its key from there, the same
 configuration directory, and the API base the job resolved, passed as `--base-url-v2`. Without
@@ -115,8 +133,8 @@ to read the list, does not prove that nothing was created (right after the creat
 may still be making it): keep the record unknown and tell the user that the request may already
 have been accepted and charged. Only when the user, told that, chooses to submit again, release
 the id with `--not-created`; the original create run again with `--operation-id OPERATION_ID`
-is then a new paid create. A record still at `started` (the process was killed mid-request) is
-reconciled the same way. These `operations` commands are local and need no sign-in. Do not
+(or `make` run again) is then a new paid create. A record still at `started` (the process was
+killed mid-request) is reconciled the same way. These `operations` commands are local and need no sign-in. Do not
 generate another operation id or resubmit automatically. Changing the credential or account
 during recovery can also cause an operation conflict.
 

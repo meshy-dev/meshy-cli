@@ -2411,17 +2411,25 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   command it shows, run against the CLI built from the commit with the
   built-in reference, no credential and no network. `schema` and dry runs
   run as written and must succeed; anything else runs with `--help`, which
-  fails on a flag the command lacks. A command group's `--help` exits 0 for a
-  word that names none of its commands, so the check also compares the
-  command its help describes with the words of the example. An UPPER_CASE
-  word is a placeholder and is not checked as a command name.
+  fails on a flag the command lacks but checks neither the command path nor
+  the arguments: a command group's `--help` exits 0 for a word that names
+  none of its commands, and a command's `--help` skips its argument count.
+  So the check also compares the example with the command's Usage line: the
+  command its help describes (after any global flags) and the number of
+  arguments, the flags' values left out by what the help says each flag
+  takes. A command named in prose without arguments is a mention, and only
+  its name and flags are checked. An UPPER_CASE word is a placeholder and is
+  not checked as a command name.
 - The pairing of the skill with the output contract is checked by content,
-  in `internal/output`: its exit-code table must list every error code at the
-  exit code `ExitCode` gives, `troubleshooting.md` must name every code, and
-  `output.md` every field of the envelope, its error and its recovery. A rule
-  on which paths a pull request touches was considered and not used: it
-  would fire on a refactor of `internal/output` that changes no output, and
-  pass a contract change made elsewhere.
+  both ways, in `internal/output`: `output.md`'s table of fields must list
+  exactly the JSON fields of the envelope, its `error`, `error.recovery` and
+  a warning; its exit-code table, and the table of `troubleshooting.md`
+  (one row per code, with its exit code), must list exactly the error codes,
+  each at the exit code `ExitCode` gives. A rule on which paths a pull
+  request touches was considered and not used: it would fire on a refactor
+  of `internal/output` that changes no output, and pass a contract change
+  made elsewhere. What a field or a code means is not checked; review checks
+  it.
 - Every `meshy-cli@X.Y.Z` in the skill (the pinned `npm exec` fallback) must
   be `package.json`'s version, so the release that bumps the version updates
   the skill with it.

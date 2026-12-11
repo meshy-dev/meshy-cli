@@ -34,6 +34,15 @@ TASK_ID --format ndjson` prints one line per task event as it arrives, each an e
 }
 ```
 
+Its fields, and those of the objects inside it:
+
+| Object | Fields |
+|---|---|
+| the envelope | `schema_version`, `command`, `ok`, `result`, `error`, `warnings`, `meta`, and on the lines of `tasks stream --format ndjson` `event` and `sequence` |
+| `error` | `code`, `message`, `http_status`, `retryable`, `recovery`, `hint`, `details` |
+| `error.recovery` | `action`, `automatic`, `command` |
+| an item of `warnings` | `code`, `message` |
+
 - `schema_version` is `meshy.cli/v2` for every command of CLI 1.x.
 - `command` is the command path joined with dots (`tasks.get`, `print.analyze.create`).
 - `ok` says whether the CLI operation completed.
@@ -61,7 +70,8 @@ before reading them.
 - `result.submission`, on every create and `make`: `state` (`accepted` once the API took the
   task, `unknown` when it may or may not have), `operation_id` (the local record of this create)
   and `task_id`. **Take a created task's id from `result.submission.task_id`**: it is there once
-  the API accepted the task, whatever failed afterwards.
+  the API accepted the task, whatever failed afterwards. `meshy api` has none: its unknown
+  outcome is `error.recovery.action: "reconcile"`.
 - `result.next`: the commands that read the task again (`get`, `wait`, and `stream` when the
   task has one), while it may still be running. Run them as they are: they name the profile and
   API base this run used.
@@ -97,9 +107,11 @@ command; read it rather than guessing a field.
   message, and `details` the API's own `code` (such as `insufficient_credits`), `type` and
   `doc_url`; a sign-in error names `details.oauth_error`.
 - `http_status` is the API's HTTP status, or `null` when no response was read.
-- `retryable` is `true` when the same request may succeed if sent again later: a `429`, or a
-  read that failed on the network or with a `5xx`. It is never `true` when a create's outcome
-  is unknown.
+- `retryable` is `true` when the error may go away if the same request is sent again later: a
+  `429`, a network failure, a `5xx`. It never says that a write did not happen: before sending
+  a create, or a `meshy api` request other than `GET`, again, read `result.submission` and
+  `recovery` ([troubleshooting.md](troubleshooting.md)). It is never `true` when a create's
+  outcome is unknown.
 - `recovery` says what to do next: `action` (`login`, `retry`, `wait`, `reconcile`, `download`,
   `choose_path`, `use_api_key`, …), `automatic` (whether the CLI already did it) and, when there
   is one, `command`, to run as it is. It can be `null`.
@@ -128,7 +140,7 @@ built-in ones, and `meshy catalog status --format json` says which one a run use
 | 1 | `task_failed`, `server`, `protocol`, `internal` | the task ended `FAILED` or `CANCELED` while waiting; a server error; a response the CLI could not read; an unclassified error |
 | 2 | `usage`, `operation_conflict` | a flag or argument problem; an operation id reused for another request |
 | 3 | `auth` | no usable credential, or the API refused it (`401`); a login without a permission the command needs |
-| 4 | `validation` | the API refused the request (`400`, `422`), or the CLI did before sending it: no task was made |
+| 4 | `validation` | the API refused the request (`400`, `422`), or the CLI did before sending it, and no task was made; or a later step failed, such as a download the file host refused (`401`, `403`, `410`, often an expired link): then `result.submission.task_id` names the task |
 | 5 | `not_found` | `404`: no such task for this account on this site, or no such route |
 | 6 | `rate_limit` | `429` |
 | 7 | `network` | the request or a download failed on the network |
