@@ -90,12 +90,12 @@ stderr.
    use `npm exec --yes --package=meshy-cli@1 -- meshy` in place of `meshy`.
 2. **Check the login** with `meshy balance get --format json`, which is free:
    - Exit 0: the login works. Go to step 4.
-   - Exit 3, and `meshy auth status --format json` says `"source": "env"`:
-     the `MESHY_API_KEY` set in the environment was refused, and a login will
-     not replace it. Ask the user to fix or unset it, then repeat this step.
-   - Any other exit 3: sign in (step 3).
-   - Any other exit: follow `error.recovery`, or `error.hint` when there is no
-     recovery. With neither, report the error to the user and stop.
+   - Otherwise run `meshy auth status --format json`. If it finds no
+     credential (`"source": null`), sign in (step 3).
+   - If a credential exists but was refused, or anything else failed, tell the
+     user what the error says (`error.hint`, else `error.message`) and stop. Do
+     not sign in over an existing login or API key: recovering those is covered
+     in [Sign in](https://github.com/meshy-dev/meshy-3d-agent/blob/main/INSTALL.md#step-3-sign-in) of the agent skills' install guide.
 3. **Sign in.** Run `meshy auth login` and keep it running. It prints:
 
    ```text
@@ -106,7 +106,9 @@ stderr.
    Send the link and the code to the user exactly as printed, and ask them to
    approve in a browser on any device. Do not ask for an API key, and do not
    start a second login. The command exits once they approve, or when the
-   code expires after about 10 minutes. Then go back to step 2.
+   code expires after about 10 minutes. If it succeeded, go back to step 2;
+   if it failed (the code expired, or the user declined), tell the user and
+   stop.
 4. **Estimate.** `meshy make "a low-poly fox" --dry-run --format json` sends
    nothing. Tell the user `result.estimated_credits`, and wait for their
    go-ahead before spending.
@@ -115,9 +117,11 @@ stderr.
    Check `ok` or the exit code, then read the task id in
    `result.submission.task_id` and the saved files in
    `result.downloads.files[].path`.
-6. **On failure,** follow `error.recovery` (its `action`, and its `command`
-   when it has one), or `error.hint`; with neither, report the error to the
-   user. When `error.recovery.action` is `reconcile` (exit 10, or 130 after an
+6. **On failure,** first check `error.details.code`: `plan_upgrade_required`
+   means the account's plan cannot create tasks, so tell the user and stop.
+   Otherwise follow `error.recovery` (its `action`, and its `command` when it
+   has one), or `error.hint`; with neither, report the error to the user. When
+   `error.recovery.action` is `reconcile` (exit 10, or 130 after an
    interrupt), a task may exist: do not create again until you have settled
    it as [Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/main/docs/scripting.md#create-wait-and-money) says.
 
@@ -146,7 +150,7 @@ Installing them by hand, and the details for each agent host, are in the
 |---|---|
 | `meshy auth login` | Signs in through the browser: prints a link and a code on stderr, and waits while you approve the code in any browser (about 10 minutes). Nothing listens on a local port, so it works over SSH and in containers. |
 | `meshy auth login --with-key msy_…` | Stores an API key instead. |
-| `meshy auth status` | Shows which credential a command would use, where it came from and whose it is; exits 3 when there is none. |
+| `meshy auth status` | Shows which credential a command would use, where it came from and, when the credential names one, its account; exits 3 when there is none. |
 | `meshy auth logout` | Removes the stored login. For an OAuth login it first asks the server to revoke it; after a `revoke_failed` warning the login may stay valid on the server until it expires. `--all` deletes this environment's whole credentials file. |
 
 Get an API key at <https://www.meshy.ai/developers/keys>. `MESHY_API_KEY`, or
@@ -204,7 +208,8 @@ prints the envelope on one line, and `tasks stream --format ndjson` prints a
 line per task event. Help, a command group run alone (such as `meshy auth`)
 and `--version` print plain text.
 
-Every result is one `meshy.cli/v2` envelope on stdout. A success, from
+In `json`, a command's result is one `meshy.cli/v2` envelope on stdout. A
+success, from
 `meshy make "a red sports car" --dry-run --format json`:
 
 ```json
@@ -279,8 +284,9 @@ creates, waits and downloads.
 ## Safety and spending
 
 - **An agent spends your credits.** With your login, an agent can create paid
-  tasks on your account. `meshy schema` marks the commands that may spend
-  credits (`"billing": "may-charge"`).
+  tasks on your account. `meshy schema` marks the API commands that may spend
+  credits (`"billing": "may-charge"`); Creative Lab creates spend credits too,
+  as their `--help` says.
 - **Estimate first.** `meshy make … --dry-run` shows the estimate, and
   `--max-credits` refuses a run whose estimate is higher; it compares the
   estimate, not the final charge. `meshy balance get` is free. Prices are at
