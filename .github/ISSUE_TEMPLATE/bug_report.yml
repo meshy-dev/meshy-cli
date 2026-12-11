@@ -18,7 +18,7 @@ body:
     attributes:
       label: Version
       description: The output of `meshy --version`.
-      placeholder: "1.0.1"
+      placeholder: "1.1.0"
     validations:
       required: true
   - type: dropdown
