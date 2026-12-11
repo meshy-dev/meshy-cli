@@ -50,6 +50,10 @@ it, from a terminal, a script or an AI agent.
 
 ## Quick start
 
+Creating tasks with a browser sign-in needs a paid
+[Meshy plan](https://www.meshy.ai/pricing): a Free plan, or too few credits,
+fails with exit 9. Dry runs need no login.
+
 ### For people
 
 ```bash
@@ -70,13 +74,13 @@ build; install only one, as both provide `meshy`.
 
 Read results from stdout with `--format json`; messages go to stderr.
 
-1. **Find the CLI.** `meshy --version` prints 1.x. Without it, run
-   `npm i -g meshy-cli`, or, where global installs are not allowed, use
-   `npm exec --yes --package=meshy-cli@1 -- meshy` instead.
-2. **Check the login.** `meshy auth status --format json` exits 3 when you
-   need to sign in; `meshy balance get` (free) confirms the API accepts it.
-   If `balance get` exits 3 while `auth status` says `"source": "env"`,
-   `MESHY_API_KEY` was refused and a login will not replace it: tell the user.
+1. **Find the CLI.** Without a 1.x `meshy --version`, run `npm i -g meshy-cli`,
+   or, where global installs are not allowed, `npm exec --yes --package=meshy-cli@1 -- meshy`.
+2. **Check the login** with `meshy balance get --format json` (free). Exit 0:
+   go to step 4. Exit 3: if `meshy auth status --format json` says
+   `"source": "env"`, `MESHY_API_KEY` was refused and a login will not replace
+   it, so ask the user to fix or unset it; otherwise sign in.
+   Any other exit: follow `error.hint`.
 3. **Sign in.** Run `meshy auth login` and keep it running. It prints:
 
    ```text
@@ -87,10 +91,8 @@ Read results from stdout with `--format json`; messages go to stderr.
    Send the link and code to the user exactly as printed, and wait: the
    command exits once they approve (within about 10 minutes). Do not ask for
    an API key or start a second login.
-4. **Estimate.** Creating tasks needs a paid Meshy plan; a Free plan, or too
-   few credits, fails with exit 9. `meshy make "a low-poly fox" --dry-run
-   --format json` sends nothing. Tell the user `result.estimated_credits` and
-   wait for their go-ahead.
+4. **Estimate.** `meshy make "a low-poly fox" --dry-run --format json` sends
+   nothing. Tell the user `result.estimated_credits` and wait for their go-ahead.
 5. **Run,** refusing an estimate above the approved one:
    `meshy make "a low-poly fox" -o fox/ --max-credits 30 --format json`.
    Check `ok` or the exit code, then read `result.submission.task_id` and
@@ -107,7 +109,7 @@ that teach coding agents to use meshy-cli 1.x within a budget the user approves:
 
 | Skill | Handles |
 |---|---|
-| [meshy-3d-generation](https://github.com/meshy-dev/meshy-3d-agent/tree/main/skills/meshy-3d-generation) | Text, image and multi-view to 3D, 2D images, textures, remeshing, conversion, sizing, UVs, rigging, animation |
+| [meshy-3d-generation](https://github.com/meshy-dev/meshy-3d-agent/tree/main/skills/meshy-3d-generation) | Generating, texturing, remeshing, converting, rigging and animating models; 2D images |
 | [meshy-3d-printing](https://github.com/meshy-dev/meshy-3d-agent/tree/main/skills/meshy-3d-printing) | White models, multi-color 3MF, printability analysis and repair, Creative Lab, slicers |
 
 To install the CLI and both skills, give your agent:
@@ -172,8 +174,8 @@ meshy api GET /v2/balance
 `--format` takes `json`, `pretty` or `ndjson`. Unset, it is `pretty` on a
 terminal and `json` elsewhere; do not parse `pretty`, which drops
 fields. `ndjson` puts the envelope on one line, and `tasks stream` a line per
-event. Help (also a command group run alone, such as `meshy auth`) and
-`--version` are plain text. A success, from
+event. Help, a command group run alone (`meshy auth`) and `--version` print
+plain text. A success, from
 `meshy make "a red sports car" --dry-run --format json`:
 
 ```json
@@ -212,8 +214,8 @@ A failure, from `meshy balance get` with no login (exit 3):
 }
 ```
 
-Check `ok` or the exit code. `ok` is about the command, not the task: a
-`tasks get` of a FAILED task is `ok: true`.
+Check `ok` or the exit code. `ok` is about the command: a `tasks get` of a
+FAILED task is `ok: true`.
 
 | Exit | `error.code` | Meaning |
 |---|---|---|
@@ -225,7 +227,7 @@ Check `ok` or the exit code. `ok` is about the command, not the task: a
 | 7 | `network` | a network failure |
 | 8 | `timed_out` | the wait timed out; the task keeps running |
 | 9 | `credit` | not enough credits, or a Free plan |
-| 10 | `submission_unknown` | a create was sent and its outcome is unknown |
+| 10 | `submission_unknown` | a create's outcome is unknown |
 | 130 | `interrupted` | Ctrl-C |
 
 [Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/main/docs/scripting.md)
