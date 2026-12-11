@@ -52,6 +52,7 @@ meshy-cli/
 │   └── output/         # the envelope, error codes, exit codes
 ├── spec/               # the Meshy API v2 spec the commands are generated from
 ├── overlay/cli.yaml    # what the spec does not say: billing, local inputs, hints
+├── skills/meshy-cli/   # the agent skill for running the CLI, and its checks
 ├── npm/meshy.js        # the npm launcher that runs the platform binary
 ├── docs/               # usage, scripting, upgrading, development, decisions
 └── package.json        # the meshy-cli npm package
@@ -74,6 +75,49 @@ catalog the same way from the spec the docs site publishes
 (`internal/catalog/live`, `build.Runtime`), with the overlay the binary
 carries; `MESHY_CATALOG=embedded` keeps to the built-in one (D-103).
 [spec/README.md](../spec/README.md) says how the spec is updated.
+
+## The agent skill
+
+`skills/meshy-cli/` is an [Agent Skills](https://agentskills.io) skill that
+teaches an AI agent to run this CLI: installing it, signing in, reading the
+envelope and the exit codes, looking commands up, credits, waiting and
+downloading, and recovering from errors. The skills that make 3D models and
+prints, in [meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent), build
+on it. It changes with the CLI, so `go test ./...` holds it to this commit:
+
+- `skills/skills_test.go` checks its format (the frontmatter fields, the name,
+  relative links, Markdown only, LF line endings, and that every
+  `meshy-cli@X.Y.Z` it names is `package.json`'s version), its routing (the
+  description says when to use it and which skills take the work it does not
+  do) and its size, and runs every `meshy …` command it shows against the CLI
+  built from this commit, with the built-in API reference, no credential and
+  no network: `schema` and `--dry-run` commands as written; any other with
+  `--help`, which fails on a flag the command lacks, and against the
+  command's Usage line, for the command it names and how many arguments it
+  takes. Global flags may come first (also before `schema`), and a line
+  ending in `\` goes on to the next. A `schema` query runs even with a
+  global flag whose value is a placeholder (`--workspace WORKSPACE`): that
+  flag is left out of the run; a placeholder in the query itself
+  (`meshy schema COMMAND`), or `--help`, leaves only the `--help` check. A command named in a sentence without
+  arguments is a mention: only its name and flags are checked; a command in
+  a shell code block is always checked whole. After `--` every word is an
+  argument. Write a value the reader fills in as an UPPER_CASE word
+  (`TASK_ID`), so the check knows it is one. What a command checks only when
+  it runs is not covered: flags that exclude or need one another, or a
+  value it rejects (`download TASK_ID --list -o DIR`, `operations resolve`
+  with neither `--task-id` nor `--not-created`). `--help` does not reach
+  those rules, and running every example would need a credential or act on
+  the account, so review checks them.
+- `internal/output/skill_test.go` pairs the skill with the output contract,
+  both ways: the table of fields in `references/output.md` against the keys
+  of the JSON the envelope, its `error`, `error.recovery` and the items of
+  `warnings` encode to, and the tables of `output.md` and
+  `troubleshooting.md` against every constant of type `Code` (found by
+  type-checking the package, however it is declared) and the exit code
+  `ExitCode` gives it (a `troubleshooting.md` row gives its codes' exit codes
+  in order, or one they share). A code without an exit code in `exitCodes`
+  fails too. Adding, removing or renaming one fails there until the skill
+  says the same; what a field or a code means is for review to check.
 
 ## Design decisions
 

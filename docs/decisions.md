@@ -2390,3 +2390,63 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 - Reviewer check: a new fact must be measured or `null` with a warning; it
   must never fall back to a default (a metre for OBJ, `0` for an unread
   count).
+
+## D-109 The agent skill for running the CLI lives with the CLI, and tests hold it to the build
+
+- `skills/meshy-cli/` says how to run the CLI: install it or find the one
+  there is (a host app's plugin included), sign in or reuse a login, read
+  the envelope, errors and exit codes, look commands up with `meshy schema`
+  and `--help`, check costs, wait for tasks and save their files, and recover
+  without creating a task twice. The 3D skills in meshy-3d-agent decide what
+  to make and how to finish it, and build on this one; its description says
+  that work goes to them. Until now each of them carried its own copy of the
+  CLI part, released with the skills rather than with the CLI, so a CLI
+  release (1.0.0 to 1.0.1) meant editing the skills.
+- It teaches agents to look flags up rather than listing them: the API
+  commands follow the published API reference (D-103), so a list would go
+  stale between releases, and `meshy schema` is always this run's.
+- `go test ./...` checks it on every OS CI runs: the format of the Agent
+  Skills specification, a routing description (`Use when`, `Not for`, and
+  the skills it hands work to), size budgets, links, and every `meshy …`
+  command it shows, run against the CLI built from the commit with the
+  built-in reference, no credential and no network. `schema` and dry runs
+  run as written and must succeed; anything else runs with `--help`, which
+  fails on a flag the command lacks but checks neither the command path nor
+  the arguments: a command group's `--help` exits 0 for a word that names
+  none of its commands, and a command's `--help` skips its argument count.
+  So the check also compares the example with the command's Usage line: the
+  command its help describes (after any global flags) and the number of
+  arguments, the flags' values left out by what the help says each flag
+  takes. A command named in a sentence without arguments is a mention, and
+  only its name and flags are checked; a command in a shell code block is a
+  command line, checked whole. A `schema` query after global flags still
+  runs as written; a global flag whose value is a placeholder is left out of
+  that run, since it does not change what `schema` prints, and a query with
+  `--help` gets the `--help` check. After `--` every word is an argument.
+  An UPPER_CASE word is a placeholder and is not checked as a command name.
+- What a command checks only when it runs is left to review: flags that
+  exclude or need one another, and values it rejects (`download --list`
+  with `-o`, `operations resolve` with neither `--task-id` nor
+  `--not-created`). Running every example offline and failing only on a
+  usage error (exit 2) was considered and not used: it means a second way
+  to run commands in the test, kept apart from logins, browsers, files and
+  slicers, for rules that are visible in the command's own code.
+- The pairing of the skill with the output contract is checked by content,
+  both ways, in `internal/output`: `output.md`'s table of fields must list
+  exactly the keys the envelope, its `error`, `error.recovery` and a warning
+  encode to in JSON, with every field set; its exit-code table, and the
+  table of `troubleshooting.md` (one row per code, with its exit codes in
+  the same order), must list exactly the constants of type `Code` the
+  package declares (found by type-checking it with `go/types`, so a
+  `Code("x")` conversion or a derived constant counts as a literal does), each at the exit code `ExitCode` gives, and each must have an
+  entry in `exitCodes`. A rule on which paths a pull
+  request touches was considered and not used: it would fire on a refactor
+  of `internal/output` that changes no output, and pass a contract change
+  made elsewhere. What a field or a code means is not checked; review checks
+  it.
+- Every `meshy-cli@X.Y.Z` in the skill (the pinned `npm exec` fallback) must
+  be `package.json`'s version, so the release that bumps the version updates
+  the skill with it.
+- Reviewer check: a command added to the skill passes the command check
+  without a credential or the network; a change to what the CLI prints says
+  so in the skill in the same pull request.
