@@ -272,6 +272,17 @@ func TestSkillsInstall(t *testing.T) {
 		}
 	})
 
+	t.Run("Ctrl-C while listing installs nothing", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		f := &fakeTools{interrupt: npxList, cancel: cancel}
+		f.install(t)
+		r := runUnder(ctx, testEnv(t), "skills", "install", "--format", "json")
+		if r.code != 130 || len(f.calls) != 1 || strings.Contains(r.stderr, "Installing") {
+			t.Fatalf("exit %d, calls %q, stderr %q", r.code, f.calls, r.stderr)
+		}
+	})
+
 	t.Run("a development build installs the default branch", func(t *testing.T) {
 		setVersion(t, "0.0.0-dev")
 		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[]`}}}
@@ -375,6 +386,19 @@ func TestInstall(t *testing.T) {
 		}
 		if e.Error.Recovery.Command != "npm install -g meshy-cli@1.1.0" || !strings.Contains(e.Error.Hint, "npm exec --yes --package=meshy-cli@1.1.0 -- meshy") {
 			t.Errorf("recovery %+v, hint %q", e.Error.Recovery, e.Error.Hint)
+		}
+	})
+
+	t.Run("no npm still installs the skills, then fails", func(t *testing.T) {
+		f := &fakeTools{replies: map[string]toolReply{npxList: allSkills}, missing: []string{"npm"}}
+		f.install(t)
+		r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
+		e := decodeEnv[installResult](t, r)
+		if r.code != 11 || e.Error.Code != "local_io" || e.Result.CLI.Status != "failed" || e.Result.CLI.Reason != "npm is not on PATH" {
+			t.Fatalf("exit %d: %s", r.code, r.stdout)
+		}
+		if e.Error.Recovery.Command != "npm install -g meshy-cli@1.1.0" || e.Result.Skills == nil {
+			t.Errorf("recovery %+v, skills %+v", e.Error.Recovery, e.Result.Skills)
 		}
 	})
 
