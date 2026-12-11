@@ -4,10 +4,13 @@ Every command uses `--format json` and prints one `meshy.cli/v2` envelope
 ([output.md](output.md)). Read the exit code and the envelope's `error`, `result` and
 `warnings`; keep any task id, operation id, saved files and recovery command even when `ok` is
 false. Follow `error.recovery` when it is there (its `command` as it is), otherwise
-`error.hint`, with one exception: a write. A `retry` recovery or `retryable: true` on a create,
+`error.hint`, with two exceptions. A write: a `retry` recovery or `retryable: true` on a create,
 or on a `meshy api` request other than `GET`, says the error may go away, not that the write did
 not happen: find out whether it took effect first (*Unknown submission* below) and send it again
-only as that section says.
+only as that section says. A sign-in (`error.recovery.action: "login"`): being named does not
+make it the next step. [auth.md](auth.md) decides: section 1 for a stored login (the reason the
+message gives, the user's agreement, the job's profile and site), section 2 for a sign-in code
+that expired or was denied.
 
 Contents: runner problems · sign-in and connectivity · what to do for each error code · unknown
 submission, failure and timeout · deleting a task · local files.

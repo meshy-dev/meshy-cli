@@ -115,7 +115,8 @@ command; read it rather than guessing a field.
 - `recovery` says what to do next: `action` (`login`, `retry`, `wait`, `reconcile`, `download`,
   `choose_path`, `use_api_key`, …), `automatic` (whether the CLI already did it) and, when there
   is one, `command`, to run as it is. It can be `null`. A `retry` after a write is no exception
-  to the rule under `retryable`.
+  to the rule under `retryable`, and a `login` runs only as [auth.md](auth.md) says (section 1
+  for a stored login).
 - `hint` says the same for a person, and is what to follow when `recovery` is `null`.
 
 [troubleshooting.md](troubleshooting.md) has what to do for each code.
