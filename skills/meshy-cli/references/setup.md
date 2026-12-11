@@ -43,12 +43,12 @@ instead of installing again. `meshy-cli` and `@meshy-ai/cli` are the same CLI an
 
 Never use `sudo` or change system policy: when the install is refused (permissions, a managed
 machine, a sandbox), use the temporary package instead. It runs the same CLI without installing
-anything: put `npm exec --yes --package=meshy-cli@1.0.1 --` in front of the same arguments, and
+anything: put `npm exec --yes --package=meshy-cli@1.1.0 --` in front of the same arguments, and
 the exit code and the JSON on stdout are forwarded unchanged. Commands in these skills are
 written as `meshy …`; for example:
 
 ```bash
-npm exec --yes --package=meshy-cli@1.0.1 -- meshy auth status --format json
+npm exec --yes --package=meshy-cli@1.1.0 -- meshy auth status --format json
 ```
 
 The first such call downloads the package into the npm cache; later calls reuse it. It names an
