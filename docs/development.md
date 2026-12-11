@@ -52,6 +52,7 @@ meshy-cli/
 │   └── output/         # the envelope, error codes, exit codes
 ├── spec/               # the Meshy API v2 spec the commands are generated from
 ├── overlay/cli.yaml    # what the spec does not say: billing, local inputs, hints
+├── skills/meshy-cli/   # the agent skill for running the CLI, and its checks
 ├── npm/meshy.js        # the npm launcher that runs the platform binary
 ├── docs/               # usage, scripting, upgrading, development, decisions
 └── package.json        # the meshy-cli npm package
@@ -74,6 +75,29 @@ catalog the same way from the spec the docs site publishes
 (`internal/catalog/live`, `build.Runtime`), with the overlay the binary
 carries; `MESHY_CATALOG=embedded` keeps to the built-in one (D-103).
 [spec/README.md](../spec/README.md) says how the spec is updated.
+
+## The agent skill
+
+`skills/meshy-cli/` is an [Agent Skills](https://agentskills.io) skill that
+teaches an AI agent to run this CLI: installing it, signing in, reading the
+envelope and the exit codes, looking commands up, credits, waiting and
+downloading, and recovering from errors. The skills that make 3D models and
+prints, in [meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent), build
+on it. It changes with the CLI, so `go test ./...` holds it to this commit:
+
+- `skills/skills_test.go` checks its format (the frontmatter fields, the name,
+  relative links, Markdown only, LF line endings, and that every
+  `meshy-cli@X.Y.Z` it names is `package.json`'s version), its routing (the
+  description says when to use it and which skills take the work it does not
+  do) and its size, and runs every `meshy …` command it shows against the CLI
+  built from this commit, with the built-in API reference, no credential and
+  no network: `schema` and `--dry-run` commands as written, any other with
+  `--help`. Write a value the reader fills in as an UPPER_CASE word
+  (`TASK_ID`), so the check knows it is one.
+- `internal/output/skill_test.go` pairs the skill with the output contract:
+  a change to an envelope field, an error code or an exit code fails there
+  until `references/output.md` and `references/troubleshooting.md` say the
+  same.
 
 ## Design decisions
 

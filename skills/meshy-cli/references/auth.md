@@ -1,0 +1,252 @@
+# Sign in, or reuse a login
+
+Cloud commands need a credential; local work (inspecting, preparing or measuring a file, finding
+or starting a slicer), `schema` and `operations` do not. Settle the runner first
+([setup.md](setup.md)).
+
+Contents: 1 reuse a session · 2 first login · 3 one identity per job · 4 API keys · 5 the China
+site · 6 DeepSeek Harness · 7 signing out.
+
+## 1. Reuse a working session before logging in
+
+```bash
+meshy auth status --format json
+```
+
+Every command, auth included, prints one `meshy.cli/v2` envelope on stdout
+([output.md](output.md)). `auth status` only reads the stored credential, without a network
+call, so it says whether a credential exists, not whether the site still accepts it:
+
+- exit 0, `result.authenticated: true`: a credential exists. `result.source` says where it came
+  from (`env`, `env-file`, `host` or `file`), `result.kind` whether it is an `api_key` or an
+  `oauth` login, and `result.account` who is signed in when the site reported it (may be
+  absent). Confirm it with the free balance call below.
+- exit 3, `ok: false`, `error.code: "auth"`, `result.authenticated: false`: no usable credential.
+  With `result.needs_login` the site stopped accepting that stored login: sign the same profile
+  in again, as the first bullet below says. Without it, log in (section 2).
+
+```bash
+meshy balance get --format json
+```
+
+Exit 0 means the session works: continue with this account. **No new login.** Exit 3
+(`error.code: "auth"`) means the site refused the credential; `auth status` says which kind:
+
+- Not a refusal: a stored login due for a refresh, in a shell that cannot write the credentials
+  file (a sandbox), also exits 3, with an `error.message` saying the refresh needs to write the
+  credentials file and no `error.recovery`; `auth status` still shows the login. It is fine as
+  it is: run the same command again outside the sandbox, asking the user to allow that if the
+  host requires approval, and start no login.
+- `kind: "oauth"` from `source: "file"`, or `needs_login`: the stored login expired or was
+  revoked. When `balance get` or `auth status` names a login in `error.recovery.command`, run
+  that command, adding `--format json`: the CLI writes one only when it keeps the profile and its
+  site. Otherwise do not sign in from here, since a login the CLI did not write can land in
+  another profile or on the other site (a plain `auth login` writes `default`, for the active
+  profile's site). Stop before any paid step and ask the user to sign that profile in again in
+  their own terminal, on the job's own API base and credentials settings, as `error.hint` says.
+  On a production site that is `meshy auth login --profile PROFILE --region global` (or
+  `--region cn`); on any other API base it is `meshy auth login --profile PROFILE --base-url-v2
+  BASE` with the job's base, and the job's `MESHY_CONFIG_DIR` or `MESHY_CREDENTIALS_PATH`
+  unchanged, so the login lands in the store the job reads. PROFILE is the job's own
+  `--profile`, or without one `result.needs_login.profile` of the refused `auth status` (a
+  refused status carries no `result.profile` or `result.base_url`); the site is the one the job
+  has used so far (section 3). When you cannot tell which profile or site that is, say so and let
+  the user name it, still before any paid step. When they say it is done, run the free
+  `balance get` with the job's own flags before continuing.
+- `kind: "api_key"`, from any source (`env`, `env-file` or a key stored in a profile): the key
+  itself was refused. Tell the user; a login would not replace an environment key (section 4),
+  and would make another profile active, possibly for another account.
+- `source: "host"`: the host app supplied the credential; ask the user to sign in again there.
+
+Any other failure, such as exit 7 `network`, is not an auth problem: do not start a login or
+delete credentials; see [troubleshooting.md](troubleshooting.md).
+
+## 2. First login: one browser approval, then resume the original request
+
+```bash
+meshy auth login --format json
+```
+
+In mainland China, or when the user asks for the China site, add `--region cn` (section 5): the
+code is then entered at `meshy.cn`.
+
+The CLI signs in with a device code. It writes the instruction to **stderr**, then polls until
+the user approves or the code expires (about 10 minutes):
+
+```text
+To sign in, open https://www.meshy.ai/device and enter the code WXYZ-1234
+  (or open https://www.meshy.ai/device?user_code=WXYZ-1234)
+```
+
+Read that instruction as soon as it appears (ignore preceding npm notices) and show the URL
+and user code **verbatim** in a **commentary/progress message, never a final answer**,
+as a clickable link plus the code to type. Do not wait for the command to exit first, and do
+not summarise the code. Then say what happens next, assuming they have never seen the page:
+open the URL, sign in to Meshy if asked, type the code, approve. Nothing is copied back into
+the chat — the CLI receives the credential itself.
+
+### Keep the agent turn alive
+
+Run the login as a running tool session and keep waiting on that **same** session in this turn,
+with the host's own tool for reading a running command, until it exits. Browser approval ends
+the CLI process, not your turn, and a process still running when the turn ends has nobody to
+read its result. So do not detach it (`&`, `nohup`, a new terminal), do not end the turn with
+"authorize and I will continue", and do not ask the user to reply "done". A tool yield or timeout
+is not a code expiry. While it polls, do not start a second login, kill it or poll the API
+yourself; send a brief progress note during a long wait. A host whose own instructions say it
+wakes the session when a background command exits follows that procedure instead.
+
+On approval the CLI prints the envelope with `result.status: "logged_in"` to stdout and exits 0.
+Then:
+
+1. Run `meshy balance get --format json`; its exit 0 is the proof that the login works.
+2. **Continue the request the user originally made**, with the same inputs, output path and
+   budget they already gave. Logging in is not the deliverable.
+
+Failure branches — each is a different recovery, so read the error rather than retrying blindly:
+
+- **Browser never opened / user is on another device**: the URL and code in the stderr lines are
+  all they need; they can open it anywhere they are signed in to Meshy.
+- **Code expired or was denied** (exit 3 after polling, `error.code: "auth"`, with
+  `error.details.oauth_error` naming the reason, such as `access_denied` or `expired_token`):
+  run the *same* login command again for a fresh code. Never re-run a paid create because a
+  login timed out.
+- **Network blocked by a sandbox** (exit 7 within a second, `error.code: "network"`, a message
+  about reading the OAuth metadata, before any URL or code appears): the shell cannot reach
+  Meshy, so no login can finish there. Run the *same* command again with network access or
+  outside the sandbox, asking the user to allow it if the host requires approval. Do not follow
+  the error's `--with-key` hint, probe the network with `curl`, or look for a credential to
+  reuse (section 3).
+- **Credentials directory not writable** (exit 11, `error.code: "local_io"`, "cannot write the
+  credentials file", before any code appears): the login could not be stored here, so the CLI
+  does not ask the user to approve it. Run the same command outside the sandbox.
+- **The site offers no device sign-in** (exit 3, `error.code: "auth"`, `error.recovery.action:
+  "use_api_key"`): ask the user to store their own key with `meshy auth login --with-key KEY`
+  privately in their own terminal. Never ask for the key in chat.
+- **The host cannot wait in the turn** (no tool reads a running command, or progress messages
+  reach the user only when the turn ends): ask the user to run the login in their own terminal,
+  as the same OS user, and to reply when it says they are signed in. Give them the command you
+  would have run, not a bare `meshy auth login`: with the job's `--region cn`, `--profile` or
+  `--base-url-v2`, through the same runner, and with the job's `MESHY_CONFIG_DIR` or
+  `MESHY_CREDENTIALS_PATH` set when it has one (section 3), or the login lands on another site or
+  in a store this job does not read. Then run `auth status` and `balance get` with the job's own
+  flags: continue only when both succeed and `result.base_url` of the status is the job's site.
+  There is no split two-step login in 1.x.
+
+Never show a token or a signed URL to the user or copy one into chat or a file: task results and
+sidecars carry signed URLs, so report paths and task ids instead of pasting them. Do not pass
+`auth status --show-token`.
+
+## 3. One identity per job
+
+A job runs as one account on one site, fixed by how its first command ran: the credential
+(`--profile NAME`, `--api-key-file FILE` or a `MESHY_API_KEY` in the environment), any
+`MESHY_CONFIG_DIR` or `MESHY_CREDENTIALS_PATH`, and the API base the CLI resolved for it:
+`result.base_url` of the job's first successful `auth status`, whichever of `--base-url-v2`,
+`MESHY_BASE_URL_V2`, `MESHY_REGION`, the host or the profile chose it. Every later signed-in
+command of that job runs on the same ones: status and balance checks, creates, waits, task
+lists, downloads, a reconciliation, a recovery, and a login you ask the user to run. Where the
+environment may differ from the first command's (another shell, the user's terminal, a variable
+no longer set), pass that base as `--base-url-v2`. A command that drops one can read another
+account's tasks, or send the credential to another site; when the job's site is not known,
+confirm it before any signed-in command.
+
+The default store is `~/.config/meshy/credentials.v2.json` (mode 0600); the key or tokens in it
+are encrypted under a key the OS keeps (Keychain, DPAPI or the Secret Service; a `master.key`
+file where none is usable). Every skill and tool that runs the CLI as the same OS user with the
+same configuration reuses it, and 0.8 releases of the CLI read the same file. Changing the
+working directory does not require another login. Different users, machines, containers or
+configuration directories do not automatically share sessions.
+
+`MESHY_CONFIG_DIR` changes the configuration directory; `MESHY_CREDENTIALS_PATH` overrides the
+credentials file. Keep these settings consistent. Only the CLI touches the configuration
+directory: never read, copy, move, edit or delete a file there, never look for credentials
+anywhere else, and do not copy tokens between tools.
+`auth status` lists the stored `profiles` and the `active_profile`. `--profile NAME` picks a
+stored login for one command; `auth login --profile NAME` stores a login under that name and
+makes it the shared active profile, so do not log in to another profile independently in
+concurrent workflows.
+
+The CLI refreshes stored OAuth tokens as commands need it. Where it cannot write the store (a
+sandboxed shell) it leaves the login alone instead: a still-valid token keeps working, and one
+due for a refresh fails with exit 3 (`auth`) whose message says the refresh needs to write the
+credentials file — run the command outside the sandbox rather than signing in again inside it.
+
+## 4. API keys
+
+Credential priority is `MESHY_API_KEY` > explicit `--api-key-file` > the DeepSeek Harness
+plugin's session > stored profile (`--profile`, else the active one). An existing environment
+key overrides browser login; report `source` when diagnosing account selection, and do not
+change the user's environment or account implicitly. `--profile` is refused while an
+environment key, a key file or the plugin's session supplies the credential.
+
+There is no automatic `.env` discovery. If the user chooses a project key file, pass its
+explicit path on authenticated commands. `auth status --api-key-file ./.env` reports it as
+`source: "env-file"` but does not check the key, so verify that branch with a free balance call:
+
+```bash
+meshy balance get --api-key-file ./.env --format json
+```
+
+The CLI reads only `MESHY_API_KEY` from that file and never executes it. Do not source or
+display it. Never ask for an API key when browser login is available (Creative Lab, which takes
+only an API key, is the exception), and never copy keys or tokens into the conversation, shell
+profiles or a new file. Keys are made at <https://www.meshy.ai/developers/keys>; the user
+stores one with `meshy auth login --with-key KEY` in their own terminal, or sets
+`MESHY_API_KEY` (in CI, for one). Share masked status and actionable errors only.
+
+## 5. The China site
+
+One Meshy account works on both sites with the same credits; only the hosts differ. When the
+user is in mainland China or asks for the China site, sign in with `--region cn` instead of the
+plain login in section 2, with the same procedure (the code is entered at `meshy.cn`):
+
+```bash
+meshy auth login --region cn --format json
+```
+
+The CLI remembers the region on the profile, so later commands call `api.meshy.cn` on their own;
+`--region global` on a new login switches back. For an API-key session set `MESHY_REGION=cn`
+instead; in DeepSeek Harness the site is the one the plugin signed in to (section 6).
+`auth status` shows the resolved API origin in `result.base_url`. Do not move a user to the China
+site unasked.
+
+## 6. DeepSeek Harness
+
+With the Meshy plugin ([setup.md](setup.md), section 2), every command goes through the plugin's
+`meshy` tool, and the shell there cannot store a login: never run `auth login`, set
+`MESHY_CONFIG_DIR` or copy a credential file in it. An exported `MESHY_API_KEY` never reaches the
+CLI (the harness removes credential-shaped variables), and the tool refuses `--api-key-file`:
+the plugin's sign-in is the credential there. That tool's CLI reads the sign-in the plugin
+stored, not the plugin's session, so through the tool `--profile NAME` still picks another
+profile the user stored.
+
+Local work needs no sign-in: do it even when `auth status` reports none. For cloud work a
+missing or refused sign-in goes to the plugin, whatever `source` `auth status` reports (the
+tool's CLI reads the sign-in the plugin stored, so it can say `file`): the sign-in branches of
+sections 1 and 2 and of [troubleshooting.md](troubleshooting.md), and an
+`error.recovery.command` that signs in, do not apply there. The exception is a refused API key
+(`kind: "api_key"`): tell the user, as section 1 says, and start no sign-in, which would replace
+the stored key. Otherwise call the `meshy_sign_in` tool (`region: "cn"` for the China site),
+show the user its link and code, and retry once they say they approved; or ask them to sign in
+from Settings → Meshy. Then run `auth status` and `balance get` again:
+
+- No job has run yet: go on once both succeed.
+- A job already ran (it has tasks, or paid steps still to come): sign in on the job's own site.
+  Its free reads go on (following, reading and downloading its tasks): on another account they
+  find no task and spend nothing. Its paid steps go on only when `auth status` reports the
+  job's account (`result.account`) and site (`result.base_url`) again, and its profile
+  (`result.profile`) was `default`, the profile the plugin signs in, both in the job's first
+  `auth status` and now (section 3). When the account is not reported, a profile is not
+  `default`, or anything differs, its paid steps stay stopped, and the user's word does not lift
+  that: tell them which account and site the job ran on. A job started after the sign-in runs on
+  it.
+
+## 7. Signing out
+
+Only when the user asks. `meshy auth logout --format json` removes the active profile's login
+(`--profile NAME` another one; `--all` the whole credentials file) and revokes an OAuth login on
+the server first; `result.revoked` lists the logins it revoked. When the revocation fails, the
+login is still removed here with a `revoke_failed` warning and may stay valid on the server until
+it expires: tell the user. An API
+key stays valid after a logout; the user revokes it in their Meshy account.

@@ -2390,3 +2390,41 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 - Reviewer check: a new fact must be measured or `null` with a warning; it
   must never fall back to a default (a metre for OBJ, `0` for an unread
   count).
+
+## D-109 The agent skill for running the CLI lives with the CLI, and tests hold it to the build
+
+- `skills/meshy-cli/` says how to run the CLI: install it or find the one
+  there is (a host app's plugin included), sign in or reuse a login, read
+  the envelope, errors and exit codes, look commands up with `meshy schema`
+  and `--help`, check costs, wait for tasks and save their files, and recover
+  without creating a task twice. The 3D skills in meshy-3d-agent decide what
+  to make and how to finish it, and build on this one; its description says
+  that work goes to them. Until now each of them carried its own copy of the
+  CLI part, released with the skills rather than with the CLI, so a CLI
+  release (1.0.0 to 1.0.1) meant editing the skills.
+- It teaches agents to look flags up rather than listing them: the API
+  commands follow the published API reference (D-103), so a list would go
+  stale between releases, and `meshy schema` is always this run's.
+- `go test ./...` checks it on every OS CI runs: the format of the Agent
+  Skills specification, a routing description (`Use when`, `Not for`, and
+  the skills it hands work to), size budgets, links, and every `meshy …`
+  command it shows, run against the CLI built from the commit with the
+  built-in reference, no credential and no network. `schema` and dry runs
+  run as written and must succeed; anything else runs with `--help`, which
+  fails on a flag the command lacks. A command group's `--help` exits 0 for a
+  word that names none of its commands, so the check also compares the
+  command its help describes with the words of the example. An UPPER_CASE
+  word is a placeholder and is not checked as a command name.
+- The pairing of the skill with the output contract is checked by content,
+  in `internal/output`: its exit-code table must list every error code at the
+  exit code `ExitCode` gives, `troubleshooting.md` must name every code, and
+  `output.md` every field of the envelope, its error and its recovery. A rule
+  on which paths a pull request touches was considered and not used: it
+  would fire on a refactor of `internal/output` that changes no output, and
+  pass a contract change made elsewhere.
+- Every `meshy-cli@X.Y.Z` in the skill (the pinned `npm exec` fallback) must
+  be `package.json`'s version, so the release that bumps the version updates
+  the skill with it.
+- Reviewer check: a command added to the skill passes the command check
+  without a credential or the network; a change to what the CLI prints says
+  so in the skill in the same pull request.

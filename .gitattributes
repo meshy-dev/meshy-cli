@@ -6,3 +6,6 @@ internal/catalog/catalog.json text eol=lf
 
 # Binary assets the Go CLI embeds; a CRLF conversion would corrupt them.
 assets/*.hdr binary
+
+# The agent skills are read the same on every OS: tests reject CRLF in them.
+skills/** text eol=lf
