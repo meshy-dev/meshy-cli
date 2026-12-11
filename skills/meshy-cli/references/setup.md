@@ -6,7 +6,8 @@ it: the `meshy` command npm puts on `PATH` is a small Node.js script that starts
 binary, so it needs Node.js (any current release). The binaries in the release archives on
 GitHub run without Node.js.
 
-Contents: 1 find or install the CLI · 2 DeepSeek Harness · 3 where files go.
+Contents: 1 find or install the CLI · 2 DeepSeek Harness · 3 where files go · 4 the agent
+skills.
 
 ## 1. Find or install the CLI
 
@@ -160,3 +161,29 @@ path ending in an extension (`car.glb`), which gets the one file of that format 
 target that holds anything but the same task's earlier output (rerunning the same command for
 the same task is fine). So an existing `chest.glb` from somewhere else is a decision — pick a
 new name the user's request covers, or ask — not a silent clobber.
+
+## 4. The agent skills
+
+From 1.1.0 the CLI carries this skill: `meshy skills list` names the skills it carries, and
+`meshy skills read meshy-cli` prints its SKILL.md (`meshy skills read
+meshy-cli/references/setup.md` this page), as written for that version, with no network. The 3D skills, meshy-3d-generation
+and meshy-3d-printing, come from meshy-dev/meshy-3d-agent and build on this one.
+
+Install skills into the user's agents only when the user asks: it writes to their agents'
+skill directories in their home directory.
+
+```bash
+meshy skills install --format json
+```
+
+It installs this skill and the 3D skills with the open skills installer (`npx skills`, Node.js
+22.20 or later and Git), for the agents the installer picks (the one it runs in, else those it finds,
+with the agents that read the shared skills directory; finding none, every agent with a global
+skills directory), and leaves alone a repository whose skills are
+all installed; `--cli-skill-only` installs this skill alone. A step that fails exits 11
+(`local_io`), with the command that does it by hand in `error.recovery.command`; without `npx`
+it exits 5 (`not_found`). An installed copy of this skill stays at its release: the `command` of
+its source in `result.sources` installs this release's over it. `npx meshy-cli@latest install`
+also installs the CLI with npm first, unless this version or a later one is installed already;
+`meshy install` does that step only when the npm package's `meshy` started it.
+

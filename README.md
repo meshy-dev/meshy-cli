@@ -126,16 +126,31 @@ stderr.
 
 ## Agent skills
 
-[meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent) has two skills
-that teach coding agents to drive meshy-cli 1.x. They quote a credit estimate
-and stay within the budget the user approves.
+Three skills teach coding agents to drive meshy-cli 1.x. `meshy-cli`, in this
+repository, covers running the CLI itself; the two in
+[meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent) build on it for
+3D work. They quote a credit estimate and stay within the budget the user
+approves.
 
 | Skill | What it handles |
 |---|---|
+| [meshy-cli](https://github.com/meshy-dev/meshy-cli/tree/main/skills/meshy-cli) | Installing and signing in, reading the JSON output and the errors, looking commands up, credits, waiting for tasks, downloading, and recovering without creating a task twice |
 | [meshy-3d-generation](https://github.com/meshy-dev/meshy-3d-agent/tree/main/skills/meshy-3d-generation) | Text, image and multi-view to 3D, 2D images, textures, remeshing, format conversion, sizing, UVs, rigging and animation |
 | [meshy-3d-printing](https://github.com/meshy-dev/meshy-3d-agent/tree/main/skills/meshy-3d-printing) | White models, multi-color 3MF, printability analysis and repair, Creative Lab products, slicers |
 
-To install the CLI and both skills, give your agent this prompt:
+From 1.1.0, one command installs the CLI and all three skills, for the
+agents on this machine (the skills installer needs Node.js 22.20 or later and
+Git):
+
+```bash
+npx meshy-cli@latest install
+```
+
+`meshy skills install` installs the skills alone, and `meshy skills read
+meshy-cli` prints the skill as the installed CLI carries it
+([Agent skills](https://github.com/meshy-dev/meshy-cli/blob/main/docs/usage.md#agent-skills)).
+To install the CLI and the 3D skills through your agent instead, give it this
+prompt:
 
 > Help me install Meshy CLI and the meshy-3d-agent skills:
 > https://raw.githubusercontent.com/meshy-dev/meshy-3d-agent/main/INSTALL.md

@@ -76,6 +76,8 @@ func TestUpdateNotice(t *testing.T) {
 		"auth login --with-key":              {checked: stale, args: []string{"auth", "login", "--with-key", "msy_test_key"}, notice: true},
 		"auth status":                        {checked: stale, args: []string{"auth", "status"}, notice: true},
 		"view":                               {checked: stale, args: []string{"view", "missing.glb"}, notice: true},
+		"skills list":                        {checked: stale, args: []string{"skills", "list"}, notice: true},
+		"skills read":                        {checked: stale, args: []string{"skills", "read", "meshy-cli"}, notice: true},
 		"--dry-run":                          {checked: stale, args: []string{"balance", "get", "--dry-run"}, notice: true},
 		"--dry-run=false":                    {checked: stale, args: []string{"balance", "get", "--dry-run=false"}, notice: true, refresh: true},
 		"an unknown flag":                    {checked: stale, args: []string{"balance", "get", "--nope"}, notice: true},
