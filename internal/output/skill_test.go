@@ -1,6 +1,11 @@
 package output
 
 import (
+	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -30,14 +35,53 @@ func readSkill(t *testing.T, name string) string {
 var (
 	tableRow   = regexp.MustCompile(`(?m)^\| ([^|]*) \| ([^|]*) \|`)
 	backticked = regexp.MustCompile("`([a-z_]+)`")
+	spans      = regexp.MustCompile("`([^`]+)`")
 	exitList   = regexp.MustCompile(`\(([0-9, ]+)\)`)
 )
 
-// codes are every error code, with the exit code ExitCode gives it.
-func codes() map[Code]int {
+// codes are every error code this package declares (a constant of type
+// Code), with the exit code ExitCode gives it. A declared code missing
+// from exitCodes fails: ExitCode would give it 1 unseen.
+func codes(t *testing.T) map[Code]int {
+	t.Helper()
+	paths, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
 	m := map[Code]int{}
-	for c := range exitCodes {
-		m[c] = ExitCode(c)
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			spec, ok := n.(*ast.ValueSpec)
+			if !ok {
+				return true
+			}
+			if typ, ok := spec.Type.(*ast.Ident); !ok || typ.Name != "Code" {
+				return true
+			}
+			for _, v := range spec.Values {
+				lit, ok := v.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					t.Fatalf("a Code constant that is not a string literal: %v", v)
+				}
+				s, _ := strconv.Unquote(lit.Value)
+				c := Code(s)
+				if _, ok := exitCodes[c]; !ok {
+					t.Errorf("error code %s has no entry in exitCodes", c)
+				}
+				m[c] = ExitCode(c)
+			}
+			return true
+		})
+	}
+	if len(m) < len(exitCodes) {
+		t.Fatalf("found %d Code constants for %d exitCodes entries; the scan is broken", len(m), len(exitCodes))
 	}
 	return m
 }
@@ -62,7 +106,9 @@ func TestSkillExitCodes(t *testing.T) {
 }
 
 // TestSkillRecoveries: troubleshooting.md's table says what to do for each
-// error code, in a row of its own that names the code and its exit code.
+// error code, in a row of its own that names its codes and, in the same
+// order, their exit codes ("`a`, `b` (12, 13)"); codes with one exit code
+// can share it ("`a`, `b` (1)").
 func TestSkillRecoveries(t *testing.T) {
 	listed := map[Code]int{}
 	for _, row := range tableRow.FindAllStringSubmatch(readSkill(t, "troubleshooting.md"), -1) {
@@ -71,20 +117,28 @@ func TestSkillRecoveries(t *testing.T) {
 		if len(names) == 0 || exits == nil {
 			continue
 		}
-		var nums []int
+		var got []int
 		for _, f := range strings.Split(exits[1], ",") {
 			n, _ := strconv.Atoi(strings.TrimSpace(f))
-			nums = append(nums, n)
+			got = append(got, n)
 		}
+		var want []int
 		for _, m := range names {
+			want = append(want, ExitCode(Code(m[1])))
+		}
+		shared := !slices.ContainsFunc(want, func(n int) bool { return n != want[0] })
+		ok := slices.Equal(got, want) || shared && slices.Equal(got, want[:1])
+		if !ok {
+			t.Errorf("troubleshooting.md: the row %q gives the exit codes %v; its codes exit %v", strings.TrimSpace(row[1]), got, want)
+		}
+		for i, m := range names {
 			c := Code(m[1])
 			if _, dup := listed[c]; dup {
 				t.Errorf("troubleshooting.md: %s has two rows", c)
 			}
-			// The row names the exit codes of its codes, in order.
 			listed[c] = -1
-			if want := ExitCode(c); slices.Contains(nums, want) {
-				listed[c] = want
+			if ok {
+				listed[c] = want[i]
 			}
 		}
 	}
@@ -93,7 +147,7 @@ func TestSkillRecoveries(t *testing.T) {
 
 func compareCodes(t *testing.T, where string, listed map[Code]int) {
 	t.Helper()
-	all := codes()
+	all := codes(t)
 	for code, exit := range all {
 		got, ok := listed[code]
 		switch {
@@ -111,7 +165,8 @@ func compareCodes(t *testing.T, where string, listed map[Code]int) {
 }
 
 // TestSkillEnvelope: output.md names the schema version, and its table of
-// fields lists exactly the JSON fields of each object.
+// fields lists exactly the names each object has in the JSON the CLI
+// prints.
 func TestSkillEnvelope(t *testing.T) {
 	text := readSkill(t, "output.md")
 	if !strings.Contains(text, "`"+SchemaVersion+"`") {
@@ -134,20 +189,67 @@ func TestSkillEnvelope(t *testing.T) {
 			continue
 		}
 		var doc []string
-		for _, m := range backticked.FindAllStringSubmatch(row, -1) {
+		for _, m := range spans.FindAllStringSubmatch(row, -1) {
 			doc = append(doc, m[1])
 		}
-		var code []string
-		typ := reflect.TypeOf(v)
-		for i := range typ.NumField() {
-			if tag, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ","); tag != "" && tag != "-" {
-				code = append(code, tag)
-			}
-		}
 		slices.Sort(doc)
-		slices.Sort(code)
-		if !slices.Equal(doc, code) {
+		if code := encodedNames(t, v); !slices.Equal(doc, code) {
 			t.Errorf("output.md: lists the fields of %s as %v; the JSON has %v", name, doc, code)
 		}
+	}
+}
+
+// encodedNames are the keys of v's JSON with every field set, so that none
+// is left out as empty.
+func encodedNames(t *testing.T, v any) []string {
+	t.Helper()
+	p := reflect.New(reflect.TypeOf(v))
+	fill(p.Elem(), 0)
+	b, err := json.Marshal(p.Interface())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return slices.Sorted(maps.Keys(m))
+}
+
+func fill(v reflect.Value, depth int) {
+	if depth > 4 {
+		return
+	}
+	switch v.Kind() {
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if f := v.Field(i); f.CanSet() {
+				fill(f, depth+1)
+			}
+		}
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fill(v.Elem(), depth+1)
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		fill(v.Index(0), depth+1)
+	case reflect.Map:
+		k, e := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
+		fill(k, depth+1)
+		fill(e, depth+1)
+		v.Set(reflect.MakeMap(v.Type()))
+		v.SetMapIndex(k, e)
+	case reflect.Interface:
+		v.Set(reflect.ValueOf("x"))
+	case reflect.String:
+		v.SetString("x")
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		v.SetInt(1)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		v.SetUint(1)
+	case reflect.Float32, reflect.Float64:
+		v.SetFloat(1)
 	}
 }
