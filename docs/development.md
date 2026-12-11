@@ -95,7 +95,10 @@ on it. It changes with the CLI, so `go test ./...` holds it to this commit:
   `--help`, which fails on a flag the command lacks, and against the
   command's Usage line, for the command it names and how many arguments it
   takes. Global flags may come first (also before `schema`), and a line
-  ending in `\` goes on to the next. A command named in a sentence without
+  ending in `\` goes on to the next. A `schema` query runs even with a
+  global flag whose value is a placeholder (`--workspace WORKSPACE`): that
+  flag is left out of the run; a placeholder in the query itself
+  (`meshy schema COMMAND`), or `--help`, leaves only the `--help` check. A command named in a sentence without
   arguments is a mention: only its name and flags are checked; a command in
   a shell code block is always checked whole. Write a value the reader fills in as an
   UPPER_CASE word (`TASK_ID`), so the check knows it is one.
@@ -103,7 +106,8 @@ on it. It changes with the CLI, so `go test ./...` holds it to this commit:
   both ways: the table of fields in `references/output.md` against the keys
   of the JSON the envelope, its `error`, `error.recovery` and the items of
   `warnings` encode to, and the tables of `output.md` and
-  `troubleshooting.md` against every `Code` constant and the exit code
+  `troubleshooting.md` against every constant of type `Code` (found by
+  type-checking the package, however it is declared) and the exit code
   `ExitCode` gives it (a `troubleshooting.md` row gives its codes' exit codes
   in order, or one they share). A code without an exit code in `exitCodes`
   fails too. Adding, removing or renaming one fails there until the skill

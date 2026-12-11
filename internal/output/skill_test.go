@@ -3,8 +3,11 @@ package output
 import (
 	"encoding/json"
 	"go/ast"
+	"go/constant"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"maps"
 	"os"
 	"path/filepath"
@@ -39,46 +42,45 @@ var (
 	exitList   = regexp.MustCompile(`\(([0-9, ]+)\)`)
 )
 
-// codes are every error code this package declares (a constant of type
-// Code), with the exit code ExitCode gives it. A declared code missing
-// from exitCodes fails: ExitCode would give it 1 unseen.
+// codes are every error code this package declares: each package-level
+// constant whose type is Code, however it is written, found by type-checking
+// the package's own files. Each comes with the exit code ExitCode gives it;
+// one missing from exitCodes fails, since ExitCode would give it 1 unseen.
 func codes(t *testing.T) map[Code]int {
 	t.Helper()
 	paths, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := map[Code]int{}
+	fset := token.NewFileSet()
+	var files []*ast.File
 	for _, path := range paths {
 		if strings.HasSuffix(path, "_test.go") {
 			continue
 		}
-		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		f, err := parser.ParseFile(fset, path, nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			spec, ok := n.(*ast.ValueSpec)
-			if !ok {
-				return true
-			}
-			if typ, ok := spec.Type.(*ast.Ident); !ok || typ.Name != "Code" {
-				return true
-			}
-			for _, v := range spec.Values {
-				lit, ok := v.(*ast.BasicLit)
-				if !ok || lit.Kind != token.STRING {
-					t.Fatalf("a Code constant that is not a string literal: %v", v)
-				}
-				s, _ := strconv.Unquote(lit.Value)
-				c := Code(s)
-				if _, ok := exitCodes[c]; !ok {
-					t.Errorf("error code %s has no entry in exitCodes", c)
-				}
-				m[c] = ExitCode(c)
-			}
-			return true
-		})
+		files = append(files, f)
+	}
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	pkg, err := conf.Check("output", fset, files, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := pkg.Scope().Lookup("Code").Type()
+	m := map[Code]int{}
+	for _, name := range pkg.Scope().Names() {
+		k, ok := pkg.Scope().Lookup(name).(*types.Const)
+		if !ok || !types.Identical(k.Type(), code) {
+			continue
+		}
+		c := Code(constant.StringVal(k.Val()))
+		if _, ok := exitCodes[c]; !ok {
+			t.Errorf("error code %s (%s) has no entry in exitCodes", c, name)
+		}
+		m[c] = ExitCode(c)
 	}
 	if len(m) < len(exitCodes) {
 		t.Fatalf("found %d Code constants for %d exitCodes entries; the scan is broken", len(m), len(exitCodes))

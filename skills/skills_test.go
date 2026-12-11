@@ -441,20 +441,40 @@ func checkCommand(t *testing.T, bin string, env []string, global flagArity, ex e
 	// The words up to the command's own flags; the global flags can come
 	// first.
 	words := commandWords(args, global)
-	placeholder := slices.ContainsFunc(args, isPlaceholder)
-	runAsIs := !placeholder && len(words) > 0 && (words[0] == "schema" || slices.Contains(args, "--dry-run"))
+	// After "--" every word is an argument, never a flag.
+	opts, rest := args, []string(nil)
+	if i := slices.Index(args, "--"); i >= 0 {
+		opts, rest = args[:i], args[i:]
+	}
+	asksHelp := slices.Contains(opts, "--help") || slices.Contains(opts, "-h")
+	// A schema query runs as written. A global flag whose value is a
+	// placeholder (--workspace WORKSPACE) does not change what schema
+	// prints, so it is left out; a placeholder in the query itself
+	// (meshy schema COMMAND) leaves only the --help check below.
+	query := args
+	if len(words) > 0 && words[0] == "schema" {
+		query = append(withoutPlaceholderGlobals(opts, global), rest...)
+		// After "--" a word is part of the query, and no command's name
+		// starts with "-".
+		if len(rest) > 0 && slices.ContainsFunc(rest[1:], func(w string) bool { return strings.HasPrefix(w, "-") }) {
+			t.Errorf("%s\nafter --, schema reads %q as part of the command it looks up", ex.text, rest[1:])
+			return
+		}
+	}
+	runAsIs := !asksHelp && !slices.ContainsFunc(query, isPlaceholder) && len(words) > 0 &&
+		(words[0] == "schema" || slices.Contains(args, "--dry-run"))
 	if runAsIs {
-		stdout, stderr, code := run(t, bin, env, args)
+		stdout, stderr, code := run(t, bin, env, query)
 		var e struct {
 			OK *bool `json:"ok"`
 		}
 		if code != 0 || json.Unmarshal(stdout, &e) != nil || e.OK == nil || !*e.OK {
-			t.Errorf("%s\n`meshy %s` exited %d\nstdout: %s\nstderr: %s", ex.text, strings.Join(args, " "), code, clip(stdout), clip(stderr))
+			t.Errorf("%s\n`meshy %s` exited %d\nstdout: %s\nstderr: %s", ex.text, strings.Join(query, " "), code, clip(stdout), clip(stderr))
 		}
 		return
 	}
 	// --help fails on a flag the command does not have, wherever it is.
-	stdout, stderr, code := run(t, bin, env, append(slices.Clone(args), "--help"))
+	stdout, stderr, code := run(t, bin, env, slices.Concat(opts, []string{"--help"}, rest))
 	if code != 0 {
 		t.Errorf("%s\n`meshy %s --help` exited %d: %s", ex.text, strings.Join(args, " "), code, clip(stderr))
 		return
@@ -484,7 +504,7 @@ func checkCommand(t *testing.T, bin string, env []string, global flagArity, ex e
 	// A command named in a sentence with no arguments (`meshy tasks
 	// delete`), or asked for its help, is a mention, not a command line to
 	// check. A shell code block holds command lines only.
-	mention := ex.prose && len(positional) == 0 || slices.Contains(args, "--help") || slices.Contains(args, "-h")
+	mention := ex.prose && len(positional) == 0 || asksHelp
 	if !mention && (len(positional) < lo || (hi >= 0 && len(positional) > hi)) {
 		t.Errorf("%s\n`meshy %s` takes %s, got %d: %q", ex.text, strings.Join(path, " "), usage, len(positional), positional)
 	}
@@ -549,6 +569,29 @@ func commandWords(args []string, global flagArity) []string {
 		if takes && !hasValue {
 			i++
 		}
+	}
+	return out
+}
+
+// withoutPlaceholderGlobals drops from args the global flags whose value is
+// a placeholder, with that value.
+func withoutPlaceholderGlobals(args []string, global flagArity) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, value, hasValue := strings.Cut(a, "=")
+		if takes, known := global[name]; known && takes && strings.HasPrefix(a, "-") {
+			if !hasValue && i+1 < len(args) {
+				value = args[i+1]
+			}
+			if isPlaceholder(value) {
+				if !hasValue {
+					i++
+				}
+				continue
+			}
+		}
+		out = append(out, a)
 	}
 	return out
 }
