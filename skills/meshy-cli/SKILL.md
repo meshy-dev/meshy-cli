@@ -57,7 +57,8 @@ Add `--format json` to every command. stdout then carries exactly one `meshy.cli
 mean the command did what it was asked (a save from a task that has not succeeded is the
 exception: see *Wait for tasks*); otherwise `error.code` names the class of failure,
 `error.recovery` says what to do next (with a `command` to run when there is one; a sign-in,
-`action: "login"`, only as [Auth](references/auth.md), section 1 says), and `result`
+`action: "login"`, only as [Auth](references/auth.md) says: section 1 for a stored login, section 2
+for an `auth login` whose code expired or was denied), and `result`
 still carries what must not be lost, such as the id of a task already created. Keep task ids,
 operation ids and saved paths from every envelope. [Output](references/output.md) has the
 fields and the exit codes.

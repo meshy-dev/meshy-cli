@@ -116,7 +116,7 @@ command; read it rather than guessing a field.
   `choose_path`, `use_api_key`, …), `automatic` (whether the CLI already did it) and, when there
   is one, `command`, to run as it is. It can be `null`. A `retry` after a write is no exception
   to the rule under `retryable`, and a `login` runs only as [auth.md](auth.md) says (section 1
-  for a stored login).
+  for a stored login, section 2 for a sign-in code that expired or was denied).
 - `hint` says the same for a person, and is what to follow when `recovery` is `null`.
 
 [troubleshooting.md](troubleshooting.md) has what to do for each code.
@@ -146,7 +146,7 @@ built-in ones, and `meshy catalog status --format json` says which one a run use
 | 5 | `not_found` | `404`: no such task for this account on this site, or no such route |
 | 6 | `rate_limit` | `429` |
 | 7 | `network` | the request or a download failed on the network |
-| 8 | `timed_out` | the wait or stream ran out of time, or `download` found the task not finished; the task keeps running |
+| 8 | `timed_out` | the wait or stream ran out of time, or `download` found the task not finished; the task keeps running. On `auth login`: the sign-in code expired |
 | 9 | `credit` | the account cannot pay for this (`402`) |
 | 10 | `submission_unknown` | a create was sent, but whether it created a task is unknown |
 | 11 | `local_io` | a local file problem: a refused overwrite, a path outside `--workspace`, the journal |

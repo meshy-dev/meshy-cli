@@ -115,10 +115,9 @@ Failure branches — each is a different recovery, so read the error rather than
 
 - **Browser never opened / user is on another device**: the URL and code in the stderr lines are
   all they need; they can open it anywhere they are signed in to Meshy.
-- **Code expired or was denied** (exit 3 after polling, `error.code: "auth"`, with
-  `error.details.oauth_error` naming the reason, such as `access_denied` or `expired_token`):
-  run the *same* login command again for a fresh code. Never re-run a paid create because a
-  login timed out.
+- **Code expired or was denied** (`error.details.oauth_error` names it: `expired_token` is exit
+  8, `timed_out`; `access_denied` is exit 3, `auth`): run the *same* login command again, with
+  its profile, site and other flags, for a fresh code. Never re-run a paid create for a login.
 - **Network blocked by a sandbox** (exit 7 within a second, `error.code: "network"`, a message
   about reading the OAuth metadata, before any URL or code appears): the shell cannot reach
   Meshy, so no login can finish there. Run the *same* command again with network access or
