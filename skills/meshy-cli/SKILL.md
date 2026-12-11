@@ -40,7 +40,10 @@ each reference the same way: `meshy skills read meshy-cli/references/setup.md`.
    `meshy auth status --format json`, then the free `meshy balance get --format json`. Exit 0
    means it works: no new login. A login stored in a profile (`source: "file"`) fixes the job's
    identity: pass its `result.profile` as `--profile` on every later signed-in command
-   ([Auth](references/auth.md), section 3). With no credential at all, run `meshy auth login --format json`,
+   ([Auth](references/auth.md), section 3). A stored login the site stopped accepting, or one this
+   shell cannot read, is not a missing one: never start a first login for it ([Auth](references/auth.md),
+   section 1). With no credential stored at all (`auth status` exits 3 with `result.profiles`
+   `[]`; a failure without that list is not one), run `meshy auth login --format json`,
    show the user the link and code it prints on stderr as soon as they appear, word for word,
    and keep waiting on that same command until it exits ([Auth](references/auth.md)).
 3. **Where files go.** Settle the output directory from the user's words before anything is
@@ -53,7 +56,9 @@ Add `--format json` to every command. stdout then carries exactly one `meshy.cli
 `ok`, `result`, `error`, `warnings`. Progress and messages go to stderr. `ok: true` and exit 0
 mean the command did what it was asked (a save from a task that has not succeeded is the
 exception: see *Wait for tasks*); otherwise `error.code` names the class of failure,
-`error.recovery` says what to do next (with a `command` to run when there is one), and `result`
+`error.recovery` says what to do next (with a `command` to run when there is one; a sign-in,
+`action: "login"`, only as [Auth](references/auth.md) says: section 1 for a stored login, section 2
+for an `auth login` whose code expired or was denied), and `result`
 still carries what must not be lost, such as the id of a task already created. Keep task ids,
 operation ids and saved paths from every envelope. [Output](references/output.md) has the
 fields and the exit codes.

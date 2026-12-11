@@ -4,10 +4,13 @@ Every command uses `--format json` and prints one `meshy.cli/v2` envelope
 ([output.md](output.md)). Read the exit code and the envelope's `error`, `result` and
 `warnings`; keep any task id, operation id, saved files and recovery command even when `ok` is
 false. Follow `error.recovery` when it is there (its `command` as it is), otherwise
-`error.hint`, with one exception: a write. A `retry` recovery or `retryable: true` on a create,
+`error.hint`, with two exceptions. A write: a `retry` recovery or `retryable: true` on a create,
 or on a `meshy api` request other than `GET`, says the error may go away, not that the write did
 not happen: find out whether it took effect first (*Unknown submission* below) and send it again
-only as that section says.
+only as that section says. A sign-in (`error.recovery.action: "login"`): being named does not
+make it the next step. [auth.md](auth.md) decides: section 1 for a stored login (the reason the
+message gives, the user's agreement, the job's profile and site), section 2 for a sign-in code
+that expired or was denied.
 
 Contents: runner problems · sign-in and connectivity · what to do for each error code · unknown
 submission, failure and timeout · deleting a task · local files.
@@ -46,11 +49,33 @@ answer, with the same `--api-key-file` or `--profile` the job uses.
   (`kind: "oauth"`, `source: "file"`, or `needs_login`) is signed in again into the same profile
   on its own site, as [auth.md](auth.md), section 1 says; a refused API key, from any source, is
   reported to the user, not replaced by a login. Do not delete profiles.
+- **Stored login cannot be read** (exit 3, `auth`, from `auth status` or any signed-in command,
+  with an `error.message` starting `The stored login cannot be read`; `auth status` still lists
+  the profile in `result.profiles`, with no `kind` and no `needs_login`): neither a refusal nor a
+  missing login. The key that opens it ([auth.md](auth.md), section 3) cannot be used here, and
+  the site was never asked. Start no login, and do not delete profiles; the rest of the message
+  gives the reason:
+  - `the … key could not be read (…)` for any reason but `is corrupt` (a locked OS keychain,
+    `permission denied` on the key file, a sandbox or SSH session that cannot reach the OS
+    store): access to the key failed. Ask the user to restore it, or run the same command again
+    outside the sandbox, then repeat the free check. A new login is no way out: while a key file
+    cannot be read, the CLI cannot save one either (exit 11, `local_io`, after the user approved).
+  - `the file key could not be read (… is corrupt)` or `its file key is unusable`: the key file
+    itself is broken, and the CLI seals every new login with it, so none can be saved. Tell the
+    user, and start no login until they repair or replace it.
+  - Any other reason (an OS store key that is corrupt or unusable, a key that `is gone`, a value
+    that `does not match`, a sealed value of unknown format): the key no longer opens this login,
+    and a new one can still be saved. Tell the user, and sign in again only when they agree, as
+    for a refused login ([auth.md](auth.md), section 1), with the job's `--profile` or else
+    `result.active_profile`; never with a plain `meshy auth login`, which writes `default` and
+    makes it active.
 - **Refresh failure**: a still-valid access token may keep working; an expired one cannot.
   Exit 3 whose message says the refresh needs to write the credentials file means a sandbox, not
   a refused login: run the command outside it.
-- **Sign-in code expired or denied**: run the same `auth login` again for a fresh code, and show
-  the new URL and code. Nothing paid is retried because a sign-in timed out.
+- **Sign-in code expired or denied** (on `auth login`: exit 8, `timed_out`, with
+  `error.details.oauth_error: "expired_token"`, or exit 3, `auth`, such as `access_denied`): run
+  the same `auth login` again for a fresh code, and show the new URL and code. Nothing paid is
+  retried because a sign-in timed out.
 - **Works in another terminal**: compare `auth status`'s `source`, `active_profile`, the OS user,
   and the configuration and API variables. An environment key overrides a stored login.
 - **`use_api_key`** in `error.recovery.action`: on `auth login`, this API host offers no device
@@ -76,7 +101,7 @@ answer, with the same `--api-key-file` or `--profile` the job uses.
 | `not_found` (5) | `task_not_found`: check the task id, the account and the site (a task older than Meshy's 3-day retention is gone). `route_not_found`: the API has no such route here; report it, since a retry does not change it. |
 | `rate_limit` (6) | Back off for reads; respect `Retry-After`. A create refused with `pending_task_limit_reached` or `concurrent_task_limit_reached` made no task: too many of the account's tasks are queued or running, so wait for one to finish, then submit once. |
 | `network` (7) | Retry reads once the network is back; check `result.submission` before doing anything about a create. |
-| `timed_out` (8) | Wait again on the same task: `error.recovery.command` is the wait to run. After `make -o`, a create with `--wait -o` or `tasks wait -o`, that wait also saves the files; never run the `make` or the create again to get them, which is a new paid task. After a `download` of a task still running, it only waits: once the task has SUCCEEDED, run the same `download` again (same `--asset`, `-o` and identity), as `error.hint` says. |
+| `timed_out` (8) | On `auth login`, the sign-in code expired: run the same login again ([auth.md](auth.md), section 2). Otherwise wait again on the same task: `error.recovery.command` is the wait to run. After `make -o`, a create with `--wait -o` or `tasks wait -o`, that wait also saves the files; never run the `make` or the create again to get them, which is a new paid task. After a `download` of a task still running, it only waits: once the task has SUCCEEDED, run the same `download` again (same `--asset`, `-o` and identity), as `error.hint` says. |
 | `credit` (9) | `error.details.code` names the cause: `insufficient_credits`, `credit_limit_reached` (a member, workspace or key limit) or `plan_upgrade_required` (the plan does not allow this request; credits do not lift it, even when `error.recovery` suggests checking the balance, so do not suggest a top-up; plans are at <https://www.meshy.ai/pricing>). Report the cause and do not send the same request again. |
 | `submission_unknown` (10) | Reconcile first (below); never send the create again on your own. |
 | `local_io` (11) | Fix the path or permissions, or choose another path when the target holds files that are not that task's own; then run the same `-o` or `download` again. |

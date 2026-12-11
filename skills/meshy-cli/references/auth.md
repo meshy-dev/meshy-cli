@@ -23,37 +23,40 @@ call, so it says whether a credential exists, not whether the site still accepts
   absent). Confirm it with the free balance call below.
 - exit 3, `ok: false`, `error.code: "auth"`, `result.authenticated: false`: no usable credential.
   With `result.needs_login` the site stopped accepting that stored login: sign the same profile
-  in again, as the first bullet below says. Without it, log in (section 2).
+  in again, as the first bullet below says. Without it, an empty `result.profiles` (`[]`) means
+  nothing is stored: log in (section 2). A stored login this shell cannot read: see below.
 
 ```bash
 meshy balance get --format json
 ```
 
-Exit 0 means the session works: continue with this account. **No new login.** Exit 3
-(`error.code: "auth"`) means the site refused the credential; `auth status` says which kind:
+Exit 0 means the session works: continue with this account. **No new login.** An exit 3 whose
+`error.message` starts `The stored login cannot be read`, from any command, is no refusal: start no
+login; follow its reason ([troubleshooting.md](troubleshooting.md), *Sign-in and connectivity*).
+Any other exit 3 means the site refused the credential; `auth status` says which kind:
 
 - Not a refusal: a stored login due for a refresh, in a shell that cannot write the credentials
   file (a sandbox), also exits 3, with an `error.message` saying the refresh needs to write the
   credentials file and no `error.recovery`; `auth status` still shows the login. It is fine as
   it is: run the same command again outside the sandbox, asking the user to allow that if the
   host requires approval, and start no login.
-- `kind: "oauth"` from `source: "file"`, or `needs_login`: the stored login expired or was
-  revoked. When `balance get` or `auth status` names a login in `error.recovery.command`, run
-  that command, adding `--format json`: the CLI writes one only when it keeps the profile and its
-  site. Otherwise do not sign in from here, since a login the CLI did not write can land in
-  another profile or on the other site (a plain `auth login` writes `default`, for the active
-  profile's site). Stop before any paid step and ask the user to sign that profile in again in
-  their own terminal, on the job's own API base and credentials settings, as `error.hint` says.
-  On a production site that is `meshy auth login --profile PROFILE --region global` (or
-  `--region cn`); on any other API base it is `meshy auth login --profile PROFILE --base-url-v2
-  BASE` with the job's base, and the job's `MESHY_CONFIG_DIR` or `MESHY_CREDENTIALS_PATH`
-  unchanged, so the login lands in the store the job reads. PROFILE is the job's own
-  `--profile`, or without one `result.needs_login.profile` of the refused `auth status` (a
-  refused status carries no `result.profile` or `result.base_url`); the site is the one the job
-  has used so far (section 3). When you cannot tell which profile or site that is, say so and let
-  the user name it, still before any paid step. When they say it is done, run `auth status`
-  and the free `balance get` with the job's own flags; a bound job checks the account and site
-  as section 3, *After a new sign-in*, says before any paid step.
+- `kind: "oauth"` from `source: "file"`, or `needs_login`: the stored login expired or was revoked.
+  When `balance get` or `auth status` names a login in `error.recovery.command` whose `--region` is
+  the job's site, run that command, adding `--format json`: the CLI writes one only for the profile
+  and the region the login was stored for, and a `MESHY_REGION` or `--region` the job sets can point
+  elsewhere. Otherwise do not sign in from here: a login the CLI did not write can land in another
+  profile or site (a plain `auth login` writes `default`, for the active profile's site). Stop
+  before any paid step and ask the user to sign that profile in again in their own terminal, on the
+  job's own API base and credentials settings, as `error.hint` says. On a production site that is
+  `meshy auth login --profile PROFILE --region global` (or `--region cn`); on any other API base it
+  is `meshy auth login --profile PROFILE --base-url-v2 BASE` with the job's base, and the job's
+  `MESHY_CONFIG_DIR` or `MESHY_CREDENTIALS_PATH` unchanged, so the login lands in the store the job
+  reads. PROFILE is the job's own `--profile`, or without one `result.needs_login.profile` of the
+  refused `auth status` (a refused status carries no `result.profile` or `result.base_url`); the
+  site is the one the job has used so far (section 3). When you cannot tell which profile or site
+  that is, say so and let the user name it, still before any paid step. When they say it is done,
+  run `auth status` and the free `balance get` with the job's own flags; a bound job checks the
+  account and site as section 3, *After a new sign-in*, says before any paid step.
 - `kind: "api_key"`, from any source (`env`, `env-file` or a key stored in a profile): the key
   itself was refused. Tell the user; a login would not replace an environment key (section 4),
   and would make another profile active, possibly for another account.
@@ -75,8 +78,9 @@ The CLI signs in with a device code. It writes the instruction to **stderr**, th
 the user approves or the code expires (about 10 minutes):
 
 ```text
-To sign in, open https://www.meshy.ai/device and enter the code WXYZ-1234
-  (or open https://www.meshy.ai/device?user_code=WXYZ-1234)
+To sign in, open https://www.meshy.ai/oauth/device and enter the code WXYZ-1234
+  (or open https://www.meshy.ai/oauth/device?user_code=WXYZ-1234)
+Waiting for the approval (the code expires in 10m0s)...
 ```
 
 Read that instruction as soon as it appears (ignore preceding npm notices) and show the URL
@@ -110,10 +114,9 @@ Failure branches — each is a different recovery, so read the error rather than
 
 - **Browser never opened / user is on another device**: the URL and code in the stderr lines are
   all they need; they can open it anywhere they are signed in to Meshy.
-- **Code expired or was denied** (exit 3 after polling, `error.code: "auth"`, with
-  `error.details.oauth_error` naming the reason, such as `access_denied` or `expired_token`):
-  run the *same* login command again for a fresh code. Never re-run a paid create because a
-  login timed out.
+- **Code expired or was denied** (`error.details.oauth_error` names it: `expired_token` is exit
+  8, `timed_out`; `access_denied` is exit 3, `auth`): run the *same* login command again, with
+  its profile, site and other flags, for a fresh code. Never re-run a paid create for a login.
 - **Network blocked by a sandbox** (exit 7 within a second, `error.code: "network"`, a message
   about reading the OAuth metadata, before any URL or code appears): the shell cannot reach
   Meshy, so no login can finish there. Run the *same* command again with network access or
@@ -264,15 +267,17 @@ the plugin's sign-in is the credential there. That tool's CLI reads the sign-in 
 stored, not the plugin's session, so through the tool `--profile NAME` still picks another
 profile the user stored.
 
-Local work needs no sign-in: do it even when `auth status` reports none. For cloud work a
-missing or refused sign-in goes to the plugin, whatever `source` `auth status` reports (the
-tool's CLI reads the sign-in the plugin stored, so it can say `file`): the sign-in branches of
-sections 1 and 2 and of [troubleshooting.md](troubleshooting.md), and an
-`error.recovery.command` that signs in, do not apply there. The exception is a refused API key
-(`kind: "api_key"`): tell the user, as section 1 says, and start no sign-in, which would replace
-the stored key. Otherwise call the `meshy_sign_in` tool (`region: "cn"` for the China site),
-show the user its link and code, and retry once they say they approved; or ask them to sign in
-from Settings → Meshy. Then run `auth status` and `balance get` again:
+Local work needs no sign-in: do it even when `auth status` reports none. For cloud work a missing or
+refused sign-in goes to the plugin, whatever `source` `auth status` reports (the tool's CLI reads
+the sign-in the plugin stored, so it can say `file`): the sign-in branches of sections 1 and 2 and
+of [troubleshooting.md](troubleshooting.md), and an `error.recovery.command` that signs in, do not
+apply there. The exception is a refused API key (`kind: "api_key"`): tell the user, as section 1
+says, and start no sign-in, which would replace the stored key. So is a stored login this shell
+cannot read (section 1): follow its reason ([troubleshooting.md](troubleshooting.md)); where that
+allows a sign-in, the user signs that profile in again, not `meshy_sign_in` (it signs in `default`
+only). Otherwise call the `meshy_sign_in` tool (`region: "cn"` for the China site), show the user
+its link and code, and retry once they say they approved; or ask them to sign in from Settings →
+Meshy. Then run `auth status` and `balance get` again:
 
 - The job is not bound to an identity yet (section 3): go on once both succeed.
 - The job is bound: sign in on the job's own site.
