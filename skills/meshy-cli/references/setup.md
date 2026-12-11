@@ -41,8 +41,8 @@ Install at most once: when `meshy --version` still reports 0.x or 1.0.0 afterwar
 instead of installing again. `meshy-cli` and `@meshy-ai/cli` are the same CLI and share the
 `meshy` command: npm refuses the second with `EEXIST`, so do not install both.
 
-Never use `sudo` or change system policy. When npm cannot write its global folder (`EACCES` or
-`EPERM`), use the temporary package instead. It runs the same CLI without installing
+Never use `sudo` or change system policy. When npm cannot write its global folder (`EACCES`,
+`EPERM` or `EROFS`), use the temporary package instead. It runs the same CLI without installing
 anything: put `npm exec --yes --package=meshy-cli@1.1.1 --` in front of the same arguments, and
 the exit code and the JSON on stdout are forwarded unchanged. Commands in these skills are
 written as `meshy …`; for example:
