@@ -384,6 +384,36 @@ store and the API base, and names the AI agent API requests will name (see
 `MESHY_CLI_AGENT`); `--check-api` also reads the API's sign-in metadata and
 the balance (free).
 
+## Agent skills
+
+The CLI carries an agent skill, `meshy-cli`, that teaches an AI agent to run
+it: installing it, signing in, reading the envelope and the exit codes,
+looking commands up, credits, waiting, downloading and recovering. The 3D
+skills in [meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent) build
+on it.
+
+```bash
+npx meshy-cli@latest install            # this CLI, then every skill, for the agents on this machine
+meshy skills install                    # the skills alone
+meshy skills install --cli-skill-only   # the meshy-cli skill alone
+meshy skills list                       # the skills this binary carries
+meshy skills read meshy-cli             # its SKILL.md; meshy-cli/references/auth.md for a reference
+```
+
+`install` and `skills install` put the skills into each agent's skill
+directory in your home directory with the open skills installer (`npx skills`,
+which needs Node.js 22.20 or later): `meshy-cli` from this release's tag on
+GitHub, and the 3D skills from meshy-3d-agent. A repository whose skills are
+installed already is left alone (`npx skills update -g` updates them), and a
+step that fails prints the command that does it by hand, such as
+`npx skills add meshy-dev/meshy-cli -g -y`. `install` first installs this
+version of the CLI with npm, unless it or a later one is installed already;
+it never uses `sudo`. `npm install` itself installs no skill.
+
+`skills list` and `skills read` read the copy in the binary, written for its
+version, and need no network: an agent without the skill installed reads it
+this way.
+
 ## Global flags
 
 | Flag | Purpose |

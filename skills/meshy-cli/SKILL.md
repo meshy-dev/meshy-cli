@@ -25,6 +25,9 @@ decide *what* to run; this skill says *how* the CLI behaves.
 | The JSON envelope, results, errors, warnings and exit codes | [Output](references/output.md) |
 | A command that failed, timed out, or may have created a task anyway | [Troubleshooting](references/troubleshooting.md) |
 
+Reading this through `meshy skills read meshy-cli` rather than from a skills directory? Read
+each reference the same way: `meshy skills read meshy-cli/references/setup.md`.
+
 ## Before the first command
 
 1. **The CLI.** Run `meshy --version` without asking. 1.0.1 or a later 1.x runs as it is.

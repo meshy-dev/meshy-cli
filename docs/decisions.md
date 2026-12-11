@@ -2436,3 +2436,51 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 - Reviewer check: a command added to the skill passes the command check
   without a credential or the network; a change to what the CLI prints says
   so in the skill in the same pull request.
+
+## D-110 `meshy skills` reads the skills the binary carries; `install` sets up the CLI and the skills
+
+- `skills/embed.go` embeds `skills/meshy-cli`, and a test fails when a
+  directory of `skills/` with a `SKILL.md` is left out. `meshy skills list`
+  (each skill's name, description and files, and the CLI's version) and
+  `meshy skills read <skill>[/<path>]` read that copy: it matches the
+  binary's version and needs neither a skills directory nor the network, so
+  an agent that has only the 3D skills, or a host that cannot reach GitHub,
+  can still read it. `read` prints the file itself in `pretty` and
+  `result.content` otherwise; a skill or file the binary does not carry is a
+  `usage` error.
+- `meshy skills install` runs the open skills installer,
+  `npx --yes skills@1 add <source> -g -y`, for the meshy-cli skill and for
+  the skills of meshy-dev/meshy-3d-agent (`--cli-skill-only` leaves those
+  out). Global scope with `-y`: the installer picks the agent it runs in,
+  else the agents it detects. Its major version is pinned, since its command
+  line is what this depends on. A release installs meshy-cli from its own
+  tag (`https://github.com/meshy-dev/meshy-cli/tree/v<version>/skills/meshy-cli`),
+  so the installed copy is the one the binary carries; a development build
+  (`0.0.0-dev`) takes the default branch, and so does meshy-3d-agent, whose
+  releases are not tied to the CLI's.
+- A repository whose skills `npx skills ls -g --json` lists already is left
+  alone (`already_installed`; `npx skills update -g` updates it). When that
+  list cannot be read, every source is installed, with an
+  `installed_skills_unknown` warning.
+- As with `slicer open`'s launcher, a failed installer is `local_io` (exit
+  11), with `recovery.action: run_hint` and the command that does it by hand
+  in `recovery.command` and the hint; no `npx` on PATH is `not_found` (exit
+  5). The result keeps each source's status. The installers' own output goes
+  to stderr, so stdout stays the envelope.
+- `meshy install` is the setup the npm package offers as
+  `npx meshy-cli@latest install`: the launcher passes `install` to the
+  binary like any argument. First the CLI: when the launcher started the
+  binary (`MESHY_CLI_NPM_PACKAGE`) and it is a release,
+  `npm install -g <package>@<this version>`, unless `npm ls -g` shows
+  meshy-cli or @meshy-ai/cli at this version or a later one. When the other
+  package is installed at an older version, that one is upgraded: both
+  install the `meshy` command, and npm refuses the second. No `sudo`, no
+  npm setting. Then the skills, as `skills install`. A failed step does not
+  stop the other; the run then fails `local_io`, with the CLI's command as
+  the recovery and every failed step's command in the hint.
+- Not run from npm's `postinstall`: an install script runs on every install,
+  CI included, and would write to agents' directories nobody asked for.
+- Reviewer check: a new skill directory goes into the embed line; a change
+  to the installer's command line comes with a change of its pinned major
+  version.
+

@@ -1,0 +1,578 @@
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	osexec "os/exec"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"go.yaml.in/yaml/v3"
+
+	"github.com/meshy-dev/meshy-cli/internal/output"
+	"github.com/meshy-dev/meshy-cli/internal/version"
+	"github.com/meshy-dev/meshy-cli/skills"
+)
+
+// The agent skills (D-110). The binary carries the skills of this
+// repository (skills.FS), so `skills list` and `skills read` work wherever
+// the binary runs and always match its version. `skills install` and
+// `install` put skills into the agents' own skill directories with the open
+// skills installer, run through npx.
+
+// skillsInstaller is the installer's npm package, pinned to its major
+// version: its command line is what these commands depend on.
+const skillsInstaller = "skills@1"
+
+// cliSkillRepo and skillRepos: the repositories whose skills are installed,
+// with the skills each holds. A repository whose skills are all installed
+// already is left alone.
+const cliSkillRepo = "meshy-dev/meshy-cli"
+
+var skillRepos = []skillRepo{
+	{repo: cliSkillRepo, skills: []string{"meshy-cli"}},
+	{repo: "meshy-dev/meshy-3d-agent", skills: []string{"meshy-3d-generation", "meshy-3d-printing"}},
+}
+
+type skillRepo struct {
+	repo   string
+	skills []string
+}
+
+// lookPath and runTool find and run the programs the install commands use
+// (npx, npm); tests replace them. runTool returns the program's exit code,
+// and an error only when it could not be run or was stopped.
+var (
+	lookPath = osexec.LookPath
+	runTool  = func(ctx context.Context, name string, args []string, stdout, stderr io.Writer) (int, error) {
+		c := osexec.CommandContext(ctx, name, args...)
+		c.Stdout, c.Stderr = stdout, stderr
+		err := c.Run()
+		if exit, ok := errors.AsType[*osexec.ExitError](err); ok && ctx.Err() == nil {
+			return exit.ExitCode(), nil
+		}
+		if err != nil {
+			return -1, err
+		}
+		return 0, nil
+	}
+)
+
+func newSkillsCommand() *cobra.Command {
+	c := &cobra.Command{
+		Use:   "skills",
+		Short: "The agent skills this CLI carries: list, read, install",
+		Long: "Agent skills teach an AI agent to use Meshy: meshy-cli how to run this CLI, and the\n" +
+			"3D skills in meshy-dev/meshy-3d-agent how to make models and prints with it. This\n" +
+			"binary carries the meshy-cli skill as written for its own version: list and read it\n" +
+			"here, with no skills directory needed. install puts the skills into your agents'\n" +
+			"skill directories.",
+	}
+	c.AddCommand(newSkillsListCommand(), newSkillsReadCommand(), newSkillsInstallCommand())
+	return c
+}
+
+type skillInfo struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Files       []string `json:"files"`
+}
+
+type skillsListResult struct {
+	// Version is the CLI's, which the skills were written for.
+	Version string      `json:"version"`
+	Skills  []skillInfo `json:"skills"`
+}
+
+func newSkillsListCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:     "list",
+		Short:   "List the skills this CLI carries, with their files",
+		Example: "  meshy skills list",
+		Args:    cobra.NoArgs,
+		RunE: RunE(func(context.Context, *Invocation, []string) (any, []output.Warning, error) {
+			list, err := embeddedSkills()
+			if err != nil {
+				return nil, nil, err
+			}
+			return skillsListResult{Version: version.Version, Skills: list}, nil, nil
+		}),
+	}
+}
+
+// embeddedSkills lists the skills the binary carries, by name.
+func embeddedSkills() ([]skillInfo, error) {
+	dirs, err := fs.ReadDir(skills.FS, ".")
+	if err != nil {
+		return nil, err
+	}
+	var out []skillInfo
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		info := skillInfo{Name: d.Name(), Files: []string{}}
+		err := fs.WalkDir(skills.FS, d.Name(), func(p string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				return err
+			}
+			info.Files = append(info.Files, strings.TrimPrefix(p, d.Name()+"/"))
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		text, err := fs.ReadFile(skills.FS, d.Name()+"/SKILL.md")
+		if err != nil {
+			return nil, err
+		}
+		info.Description = skillDescription(text)
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// skillDescription is the description in a SKILL.md's frontmatter.
+func skillDescription(text []byte) string {
+	rest, ok := bytes.CutPrefix(text, []byte("---\n"))
+	front, _, ok2 := bytes.Cut(rest, []byte("\n---\n"))
+	if !ok || !ok2 {
+		return ""
+	}
+	var meta struct {
+		Description string `yaml:"description"`
+	}
+	_ = yaml.Unmarshal(front, &meta)
+	return meta.Description
+}
+
+type skillReadResult struct {
+	Skill   string `json:"skill"`
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+func newSkillsReadCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "read <skill>[/<path>]",
+		Short: "Print one file of a skill this CLI carries (its SKILL.md by default)",
+		Long: "Print a skill's SKILL.md, or another of its files, as this binary carries it. A link\n" +
+			"in a skill, such as references/auth.md, is read as <skill>/references/auth.md. On a\n" +
+			"terminal the file is printed as it is; otherwise the envelope's result.content holds it.",
+		Example: "  meshy skills read meshy-cli\n  meshy skills read meshy-cli/references/auth.md",
+		Args:    cobra.ExactArgs(1),
+		RunE: RunE(func(_ context.Context, inv *Invocation, args []string) (any, []output.Warning, error) {
+			name, file, _ := strings.Cut(strings.Trim(args[0], "/"), "/")
+			if file == "" {
+				file = "SKILL.md"
+			}
+			list, err := embeddedSkills()
+			if err != nil {
+				return nil, nil, err
+			}
+			i := slices.IndexFunc(list, func(s skillInfo) bool { return s.Name == name })
+			if i < 0 {
+				return nil, nil, output.Errorf(output.CodeUsage, "no skill %q in this CLI; it carries: %s", name, strings.Join(skillNames(list), ", "))
+			}
+			if !slices.Contains(list[i].Files, path.Clean(file)) {
+				return nil, nil, output.Errorf(output.CodeUsage, "skill %s has no file %q; its files: %s", name, file, strings.Join(list[i].Files, ", "))
+			}
+			file = path.Clean(file)
+			content, err := fs.ReadFile(skills.FS, name+"/"+file)
+			if err != nil {
+				return nil, nil, err
+			}
+			if inv.Format == output.Pretty {
+				// A person reads the file itself, not a view of the envelope.
+				inv.emitted = true
+				_, err := inv.Stdout.Write(content)
+				return nil, nil, err
+			}
+			return skillReadResult{Skill: name, Path: file, Content: string(content)}, nil, nil
+		}),
+	}
+}
+
+func skillNames(list []skillInfo) []string {
+	var names []string
+	for _, s := range list {
+		names = append(names, s.Name)
+	}
+	return names
+}
+
+// skillSource is one repository's install: what was passed to the
+// installer and how it went.
+type skillSource struct {
+	// Source is the installer's source argument.
+	Source string   `json:"source"`
+	Skills []string `json:"skills"`
+	// Status is installed, already_installed or failed.
+	Status string `json:"status"`
+	// Command installs the source by hand, as this run tried to.
+	Command  string `json:"command"`
+	ExitCode *int   `json:"exit_code,omitempty"`
+}
+
+type skillsInstallResult struct {
+	// Installer is the command that installs, `npx --yes skills@1`.
+	Installer string        `json:"installer"`
+	Sources   []skillSource `json:"sources"`
+}
+
+func newSkillsInstallCommand() *cobra.Command {
+	var cliOnly bool
+	cmd := &cobra.Command{
+		Use:   "install",
+		Short: "Install the Meshy agent skills into your agents' skill directories",
+		Long: "Install the agent skills with the open skills installer (npx skills, which needs\n" +
+			"Node.js 22.20 or later), for every agent it detects, in your home directory: the\n" +
+			"meshy-cli skill from meshy-dev/meshy-cli, as this release has it, and the 3D skills\n" +
+			"from meshy-dev/meshy-3d-agent (--cli-skill-only leaves those out). A repository\n" +
+			"whose skills are all installed already is left alone; npx skills update -g updates\n" +
+			"them. The installer's output goes to stderr. When an install fails, the result and\n" +
+			"the hint give the command that installs it by hand.",
+		Example: "  meshy skills install\n  meshy skills install --cli-skill-only",
+		Args:    cobra.NoArgs,
+	}
+	cmd.Flags().BoolVar(&cliOnly, "cli-skill-only", false, "install the meshy-cli skill alone, without the 3D skills")
+	cmd.RunE = RunE(func(ctx context.Context, inv *Invocation, _ []string) (any, []output.Warning, error) {
+		res, warnings, err := installSkills(ctx, inv, cliOnly)
+		if err != nil {
+			err.Result = res
+			return nil, warnings, err
+		}
+		return res, warnings, nil
+	})
+	return cmd
+}
+
+// installSkills installs the skill repositories that are not all installed
+// yet. Its error, when one failed, carries the commands to run by hand.
+func installSkills(ctx context.Context, inv *Invocation, cliOnly bool) (*skillsInstallResult, []output.Warning, *output.Error) {
+	repos := skillRepos
+	if cliOnly {
+		repos = repos[:1]
+	}
+	res := &skillsInstallResult{Installer: "npx --yes " + skillsInstaller}
+	for _, r := range repos {
+		args := []string{"--yes", skillsInstaller, "add", skillSourceOf(r.repo), "-g", "-y"}
+		res.Sources = append(res.Sources, skillSource{Source: args[3], Skills: r.skills, Command: "npx " + strings.Join(args, " ")})
+	}
+	npx, err := lookPath("npx")
+	if err != nil {
+		for i := range res.Sources {
+			res.Sources[i].Status = "failed"
+		}
+		return res, nil, &output.Error{
+			Code:     output.CodeNotFound,
+			Message:  "npx is not on PATH: installing skills needs Node.js 22.20 or later, which ships npx",
+			Recovery: &output.Recovery{Action: "run_hint", Command: res.Sources[0].Command},
+			Hint:     "Install Node.js, then run: " + manualCommands(res),
+			Err:      err,
+		}
+	}
+	var warnings []output.Warning
+	installed, lerr := installedSkills(ctx, npx)
+	if ctx.Err() != nil {
+		return res, nil, interrupted("listing the installed skills")
+	}
+	if lerr != nil {
+		warnings = append(warnings, output.Warning{Code: "installed_skills_unknown", Message: "could not list the installed skills (" + lerr.Error() + "); installing every source"})
+	}
+	for i, r := range repos {
+		s := &res.Sources[i]
+		if lerr == nil && !slices.ContainsFunc(r.skills, func(name string) bool { return !slices.Contains(installed, name) }) {
+			s.Status = "already_installed"
+			continue
+		}
+		fmt.Fprintf(inv.Stderr, "Installing %s from %s…\n", strings.Join(r.skills, ", "), s.Source)
+		code, err := runTool(ctx, npx, strings.Fields(strings.TrimPrefix(s.Command, "npx ")), inv.Stderr, inv.Stderr)
+		if ctx.Err() != nil {
+			s.Status = "failed"
+			return res, warnings, interrupted("installing " + s.Source)
+		}
+		if err == nil && code == 0 {
+			s.Status = "installed"
+			continue
+		}
+		s.Status = "failed"
+		if err == nil {
+			s.ExitCode = &code
+		}
+	}
+	if failed := failedSources(res); len(failed) > 0 {
+		return res, warnings, &output.Error{
+			Code:     output.CodeLocalIO,
+			Message:  "the skills installer failed for " + strings.Join(failed, ", "),
+			Recovery: &output.Recovery{Action: "run_hint", Command: firstFailedCommand(res)},
+			Hint:     "Run by hand: " + manualCommands(res),
+		}
+	}
+	return res, warnings, nil
+}
+
+// skillSourceOf is the installer's source for a repository. A release
+// installs the meshy-cli skill from its own tag, so the installed copy is
+// the one this binary carries; a development build installs the default
+// branch.
+func skillSourceOf(repo string) string {
+	if repo == cliSkillRepo && isRelease(version.Version) {
+		return "https://github.com/" + repo + "/tree/v" + version.Version + "/skills/meshy-cli"
+	}
+	return repo
+}
+
+// installedSkills names the skills installed in the home directory, as the
+// installer lists them.
+func installedSkills(ctx context.Context, npx string) ([]string, error) {
+	var out, errOut bytes.Buffer
+	code, err := runTool(ctx, npx, []string{"--yes", skillsInstaller, "ls", "-g", "--json"}, &out, &errOut)
+	if err != nil {
+		return nil, err
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("exit %d: %s", code, strings.TrimSpace(errOut.String()))
+	}
+	var list []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &list); err != nil {
+		return nil, fmt.Errorf("its list is not JSON: %w", err)
+	}
+	var names []string
+	for _, s := range list {
+		names = append(names, s.Name)
+	}
+	return names, nil
+}
+
+func failedSources(res *skillsInstallResult) []string {
+	var out []string
+	for _, s := range res.Sources {
+		if s.Status == "failed" {
+			out = append(out, s.Source)
+		}
+	}
+	return out
+}
+
+func firstFailedCommand(res *skillsInstallResult) string {
+	for _, s := range res.Sources {
+		if s.Status == "failed" {
+			return s.Command
+		}
+	}
+	return ""
+}
+
+// manualCommands joins the commands of the sources that did not install.
+func manualCommands(res *skillsInstallResult) string {
+	var cmds []string
+	for _, s := range res.Sources {
+		if s.Status != "installed" && s.Status != "already_installed" {
+			cmds = append(cmds, s.Command)
+		}
+	}
+	return strings.Join(cmds, " ; ")
+}
+
+func interrupted(what string) *output.Error {
+	return &output.Error{Code: output.CodeInterrupted, Message: "interrupted while " + what}
+}
+
+// releaseVersion is a version npm publishes: 1.1.0, 1.1.0-beta.1.
+var releaseVersion = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$`)
+
+// isRelease reports whether v is a published version, with a tag and npm
+// packages; a plain go build is 0.0.0-dev, which has neither.
+func isRelease(v string) bool {
+	return releaseVersion.MatchString(v) && !strings.HasPrefix(v, "0.0.0")
+}
+
+// cliInstall is the install of the CLI itself.
+type cliInstall struct {
+	// Package is the npm package installed or found: meshy-cli or
+	// @meshy-ai/cli, which install the same command.
+	Package string `json:"package"`
+	Version string `json:"version"`
+	// Status is installed, already_installed, skipped or failed.
+	Status string `json:"status"`
+	// InstalledVersion is the version found installed.
+	InstalledVersion string `json:"installed_version,omitempty"`
+	Reason           string `json:"reason,omitempty"`
+	// Command installs the CLI by hand, as this run tried to.
+	Command  string `json:"command,omitempty"`
+	ExitCode *int   `json:"exit_code,omitempty"`
+}
+
+type installResult struct {
+	CLI    cliInstall           `json:"cli"`
+	Skills *skillsInstallResult `json:"skills"`
+}
+
+// npmPackageEnv is set by the npm package's launcher (npm/meshy.js) to the
+// package that started the binary.
+const npmPackageEnv = "MESHY_CLI_NPM_PACKAGE"
+
+func newInstallCommand() *cobra.Command {
+	var cliOnly bool
+	cmd := &cobra.Command{
+		Use:   "install",
+		Short: "Set up Meshy for your agents: install this CLI with npm, then the agent skills",
+		Long: "The setup to run once, usually as npx meshy-cli@latest install:\n\n" +
+			"  1. Install the CLI globally with npm (npm install -g meshy-cli@<this version>), unless\n" +
+			"     this version or a later one is installed already, as meshy-cli or @meshy-ai/cli.\n" +
+			"     Skipped for a binary npm did not start, such as one from a release archive.\n" +
+			"  2. Install the agent skills, as meshy skills install does (--cli-skill-only for the\n" +
+			"     meshy-cli skill alone).\n\n" +
+			"A step that fails does not stop the other; the result and the hint give the command\n" +
+			"that does it by hand. It never runs with sudo and changes no npm setting.",
+		Example: "  npx meshy-cli@latest install\n  meshy install --cli-skill-only",
+		Args:    cobra.NoArgs,
+	}
+	cmd.Flags().BoolVar(&cliOnly, "cli-skill-only", false, "install the meshy-cli skill alone, without the 3D skills")
+	cmd.RunE = RunE(func(ctx context.Context, inv *Invocation, _ []string) (any, []output.Warning, error) {
+		res := &installResult{CLI: installCLI(ctx, inv)}
+		if ctx.Err() != nil {
+			return nil, nil, &output.Error{Code: output.CodeInterrupted, Message: "interrupted while installing the CLI", Result: res}
+		}
+		skillsRes, warnings, serr := installSkills(ctx, inv, cliOnly)
+		res.Skills = skillsRes
+		switch {
+		case serr != nil && serr.Code == output.CodeInterrupted:
+			serr.Result = res
+			return nil, warnings, serr
+		case res.CLI.Status == "failed":
+			hint := "Run by hand: " + res.CLI.Command
+			if serr != nil {
+				hint += " ; " + manualCommands(res.Skills)
+			}
+			return nil, warnings, &output.Error{
+				Code:     output.CodeLocalIO,
+				Message:  "npm could not install " + res.CLI.Package + "@" + res.CLI.Version,
+				Result:   res,
+				Recovery: &output.Recovery{Action: "run_hint", Command: res.CLI.Command},
+				Hint:     hint + ". Where global installs are refused, npm exec --yes --package=" + res.CLI.Package + "@" + res.CLI.Version + " -- meshy runs the CLI without installing it.",
+			}
+		case serr != nil:
+			serr.Result = res
+			return nil, warnings, serr
+		}
+		return res, warnings, nil
+	})
+	return cmd
+}
+
+// installCLI installs this version of the CLI with npm, when the npm
+// package started this binary and neither package is installed at this
+// version or a later one.
+func installCLI(ctx context.Context, inv *Invocation) cliInstall {
+	pkg := inv.Getenv(npmPackageEnv)
+	r := cliInstall{Package: pkg, Version: version.Version}
+	switch {
+	case pkg == "":
+		r.Status, r.Reason = "skipped", "this binary was not started by the npm package; it is the installed CLI"
+		return r
+	case !isRelease(version.Version):
+		r.Status, r.Reason = "skipped", "a development build, which npm does not publish"
+		return r
+	}
+	npm, err := lookPath("npm")
+	if err != nil {
+		r.Status, r.Reason, r.Command = "failed", "npm is not on PATH", "npm install -g "+pkg+"@"+version.Version
+		return r
+	}
+	globals, _ := npmGlobals(ctx, npm)
+	for _, name := range []string{pkg, otherPackage(pkg)} {
+		have, ok := globals[name]
+		if !ok {
+			continue
+		}
+		// Upgrade the one installed rather than add the other: both
+		// install the meshy command, and npm refuses the second.
+		r.Package, r.InstalledVersion = name, have
+		if !versionBefore(have, version.Version) {
+			r.Status = "already_installed"
+			return r
+		}
+		break
+	}
+	r.Command = "npm install -g " + r.Package + "@" + version.Version
+	fmt.Fprintf(inv.Stderr, "Installing %s@%s with npm…\n", r.Package, version.Version)
+	code, err := runTool(ctx, npm, []string{"install", "-g", r.Package + "@" + version.Version}, inv.Stderr, inv.Stderr)
+	switch {
+	case err == nil && code == 0:
+		r.Status = "installed"
+	default:
+		r.Status = "failed"
+		if err == nil {
+			r.ExitCode = &code
+		}
+	}
+	return r
+}
+
+func otherPackage(pkg string) string {
+	if pkg == "meshy-cli" {
+		return "@meshy-ai/cli"
+	}
+	return "meshy-cli"
+}
+
+// npmGlobals maps the globally installed npm packages to their versions.
+func npmGlobals(ctx context.Context, npm string) (map[string]string, error) {
+	var out bytes.Buffer
+	// npm ls exits 1 on problems it also reports in the JSON; read it anyway.
+	if _, err := runTool(ctx, npm, []string{"ls", "-g", "--depth=0", "--json"}, &out, io.Discard); err != nil {
+		return nil, err
+	}
+	var tree struct {
+		Dependencies map[string]struct {
+			Version string `json:"version"`
+		} `json:"dependencies"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &tree); err != nil {
+		return nil, err
+	}
+	m := map[string]string{}
+	for name, d := range tree.Dependencies {
+		m[name] = d.Version
+	}
+	return m, nil
+}
+
+// versionBefore reports whether version a comes before b; a version that
+// does not parse comes before any other.
+func versionBefore(a, b string) bool {
+	pa, pb := releaseVersion.FindStringSubmatch(a), releaseVersion.FindStringSubmatch(b)
+	if pa == nil || pb == nil {
+		return pa == nil && pb != nil
+	}
+	for i := 1; i <= 3; i++ {
+		x, _ := strconv.Atoi(pa[i])
+		y, _ := strconv.Atoi(pb[i])
+		if x != y {
+			return x < y
+		}
+	}
+	// A prerelease comes before its release.
+	switch {
+	case pa[4] == pb[4]:
+		return false
+	case pa[4] == "":
+		return false
+	case pb[4] == "":
+		return true
+	}
+	return pa[4] < pb[4]
+}

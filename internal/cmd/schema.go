@@ -16,7 +16,7 @@ import (
 func builtins() []*cobra.Command {
 	return []*cobra.Command{newSchemaCommand(), newAPICommand(), newOperationsCommand(), newAuthCommand(), newDownloadCommand(),
 		newViewCommand(), newInspectCommand(), newMeshCommand(), newSlicerCommand(), newCreativeLabCommand(), newDoctorCommand(), newMakeCommand(),
-		newCatalogCommand()}
+		newCatalogCommand(), newSkillsCommand(), newInstallCommand()}
 }
 
 func newSchemaCommand() *cobra.Command {

@@ -1,0 +1,397 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/meshy-dev/meshy-cli/internal/version"
+	"github.com/meshy-dev/meshy-cli/skills"
+)
+
+// TestSkillsEmbedsEverySkill: every directory of skills/ with a SKILL.md is
+// in the binary, file for file.
+func TestSkillsEmbedsEverySkill(t *testing.T) {
+	root := filepath.Join("..", "..", "skills")
+	var onDisk []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(root, p)
+		rel = filepath.ToSlash(rel)
+		if strings.Contains(rel, "/") {
+			onDisk = append(onDisk, rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var embedded []string
+	_ = fs.WalkDir(skills.FS, ".", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			embedded = append(embedded, p)
+		}
+		return err
+	})
+	if !slices.Equal(onDisk, embedded) {
+		t.Errorf("skills/ holds %v; the binary embeds %v: add the directory to the go:embed line in skills/embed.go", onDisk, embedded)
+	}
+}
+
+type envelopeOf[T any] struct {
+	OK     bool `json:"ok"`
+	Result T    `json:"result"`
+	Error  *struct {
+		Code     string `json:"code"`
+		Message  string `json:"message"`
+		Hint     string `json:"hint"`
+		Recovery *struct {
+			Action  string `json:"action"`
+			Command string `json:"command"`
+		} `json:"recovery"`
+	} `json:"error"`
+}
+
+func decodeEnv[T any](t *testing.T, r run) envelopeOf[T] {
+	t.Helper()
+	var e envelopeOf[T]
+	if err := json.Unmarshal([]byte(r.stdout), &e); err != nil {
+		t.Fatalf("stdout is not an envelope (%v):\n%s\nstderr: %s", err, r.stdout, r.stderr)
+	}
+	return e
+}
+
+func TestSkillsList(t *testing.T) {
+	r := runEnv(t, testEnv(t), "skills", "list", "--format", "json")
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	e := decodeEnv[skillsListResult](t, r)
+	if len(e.Result.Skills) != 1 || e.Result.Skills[0].Name != "meshy-cli" {
+		t.Fatalf("skills: %+v", e.Result.Skills)
+	}
+	s := e.Result.Skills[0]
+	if !strings.HasPrefix(s.Description, "Runs the Meshy CLI") {
+		t.Errorf("description: %q", s.Description)
+	}
+	for _, f := range []string{"SKILL.md", "references/auth.md", "references/output.md", "references/setup.md", "references/troubleshooting.md"} {
+		if !slices.Contains(s.Files, f) {
+			t.Errorf("files %v lack %s", s.Files, f)
+		}
+	}
+	if e.Result.Version != version.Version {
+		t.Errorf("version %q", e.Result.Version)
+	}
+}
+
+func TestSkillsRead(t *testing.T) {
+	want, err := os.ReadFile(filepath.Join("..", "..", "skills", "meshy-cli", "references", "auth.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := runEnv(t, testEnv(t), "skills", "read", "meshy-cli/references/auth.md", "--format", "json")
+	e := decodeEnv[skillReadResult](t, r)
+	if r.code != 0 || e.Result.Skill != "meshy-cli" || e.Result.Path != "references/auth.md" || e.Result.Content != string(want) {
+		t.Fatalf("exit %d, result %s/%s (%d bytes, want %d)", r.code, e.Result.Skill, e.Result.Path, len(e.Result.Content), len(want))
+	}
+
+	// The skill alone is its SKILL.md; a person at a terminal gets the file.
+	entry, _ := os.ReadFile(filepath.Join("..", "..", "skills", "meshy-cli", "SKILL.md"))
+	r = runEnv(t, testEnv(t), "skills", "read", "meshy-cli", "--format", "pretty")
+	if r.code != 0 || r.stdout != string(entry) {
+		t.Fatalf("pretty: exit %d, %d bytes of stdout, want the %d bytes of SKILL.md", r.code, len(r.stdout), len(entry))
+	}
+
+	for _, arg := range []string{"nope", "meshy-cli/references/nope.md", "meshy-cli/../go.mod", "meshy-cli/references"} {
+		r := runEnv(t, testEnv(t), "skills", "read", arg, "--format", "json")
+		if e := decodeEnv[any](t, r); r.code != 2 || e.Error == nil || e.Error.Code != "usage" {
+			t.Errorf("%s: exit %d, %s", arg, r.code, r.stdout)
+		}
+	}
+}
+
+// fakeTools stands in for npx and npm: it records each call and answers
+// from the scripted replies, keyed by the call's first words.
+type fakeTools struct {
+	calls   []string
+	replies map[string]toolReply
+	missing []string // programs not on PATH
+}
+
+type toolReply struct {
+	code   int
+	stdout string
+	err    error
+}
+
+func (f *fakeTools) install(t *testing.T) {
+	t.Helper()
+	origLook, origRun := lookPath, runTool
+	t.Cleanup(func() { lookPath, runTool = origLook, origRun })
+	lookPath = func(name string) (string, error) {
+		if slices.Contains(f.missing, name) {
+			return "", errors.New("not found")
+		}
+		return "/fake/" + name, nil
+	}
+	runTool = func(_ context.Context, name string, args []string, stdout, _ io.Writer) (int, error) {
+		call := filepath.Base(name) + " " + strings.Join(args, " ")
+		f.calls = append(f.calls, call)
+		for prefix, r := range f.replies {
+			if strings.HasPrefix(call, prefix) {
+				_, _ = io.WriteString(stdout, r.stdout)
+				return r.code, r.err
+			}
+		}
+		return 0, nil
+	}
+}
+
+func setVersion(t *testing.T, v string) {
+	t.Helper()
+	orig := version.Version
+	t.Cleanup(func() { version.Version = orig })
+	version.Version = v
+}
+
+const (
+	npxList = "npx --yes skills@1 ls -g --json"
+	addCLI  = "npx --yes skills@1 add https://github.com/meshy-dev/meshy-cli/tree/v1.1.0/skills/meshy-cli -g -y"
+	add3D   = "npx --yes skills@1 add meshy-dev/meshy-3d-agent -g -y"
+	npmList = "npm ls -g --depth=0 --json"
+)
+
+func TestSkillsInstall(t *testing.T) {
+	setVersion(t, "1.1.0")
+
+	t.Run("installs what is missing", func(t *testing.T) {
+		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[{"name":"meshy-cli","scope":"global"}]`}}}
+		f.install(t)
+		r := runEnv(t, testEnv(t), "skills", "install", "--format", "json")
+		e := decodeEnv[skillsInstallResult](t, r)
+		if r.code != 0 || !e.OK {
+			t.Fatalf("exit %d: %s", r.code, r.stdout)
+		}
+		if want := []string{npxList, add3D}; !slices.Equal(f.calls, want) {
+			t.Errorf("calls %q, want %q", f.calls, want)
+		}
+		if got := statuses(e.Result.Sources); !slices.Equal(got, []string{"already_installed", "installed"}) {
+			t.Errorf("statuses %v", got)
+		}
+		if strings.Contains(r.stdout, "Installing") || !strings.Contains(r.stderr, "Installing meshy-3d-generation, meshy-3d-printing") {
+			t.Errorf("progress belongs on stderr; stdout %q, stderr %q", r.stdout, r.stderr)
+		}
+	})
+
+	t.Run("nothing to do when all are installed", func(t *testing.T) {
+		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[{"name":"meshy-cli"},{"name":"meshy-3d-generation"},{"name":"meshy-3d-printing"}]`}}}
+		f.install(t)
+		r := runEnv(t, testEnv(t), "skills", "install", "--format", "json")
+		e := decodeEnv[skillsInstallResult](t, r)
+		if r.code != 0 || len(f.calls) != 1 || !slices.Equal(statuses(e.Result.Sources), []string{"already_installed", "already_installed"}) {
+			t.Fatalf("exit %d, calls %q, %s", r.code, f.calls, r.stdout)
+		}
+	})
+
+	t.Run("cli skill only", func(t *testing.T) {
+		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[]`}}}
+		f.install(t)
+		r := runEnv(t, testEnv(t), "skills", "install", "--cli-skill-only", "--format", "json")
+		e := decodeEnv[skillsInstallResult](t, r)
+		if r.code != 0 || !slices.Equal(f.calls, []string{npxList, addCLI}) || len(e.Result.Sources) != 1 {
+			t.Fatalf("exit %d, calls %q, %s", r.code, f.calls, r.stdout)
+		}
+	})
+
+	t.Run("a failed install says how to do it by hand", func(t *testing.T) {
+		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[]`}, add3D: {code: 1}}}
+		f.install(t)
+		r := runEnv(t, testEnv(t), "skills", "install", "--format", "json")
+		e := decodeEnv[skillsInstallResult](t, r)
+		if r.code != 11 || e.OK || e.Error.Code != "local_io" {
+			t.Fatalf("exit %d: %s", r.code, r.stdout)
+		}
+		if !slices.Equal(statuses(e.Result.Sources), []string{"installed", "failed"}) {
+			t.Errorf("statuses %v", statuses(e.Result.Sources))
+		}
+		if e.Error.Recovery == nil || e.Error.Recovery.Command != add3D || !strings.Contains(e.Error.Hint, add3D) || strings.Contains(e.Error.Hint, addCLI) {
+			t.Errorf("recovery %+v, hint %q", e.Error.Recovery, e.Error.Hint)
+		}
+	})
+
+	t.Run("an unreadable list installs every source", func(t *testing.T) {
+		f := &fakeTools{replies: map[string]toolReply{npxList: {code: 1}}}
+		f.install(t)
+		r := runEnv(t, testEnv(t), "skills", "install", "--format", "json")
+		if r.code != 0 || !slices.Equal(f.calls, []string{npxList, addCLI, add3D}) || !strings.Contains(r.stdout, "installed_skills_unknown") {
+			t.Fatalf("exit %d, calls %q, %s", r.code, f.calls, r.stdout)
+		}
+	})
+
+	t.Run("no npx", func(t *testing.T) {
+		f := &fakeTools{missing: []string{"npx"}}
+		f.install(t)
+		r := runEnv(t, testEnv(t), "skills", "install", "--format", "json")
+		e := decodeEnv[skillsInstallResult](t, r)
+		if r.code != 5 || e.Error.Code != "not_found" || len(f.calls) != 0 || !strings.Contains(e.Error.Hint, "Node.js") {
+			t.Fatalf("exit %d, calls %q, %s", r.code, f.calls, r.stdout)
+		}
+	})
+
+	t.Run("a development build installs the default branch", func(t *testing.T) {
+		setVersion(t, "0.0.0-dev")
+		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[]`}}}
+		f.install(t)
+		r := runEnv(t, testEnv(t), "skills", "install", "--cli-skill-only", "--format", "json")
+		if r.code != 0 || !slices.Contains(f.calls, "npx --yes skills@1 add meshy-dev/meshy-cli -g -y") {
+			t.Fatalf("exit %d, calls %q", r.code, f.calls)
+		}
+	})
+}
+
+func statuses(sources []skillSource) []string {
+	var out []string
+	for _, s := range sources {
+		out = append(out, s.Status)
+	}
+	return out
+}
+
+func TestInstall(t *testing.T) {
+	setVersion(t, "1.1.0")
+	allSkills := toolReply{stdout: `[{"name":"meshy-cli"},{"name":"meshy-3d-generation"},{"name":"meshy-3d-printing"}]`}
+	withPackage := func(t *testing.T, pkg string) map[string]string {
+		env := testEnv(t)
+		env[npmPackageEnv] = pkg
+		return env
+	}
+
+	cases := []struct {
+		name     string
+		pkg      string
+		globals  string
+		wantCall string // the npm install it runs, or ""
+		want     cliInstall
+	}{
+		{"not installed", "meshy-cli", `{"dependencies":{"npm":{"version":"11.0.0"}}}`, "npm install -g meshy-cli@1.1.0",
+			cliInstall{Package: "meshy-cli", Version: "1.1.0", Status: "installed", Command: "npm install -g meshy-cli@1.1.0"}},
+		{"this version", "meshy-cli", `{"dependencies":{"meshy-cli":{"version":"1.1.0"}}}`, "",
+			cliInstall{Package: "meshy-cli", Version: "1.1.0", Status: "already_installed", InstalledVersion: "1.1.0"}},
+		{"a later version", "meshy-cli", `{"dependencies":{"meshy-cli":{"version":"1.2.0"}}}`, "",
+			cliInstall{Package: "meshy-cli", Version: "1.1.0", Status: "already_installed", InstalledVersion: "1.2.0"}},
+		{"an older version", "meshy-cli", `{"dependencies":{"meshy-cli":{"version":"1.0.1"}}}`, "npm install -g meshy-cli@1.1.0",
+			cliInstall{Package: "meshy-cli", Version: "1.1.0", Status: "installed", InstalledVersion: "1.0.1", Command: "npm install -g meshy-cli@1.1.0"}},
+		{"the other package, older", "meshy-cli", `{"dependencies":{"@meshy-ai/cli":{"version":"1.0.1"}}}`, "npm install -g @meshy-ai/cli@1.1.0",
+			cliInstall{Package: "@meshy-ai/cli", Version: "1.1.0", Status: "installed", InstalledVersion: "1.0.1", Command: "npm install -g @meshy-ai/cli@1.1.0"}},
+		{"the other package, this version", "@meshy-ai/cli", `{"dependencies":{"meshy-cli":{"version":"1.1.0"}}}`, "",
+			cliInstall{Package: "meshy-cli", Version: "1.1.0", Status: "already_installed", InstalledVersion: "1.1.0"}},
+		{"a prerelease of this version", "meshy-cli", `{"dependencies":{"meshy-cli":{"version":"1.1.0-beta.1"}}}`, "npm install -g meshy-cli@1.1.0",
+			cliInstall{Package: "meshy-cli", Version: "1.1.0", Status: "installed", InstalledVersion: "1.1.0-beta.1", Command: "npm install -g meshy-cli@1.1.0"}},
+		{"not started by npm", "", "", "",
+			cliInstall{Version: "1.1.0", Status: "skipped", Reason: "this binary was not started by the npm package; it is the installed CLI"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeTools{replies: map[string]toolReply{npxList: allSkills, npmList: {stdout: c.globals}}}
+			f.install(t)
+			r := runEnv(t, withPackage(t, c.pkg), "install", "--format", "json")
+			e := decodeEnv[installResult](t, r)
+			if r.code != 0 {
+				t.Fatalf("exit %d: %s", r.code, r.stdout)
+			}
+			if e.Result.CLI != c.want {
+				t.Errorf("cli %+v, want %+v", e.Result.CLI, c.want)
+			}
+			var npmInstalls []string
+			for _, call := range f.calls {
+				if strings.HasPrefix(call, "npm install") {
+					npmInstalls = append(npmInstalls, call)
+				}
+			}
+			if want := slices.DeleteFunc([]string{c.wantCall}, func(s string) bool { return s == "" }); !slices.Equal(npmInstalls, want) {
+				t.Errorf("npm installs %q, want %q", npmInstalls, want)
+			}
+			if e.Result.Skills == nil || !slices.Equal(statuses(e.Result.Skills.Sources), []string{"already_installed", "already_installed"}) {
+				t.Errorf("skills %+v", e.Result.Skills)
+			}
+		})
+	}
+
+	t.Run("a development build installs no CLI", func(t *testing.T) {
+		setVersion(t, "0.0.0-dev")
+		f := &fakeTools{replies: map[string]toolReply{npxList: allSkills}}
+		f.install(t)
+		r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
+		e := decodeEnv[installResult](t, r)
+		if r.code != 0 || e.Result.CLI.Status != "skipped" || slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "npm") }) {
+			t.Fatalf("exit %d, calls %q, %s", r.code, f.calls, r.stdout)
+		}
+	})
+
+	t.Run("a failed npm install still installs the skills, then fails", func(t *testing.T) {
+		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[]`}, npmList: {stdout: `{}`}, "npm install": {code: 243}}}
+		f.install(t)
+		r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
+		e := decodeEnv[installResult](t, r)
+		if r.code != 11 || e.Error.Code != "local_io" || e.Result.CLI.Status != "failed" || *e.Result.CLI.ExitCode != 243 {
+			t.Fatalf("exit %d: %s", r.code, r.stdout)
+		}
+		if !slices.Equal(statuses(e.Result.Skills.Sources), []string{"installed", "installed"}) {
+			t.Errorf("skills %v", statuses(e.Result.Skills.Sources))
+		}
+		if e.Error.Recovery.Command != "npm install -g meshy-cli@1.1.0" || !strings.Contains(e.Error.Hint, "npm exec --yes --package=meshy-cli@1.1.0 -- meshy") {
+			t.Errorf("recovery %+v, hint %q", e.Error.Recovery, e.Error.Hint)
+		}
+	})
+
+	t.Run("cli skill only", func(t *testing.T) {
+		f := &fakeTools{replies: map[string]toolReply{npxList: {stdout: `[]`}, npmList: {stdout: `{"dependencies":{"meshy-cli":{"version":"1.1.0"}}}`}}}
+		f.install(t)
+		r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--cli-skill-only", "--format", "json")
+		e := decodeEnv[installResult](t, r)
+		if r.code != 0 || len(e.Result.Skills.Sources) != 1 || !slices.Contains(f.calls, addCLI) || slices.Contains(f.calls, add3D) {
+			t.Fatalf("exit %d, calls %q, %s", r.code, f.calls, r.stdout)
+		}
+	})
+}
+
+func TestVersionBefore(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"1.0.1", "1.1.0", true},
+		{"1.1.0", "1.1.0", false},
+		{"1.2.0", "1.1.0", false},
+		{"1.10.0", "1.9.0", false},
+		{"1.1.0-beta.1", "1.1.0", true},
+		{"1.1.0", "1.1.0-beta.1", false},
+		{"1.1.0-beta.1", "1.1.0-beta.2", true},
+		{"junk", "1.1.0", true},
+		{"1.1.0", "junk", false},
+	} {
+		if got := versionBefore(c.a, c.b); got != c.want {
+			t.Errorf("versionBefore(%q, %q) = %v", c.a, c.b, got)
+		}
+	}
+}
+
+// testEnv is a fresh configuration directory and the embedded catalog, with
+// no credential.
+func testEnv(t *testing.T) map[string]string {
+	t.Helper()
+	return map[string]string{
+		"MESHY_CONFIG_DIR": t.TempDir(),
+		"MESHY_CATALOG":    "embedded",
+		"MESHY_KEYRING":    "file",
+	}
+}
