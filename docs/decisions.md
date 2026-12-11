@@ -2422,8 +2422,15 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   command line, checked whole. A `schema` query after global flags still
   runs as written; a global flag whose value is a placeholder is left out of
   that run, since it does not change what `schema` prints, and a query with
-  `--help` gets the `--help` check. An UPPER_CASE word is a placeholder and is not checked as
-  a command name.
+  `--help` gets the `--help` check. After `--` every word is an argument.
+  An UPPER_CASE word is a placeholder and is not checked as a command name.
+- What a command checks only when it runs is left to review: flags that
+  exclude or need one another, and values it rejects (`download --list`
+  with `-o`, `operations resolve` with neither `--task-id` nor
+  `--not-created`). Running every example offline and failing only on a
+  usage error (exit 2) was considered and not used: it means a second way
+  to run commands in the test, kept apart from logins, browsers, files and
+  slicers, for rules that are visible in the command's own code.
 - The pairing of the skill with the output contract is checked by content,
   both ways, in `internal/output`: `output.md`'s table of fields must list
   exactly the keys the envelope, its `error`, `error.recovery` and a warning

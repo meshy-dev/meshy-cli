@@ -100,8 +100,14 @@ on it. It changes with the CLI, so `go test ./...` holds it to this commit:
   flag is left out of the run; a placeholder in the query itself
   (`meshy schema COMMAND`), or `--help`, leaves only the `--help` check. A command named in a sentence without
   arguments is a mention: only its name and flags are checked; a command in
-  a shell code block is always checked whole. Write a value the reader fills in as an
-  UPPER_CASE word (`TASK_ID`), so the check knows it is one.
+  a shell code block is always checked whole. After `--` every word is an
+  argument. Write a value the reader fills in as an UPPER_CASE word
+  (`TASK_ID`), so the check knows it is one. What a command checks only when
+  it runs is not covered: flags that exclude or need one another, or a
+  value it rejects (`download TASK_ID --list -o DIR`, `operations resolve`
+  with neither `--task-id` nor `--not-created`). `--help` does not reach
+  those rules, and running every example would need a credential or act on
+  the account, so review checks them.
 - `internal/output/skill_test.go` pairs the skill with the output contract,
   both ways: the table of fields in `references/output.md` against the keys
   of the JSON the envelope, its `error`, `error.recovery` and the items of
