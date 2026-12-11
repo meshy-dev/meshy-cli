@@ -263,10 +263,11 @@ func TestSkillCommandsRun(t *testing.T) {
 }
 
 type example struct {
-	file string
-	line int
-	text string
-	args []string // after "meshy"
+	file  string
+	line  int
+	text  string
+	args  []string // after "meshy"
+	prose bool     // in a sentence, not a shell code block
 }
 
 func examples(t *testing.T, s skill) []example {
@@ -291,7 +292,7 @@ func examples(t *testing.T, s skill) []example {
 				}
 				line = strings.TrimPrefix(strings.TrimSpace(line), "$ ")
 				for _, args := range meshyCommands(t, line) {
-					out = append(out, example{path, first + start, line, args})
+					out = append(out, example{path, first + start, line, args, false})
 				}
 			}
 		}
@@ -303,7 +304,7 @@ func examples(t *testing.T, s skill) []example {
 				continue
 			}
 			for _, args := range meshyCommands(t, span) {
-				out = append(out, example{path, strings.Count(prose[:m[2]], "\n") + 1, span, args})
+				out = append(out, example{path, strings.Count(prose[:m[2]], "\n") + 1, span, args, true})
 			}
 		}
 	}
@@ -437,8 +438,11 @@ func isPlaceholder(w string) bool {
 
 func checkCommand(t *testing.T, bin string, env []string, global flagArity, ex example) {
 	args := ex.args
+	// The words up to the command's own flags; the global flags can come
+	// first.
+	words := commandWords(args, global)
 	placeholder := slices.ContainsFunc(args, isPlaceholder)
-	runAsIs := !placeholder && len(args) > 0 && (args[0] == "schema" || slices.Contains(args, "--dry-run"))
+	runAsIs := !placeholder && len(words) > 0 && (words[0] == "schema" || slices.Contains(args, "--dry-run"))
 	if runAsIs {
 		stdout, stderr, code := run(t, bin, env, args)
 		var e struct {
@@ -465,9 +469,6 @@ func checkCommand(t *testing.T, bin string, env []string, global flagArity, ex e
 		t.Errorf("%s\nno Usage line in its help:\n%s", ex.text, clip(stdout))
 		return
 	}
-	// The words up to the command's own flags; the global flags can come
-	// first.
-	words := commandWords(args, global)
 	if len(words) < len(path) || !slices.Equal(words[:len(path)], path) {
 		t.Errorf("%s\nthe help is for `meshy %s`", ex.text, strings.Join(path, " "))
 		return
@@ -480,9 +481,10 @@ func checkCommand(t *testing.T, bin string, env []string, global flagArity, ex e
 	}
 	positional := nonFlags(args, parseFlags(help))[len(path):]
 	lo, hi := argBounds(usage)
-	// A command named in prose with no arguments (`meshy tasks delete`), or
-	// asked for its help, is a mention, not a command line to check.
-	mention := len(positional) == 0 || slices.Contains(args, "--help") || slices.Contains(args, "-h")
+	// A command named in a sentence with no arguments (`meshy tasks
+	// delete`), or asked for its help, is a mention, not a command line to
+	// check. A shell code block holds command lines only.
+	mention := ex.prose && len(positional) == 0 || slices.Contains(args, "--help") || slices.Contains(args, "-h")
 	if !mention && (len(positional) < lo || (hi >= 0 && len(positional) > hi)) {
 		t.Errorf("%s\n`meshy %s` takes %s, got %d: %q", ex.text, strings.Join(path, " "), usage, len(positional), positional)
 	}

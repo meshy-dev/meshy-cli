@@ -52,8 +52,8 @@ Exit 0 means the session works: continue with this account. **No new login.** Ex
   refused status carries no `result.profile` or `result.base_url`); the site is the one the job
   has used so far (section 3). When you cannot tell which profile or site that is, say so and let
   the user name it, still before any paid step. When they say it is done, run `auth status`
-  and the free `balance get` with the job's own flags, and check the account and site as
-  section 3, *After a new sign-in*, says before any paid step.
+  and the free `balance get` with the job's own flags; a bound job checks the account and site
+  as section 3, *After a new sign-in*, says before any paid step.
 - `kind: "api_key"`, from any source (`env`, `env-file` or a key stored in a profile): the key
   itself was refused. Tell the user; a login would not replace an environment key (section 4),
   and would make another profile active, possibly for another account.
@@ -100,9 +100,9 @@ wakes the session when a background command exits follows that procedure instead
 On approval the CLI prints the envelope with `result.status: "logged_in"` to stdout and exits 0.
 Then:
 
-1. Run `meshy balance get --format json`; its exit 0 is the proof that the login works. A
-   login in the middle of a job, one that already has tasks or paid steps to come, is a new
-   sign-in: check it as section 3, *After a new sign-in*, says before any paid step.
+1. Run `meshy balance get --format json`; its exit 0 is the proof that the login works. Then
+   `meshy auth status --format json`: for a job not bound to an identity yet it sets the
+   account and site; a bound job goes on only as section 3, *After a new sign-in*, says.
 2. **Continue the request the user originally made**, with the same inputs, output path and
    budget they already gave. Logging in is not the deliverable.
 
@@ -134,8 +134,8 @@ Failure branches — each is a different recovery, so read the error rather than
   `MESHY_CREDENTIALS_PATH` set when it has one (section 3), or the login lands on another site or
   in a store this job does not read. Then run `auth status` and `balance get` with the job's own
   flags: continue only when both succeed and `result.base_url` of the status is the job's site,
-  and, for a job that already ran, as section 3, *After a new sign-in*, says. There is no split
-  two-step login in 1.x.
+  and, for a bound job, as section 3, *After a new sign-in*, says. There is no split two-step
+  login in 1.x.
 
 Never show a token or a signed URL to the user or copy one into chat or a file: task results and
 sidecars carry signed URLs, so report paths and task ids instead of pasting them. Do not pass
@@ -171,16 +171,32 @@ stored login for one command; `auth login --profile NAME` stores a login under t
 makes it the shared active profile, so do not log in to another profile independently in
 concurrent workflows.
 
-**After a new sign-in.** A sign-in in the middle of a job (the user signed in again, or handed
-over another key) can be another account: the browser approves whichever account is signed in
-to Meshy there, the profile name and site stay the same, and a balance call succeeds on any
-account. So once a job has run (it has tasks, or paid steps still to come), run
-`meshy auth status --format json` with the job's own flags after the sign-in. Its paid steps go
-on only when `result.account` and `result.base_url` are the ones the job's first `auth status`
-reported. When the account was not reported, then or now, or anything differs, its paid steps
-stay stopped, and the user's word does not lift that: tell them which account and site the job
-ran on. Its free reads go on (following, reading and downloading its tasks): on another account
-they find no task and spend nothing. A job started after the sign-in runs on it.
+**After a new sign-in.** What a sign-in or a new credential means depends on whether the job
+is bound to an identity yet:
+
+- **Not bound**: no `auth status` of the job has succeeded so far (the first one found no
+  credential, or a refused one). The sign-in gives the job its identity: the first `auth status`
+  that succeeds after it sets the account and site. Continue the request.
+- **Bound**: an `auth status` of the job has succeeded. A later sign-in or credential can be
+  another account: the browser approves whichever account is signed in to Meshy there, the
+  profile name and site stay the same, a key the user hands over (as Creative Lab asks,
+  `use_api_key`) can be any account's, and a balance call succeeds on any account. So before the
+  next paid step, whether or not the job has spent yet, run `meshy auth status --format json`
+  with the job's own flags. Its paid steps go on only when `result.account` and
+  `result.base_url` are the ones of the job's first successful `auth status`. `account` comes
+  only with a credential stored in a profile (`source: "file"`), and not always: without it, then
+  or now (always so for a key from the environment or a key file, or the host's), the check
+  cannot pass. When
+  it does not pass, the job's paid steps stay stopped, and the user's word does not lift that:
+  tell them which account and site the job ran on. Its free reads go on (following, reading and
+  downloading its tasks): on another account they find no task and spend nothing.
+
+Work on the new credential is a new job: start it only when the user asks for it, told that the
+credential may be another account and that the first job's tasks stay with the first one. It is
+bound by its own first `auth status`. To run it on an API key, follow section 4: the key comes
+from the user's secret settings into `MESHY_API_KEY`, the job's `--profile` is dropped (it is
+refused while a key from the environment supplies the credential), and the site stays the one
+the user asked for, passed as `--base-url-v2`.
 
 The CLI refreshes stored OAuth tokens as commands need it. Where it cannot write the store (a
 sandboxed shell) it leaves the login alone instead: a still-valid token keeps working, and one
@@ -251,8 +267,8 @@ the stored key. Otherwise call the `meshy_sign_in` tool (`region: "cn"` for the 
 show the user its link and code, and retry once they say they approved; or ask them to sign in
 from Settings → Meshy. Then run `auth status` and `balance get` again:
 
-- No job has run yet: go on once both succeed.
-- A job already ran (it has tasks, or paid steps still to come): sign in on the job's own site.
+- The job is not bound to an identity yet (section 3): go on once both succeed.
+- The job is bound: sign in on the job's own site.
   Its free reads go on (following, reading and downloading its tasks): on another account they
   find no task and spend nothing. Its paid steps go on only when `auth status` reports the
   job's account (`result.account`) and site (`result.base_url`) again, and its profile

@@ -4,7 +4,10 @@ Every command uses `--format json` and prints one `meshy.cli/v2` envelope
 ([output.md](output.md)). Read the exit code and the envelope's `error`, `result` and
 `warnings`; keep any task id, operation id, saved files and recovery command even when `ok` is
 false. Follow `error.recovery` when it is there (its `command` as it is), otherwise
-`error.hint`.
+`error.hint`, with one exception: a write. A `retry` recovery or `retryable: true` on a create,
+or on a `meshy api` request other than `GET`, says the error may go away, not that the write did
+not happen: find out whether it took effect first (*Unknown submission* below) and send it again
+only as that section says.
 
 Contents: runner problems · sign-in and connectivity · what to do for each error code · unknown
 submission, failure and timeout · deleting a task · local files.
@@ -53,10 +56,12 @@ answer, with the same `--api-key-file` or `--profile` the job uses.
 - **`use_api_key`** in `error.recovery.action`: on `auth login`, this API host offers no device
   sign-in, so the user hands the CLI their own key as [auth.md](auth.md), section 4 says, never
   typed into a command. On a Creative Lab command (HTTP 403, exit 1): Creative Lab takes an API
-  key, not a login, and a create refused this way made no task. Run the same command again with
-  the user's key in `MESHY_API_KEY`, set through their secret settings (auth.md, section 4), on
-  the same site, as `error.hint` says, and do not sign in again. When the job already spent
-  under the login, the key must be that account's: auth.md, section 3, *After a new sign-in*.
+  key, not a login, and a create refused this way made no task. Do not sign in again. The key
+  can be any account's, and `auth status` cannot say whose: so the command runs on the user's
+  key as a new job, which they ask for once told that (auth.md, section 3, *After a new
+  sign-in*), with the key in `MESHY_API_KEY` from their secret settings, no `--profile`, and the
+  same site, as `error.hint` says. Before the job has an identity (no `auth status` of it
+  succeeded) the key simply becomes its credential.
 
 ## What to do for each error code
 
@@ -67,7 +72,7 @@ answer, with the same `--api-key-file` or `--profile` the job uses.
 | `usage` (2) | Correct the arguments, looking the command up (`meshy schema`, `--help`). |
 | `operation_conflict` (2) | The `--operation-id` already records another request or outcome: do not invent a fresh id to get around it; see *Unknown submission* below. |
 | `auth` (3) | The sign-in checks above and [auth.md](auth.md). |
-| `validation` (4) | First read `result.submission`. With a `task_id`, the API accepted that task and this error came from a later step, such as a download the file host refused (a link that expired, a file that is not a model): keep the task and repeat only that step (*Local files* below). Otherwise the request was refused before any task was made, and nothing was charged: read `error.message` and `error.details.code`, correct the input it names or explain the unsupported request; never send it again unchanged. |
+| `validation` (4) | Which step failed decides. A create (an API `… create`, `make`) refused before the API accepted it, with no `result.submission.task_id`, made no task and charged nothing: read `error.message` and `error.details.code`, correct the input it names or explain the unsupported request; never send it again unchanged. Saving a task's files is a later step, on any command that saves (`--wait -o`, `make -o`, `tasks wait -o`, `tasks get -o`, `download`): the file host refused a link (it may have expired) or sent a file that is not a model. The task stays and `error.message` names it (`task … SUCCEEDED, but saving its files failed`). Repeat only that step (*Local files* below). |
 | `not_found` (5) | `task_not_found`: check the task id, the account and the site (a task older than Meshy's 3-day retention is gone). `route_not_found`: the API has no such route here; report it, since a retry does not change it. |
 | `rate_limit` (6) | Back off for reads; respect `Retry-After`. A create refused with `pending_task_limit_reached` or `concurrent_task_limit_reached` made no task: too many of the account's tasks are queued or running, so wait for one to finish, then submit once. |
 | `network` (7) | Retry reads once the network is back; check `result.submission` before doing anything about a create. |
@@ -81,35 +86,27 @@ answer, with the same `--api-key-file` or `--profile` the job uses.
 
 ## Unknown submission, failure and timeout
 
-A create may have reached Meshy even if the response was lost. Three commands can end that way,
-and they recover differently:
+A create may have reached Meshy even if the response was lost. Three commands can end that way:
 
-- **An API `… create`** (`text-to-3d create`, `remesh create`, …): `submission_unknown` (exit 10)
-  or `result.submission.state: "unknown"` (Ctrl-C during the request is exit 130 and can be one
-  too). The local journal records it under `result.submission.operation_id`, the id
-  `--operation-id` takes: the steps below.
-- **`make`**: the same, with a journal record, but `make` takes no `--operation-id`. Once the
-  task is found, carry on with that task (`meshy tasks wait TASK_ID -o DIR`, or
-  `meshy download TASK_ID -o DIR`) and bind the record with `operations resolve … --task-id`;
-  running `make` again is a new paid create.
-- **`meshy api POST …`**: no journal and no `result.submission`; on `submission_unknown`
-  (exit 10) or Ctrl-C during the request (exit 130), the error's `recovery.action` is
-  `reconcile`. Look for the task as below, in the list
-  `error.recovery.command` names, and once found carry on with that task; there is no record to
-  resolve.
+- **An API `… create`** (`text-to-3d create`, `remesh create`, …) and **`make`**:
+  `submission_unknown` (exit 10) or `result.submission.state: "unknown"`; Ctrl-C during the
+  request is exit 130 and can be one too. The local journal has a record of the create:
+  `result.submission.operation_id`, and `meshy operations show OPERATION_ID` gives its
+  `started_at`, the time it was sent.
+- **`meshy api POST …`**: `submission_unknown` (exit 10) or Ctrl-C during the request (exit 130),
+  with `error.recovery.action: "reconcile"`. It has no journal record and no
+  `result.submission`: the time it was sent is the time you ran it.
 
-All three: look for the task before anything else, and never send the request again on your
-own. For a create or `make`, keep the operation id (`result.submission.operation_id`;
-`meshy operations show OPERATION_ID` gives its `started_at`). Then look for the task
-with the create's own identity ([auth.md](auth.md), section 3): the same profile or
+For all three, look for the task before anything else, and never send the request again on your
+own. Look with the create's own identity ([auth.md](auth.md), section 3): the same profile or
 `--api-key-file`, the same `MESHY_API_KEY` when the create took its key from there, the same
 configuration directory, and the API base the job resolved, passed as `--base-url-v2`. Without
 them the list shows another account or another site, and sends the credential there.
 `error.recovery.command` names the list to read: `meshy tasks list` for an API task, a Creative
 Lab stage's own list for that stage (`meshy creative-lab figure prototype list`, …). An API task
 is in the list of its type, newest first: request the next `--page-num` while `has_more` is true
-and the page's oldest task is still newer than `started_at` (an RFC 3339 time; a task's
-`created_at` is Unix milliseconds).
+and the page's oldest task is still newer than the time the create was sent (`started_at` is an
+RFC 3339 time; a task's `created_at` is Unix milliseconds).
 
 ```bash
 meshy tasks list --type TASK_TYPE --page-size 100 --format json
@@ -120,23 +117,34 @@ meshy operations resolve OPERATION_ID --not-created --format json
 
 `TASK_TYPE` is the type the task carries, not always the command name: `image-to-3d`,
 `text-to-3d` (which also lists older previews and refines), `rig` for rigging, `animate` for
-animations. A task created after `started_at` whose `input` matches the request is a lead.
+animations. A task created after the create was sent whose `input` matches the request is a
+lead.
 
 A lead is only a lead: the list does not say which create made a task, and another session on
-the same account may have sent the same request. Even a single candidate is bound with
-`--task-id` only on evidence beyond the list: the user confirms the task is this request, or
-this create's task id was kept somewhere else. Until then keep the record unknown and show the
-user the candidate ids. Once bound, running the same create again with that `--operation-id`
-returns the task with no new request, and you carry on with that task's `get` or `wait`. Some
-unknown submissions therefore cannot be resumed automatically. Finding no candidate, or failing
-to read the list, does not prove that nothing was created (right after the create the server
-may still be making it): keep the record unknown and tell the user that the request may already
-have been accepted and charged. Only when the user, told that, chooses to submit again, release
-the id with `--not-created`; the original create run again with `--operation-id OPERATION_ID`
-(or `make` run again) is then a new paid create. A record still at `started` (the process was
-killed mid-request) is reconciled the same way. These `operations` commands are local and need no sign-in. Do not
-generate another operation id or resubmit automatically. Changing the credential or account
-during recovery can also cause an operation conflict.
+the same account may have sent the same request. Even a single candidate is this request's task
+only on evidence beyond the list: the user confirms the task is this request, or this create's
+task id was kept somewhere else. Until then show the user the candidate ids and carry on with
+none of them. Once a task is confirmed:
+
+- An API create: bind the record to it, `meshy operations resolve OPERATION_ID --task-id
+  TASK_ID`. Running the same create again with `--operation-id OPERATION_ID` then returns that
+  task and sends nothing. Carry on with the task's `get` or `wait`.
+- `make`: bind the record the same way, then carry on with the task itself: `make` takes no
+  `--operation-id`, so read, wait for or download that task (`meshy tasks wait TASK_ID -o DIR`,
+  `meshy download TASK_ID -o DIR`).
+- `meshy api POST …`: carry on with the task; there is no record to bind.
+
+Finding no candidate, or failing to read the list, does not prove that nothing was created
+(right after the create the server may still be making it): keep the outcome unknown and tell
+the user that the request may already have been accepted and charged. Some unknown submissions
+therefore cannot be resumed automatically. Only when the user, told that, chooses to submit
+again, send it again as a new paid create: for an API create or `make`, release the record
+first with `meshy operations resolve OPERATION_ID --not-created` (an API create run again with
+`--operation-id OPERATION_ID` is refused until then); for `meshy api POST …`, there is nothing to
+release. A record still at `started` (the process was killed mid-request) is reconciled the same
+way. These `operations` commands are local and need no sign-in. Do not generate another
+operation id to get around a record. Changing the credential or account during recovery can
+also cause an operation conflict.
 
 If a task id is already known, read or wait on **that same task** with `tasks get` or
 `tasks wait` (a Creative Lab task with its product's own `get` or `wait`). A wait that timed

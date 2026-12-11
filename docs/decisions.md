@@ -2417,15 +2417,19 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   So the check also compares the example with the command's Usage line: the
   command its help describes (after any global flags) and the number of
   arguments, the flags' values left out by what the help says each flag
-  takes. A command named in prose without arguments is a mention, and only
-  its name and flags are checked. An UPPER_CASE word is a placeholder and is
-  not checked as a command name.
+  takes. A command named in a sentence without arguments is a mention, and
+  only its name and flags are checked; a command in a shell code block is a
+  command line, checked whole. A `schema` query after global flags still
+  runs as written. An UPPER_CASE word is a placeholder and is not checked as
+  a command name.
 - The pairing of the skill with the output contract is checked by content,
   both ways, in `internal/output`: `output.md`'s table of fields must list
-  exactly the JSON fields of the envelope, its `error`, `error.recovery` and
-  a warning; its exit-code table, and the table of `troubleshooting.md`
-  (one row per code, with its exit code), must list exactly the error codes,
-  each at the exit code `ExitCode` gives. A rule on which paths a pull
+  exactly the keys the envelope, its `error`, `error.recovery` and a warning
+  encode to in JSON, with every field set; its exit-code table, and the
+  table of `troubleshooting.md` (one row per code, with its exit codes in
+  the same order), must list exactly the `Code` constants the package
+  declares, each at the exit code `ExitCode` gives, and each must have an
+  entry in `exitCodes`. A rule on which paths a pull
   request touches was considered and not used: it would fire on a refactor
   of `internal/output` that changes no output, and pass a contract change
   made elsewhere. What a field or a code means is not checked; review checks

@@ -38,7 +38,7 @@ Its fields, and those of the objects inside it:
 
 | Object | Fields |
 |---|---|
-| the envelope | `schema_version`, `command`, `ok`, `result`, `error`, `warnings`, `meta`, and on the lines of `tasks stream --format ndjson` `event` and `sequence` |
+| the envelope | `schema_version`, `command`, `ok`, `result`, `error`, `warnings`, `meta`, `event`, `sequence` |
 | `error` | `code`, `message`, `http_status`, `retryable`, `recovery`, `hint`, `details` |
 | `error.recovery` | `action`, `automatic`, `command` |
 | an item of `warnings` | `code`, `message` |
@@ -114,7 +114,8 @@ command; read it rather than guessing a field.
   outcome is unknown.
 - `recovery` says what to do next: `action` (`login`, `retry`, `wait`, `reconcile`, `download`,
   `choose_path`, `use_api_key`, …), `automatic` (whether the CLI already did it) and, when there
-  is one, `command`, to run as it is. It can be `null`.
+  is one, `command`, to run as it is. It can be `null`. A `retry` after a write is no exception
+  to the rule under `retryable`.
 - `hint` says the same for a person, and is what to follow when `recovery` is `null`.
 
 [troubleshooting.md](troubleshooting.md) has what to do for each code.
@@ -140,7 +141,7 @@ built-in ones, and `meshy catalog status --format json` says which one a run use
 | 1 | `task_failed`, `server`, `protocol`, `internal` | the task ended `FAILED` or `CANCELED` while waiting; a server error; a response the CLI could not read; an unclassified error |
 | 2 | `usage`, `operation_conflict` | a flag or argument problem; an operation id reused for another request |
 | 3 | `auth` | no usable credential, or the API refused it (`401`); a login without a permission the command needs |
-| 4 | `validation` | the API refused the request (`400`, `422`), or the CLI did before sending it, and no task was made; or a later step failed, such as a download the file host refused (`401`, `403`, `410`, often an expired link): then `result.submission.task_id` names the task |
+| 4 | `validation` | the API refused the request (`400`, `422`), or the CLI did before sending it; or saving a task's files failed: the file host refused the link (`401`, `403`, `410`, often an expired link) or sent a file that is not a model. Only a create refused before the API accepted it made no task |
 | 5 | `not_found` | `404`: no such task for this account on this site, or no such route |
 | 6 | `rate_limit` | `429` |
 | 7 | `network` | the request or a download failed on the network |
