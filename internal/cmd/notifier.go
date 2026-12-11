@@ -25,7 +25,8 @@ var startRefresh = notifier.Start
 // --check-api, only reads what a diagnosis needs; and view, inspect, mesh
 // and slicer work on model files (inspect --task-id reads that one task
 // first). 0.8 skipped those five too. catalog reaches the docs site, never
-// the API, and refreshes the spec itself.
+// the API, and refreshes the spec itself. skills reads the skills the binary
+// carries, or installs them with npx.
 var localCommands = map[string]bool{
 	"schema":     true,
 	"operations": true,
@@ -36,6 +37,7 @@ var localCommands = map[string]bool{
 	"mesh":       true,
 	"slicer":     true,
 	"catalog":    true,
+	"skills":     true,
 }
 
 // noticeUpdate follows a run's envelope, for a person at a terminal (stdin,

@@ -165,8 +165,8 @@ new name the user's request covers, or ask — not a silent clobber.
 ## 4. The agent skills
 
 From 1.1.0 the CLI carries this skill: `meshy skills list` names the skills it carries, and
-`meshy skills read meshy-cli` prints this file (`meshy skills read meshy-cli/references/auth.md`
-a reference), as written for that version, with no network. The 3D skills, meshy-3d-generation
+`meshy skills read meshy-cli` prints its SKILL.md (`meshy skills read
+meshy-cli/references/setup.md` this page), as written for that version, with no network. The 3D skills, meshy-3d-generation
 and meshy-3d-printing, come from meshy-dev/meshy-3d-agent and build on this one.
 
 Install skills into the user's agents only when the user asks: it writes to their agents'
@@ -177,9 +177,12 @@ meshy skills install --format json
 ```
 
 It installs this skill and the 3D skills with the open skills installer (`npx skills`, Node.js
-22.20 or later), and leaves alone a repository whose skills are all installed;
-`--cli-skill-only` installs this skill alone. A step that fails exits 11 (`local_io`), with the
-command that does it by hand in `error.recovery.command`; without `npx` it exits 5
-(`not_found`). `npx meshy-cli@latest install` (or `meshy install`) also installs the CLI with
-npm first, unless this version or a later one is installed already.
+22.20 or later), for the agents the installer picks (the one it runs in, else those it finds,
+else every agent with a global skills directory), and leaves alone a repository whose skills are
+all installed; `--cli-skill-only` installs this skill alone. A step that fails exits 11
+(`local_io`), with the command that does it by hand in `error.recovery.command`; without `npx`
+it exits 5 (`not_found`). An installed copy of this skill stays at its release: the `command` of
+its source in `result.sources` installs this release's over it. `npx meshy-cli@latest install`
+also installs the CLI with npm first, unless this version or a later one is installed already;
+`meshy install` does that step only when the npm package's `meshy` started it.
 

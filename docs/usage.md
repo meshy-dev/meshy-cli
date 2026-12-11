@@ -393,22 +393,31 @@ skills in [meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent) build
 on it.
 
 ```bash
-npx meshy-cli@latest install            # this CLI, then every skill, for the agents on this machine
+npx meshy-cli@latest install            # this CLI with npm, then every skill
 meshy skills install                    # the skills alone
 meshy skills install --cli-skill-only   # the meshy-cli skill alone
 meshy skills list                       # the skills this binary carries
 meshy skills read meshy-cli             # its SKILL.md; meshy-cli/references/auth.md for a reference
 ```
 
-`install` and `skills install` put the skills into each agent's skill
-directory in your home directory with the open skills installer (`npx skills`,
-which needs Node.js 22.20 or later): `meshy-cli` from this release's tag on
-GitHub, and the 3D skills from meshy-3d-agent. A repository whose skills are
-installed already is left alone (`npx skills update -g` updates them), and a
-step that fails prints the command that does it by hand, such as
-`npx skills add meshy-dev/meshy-cli -g -y`. `install` first installs this
-version of the CLI with npm, unless it or a later one is installed already;
-it never uses `sudo`. `npm install` itself installs no skill.
+`install` and `skills install` put the skills into skill directories in
+your home directory with the open skills installer (`npx skills`, which needs
+Node.js 22.20 or later): `meshy-cli` from this release's tag on GitHub, and
+the 3D skills from meshy-3d-agent. The installer picks the agents: the one it
+runs in, else those it finds on this machine, else every agent it supports
+that has a global skills directory. A repository whose skills are installed
+already is left alone. `npx skills update -g` updates the 3D skills; the
+`meshy-cli` skill stays at the release it came from, and to bring it to this
+one, run the `command` of its source in the result, which installs from this
+release's tag over it:
+`npx --yes skills@1 add https://github.com/meshy-dev/meshy-cli/tree/v<version>/skills/meshy-cli -g -y`.
+A step that fails prints the command that does it by hand.
+
+Started through npm (`npx meshy-cli@latest install`), `install` first
+installs this version of the CLI with npm, unless it or a later one is
+installed already as `meshy-cli` or `@meshy-ai/cli`; a binary from a release
+archive skips that step. It never uses `sudo`. `npm install` itself installs
+no skill.
 
 `skills list` and `skills read` read the copy in the binary, written for its
 version, and need no network: an agent without the skill installed reads it

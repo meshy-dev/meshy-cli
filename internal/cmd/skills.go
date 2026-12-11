@@ -236,12 +236,16 @@ func newSkillsInstallCommand() *cobra.Command {
 		Use:   "install",
 		Short: "Install the Meshy agent skills into your agents' skill directories",
 		Long: "Install the agent skills with the open skills installer (npx skills, which needs\n" +
-			"Node.js 22.20 or later), for every agent it detects, in your home directory: the\n" +
+			"Node.js 22.20 or later) into skill directories in your home directory: the\n" +
 			"meshy-cli skill from meshy-dev/meshy-cli, as this release has it, and the 3D skills\n" +
-			"from meshy-dev/meshy-3d-agent (--cli-skill-only leaves those out). A repository\n" +
-			"whose skills are all installed already is left alone; npx skills update -g updates\n" +
-			"them. The installer's output goes to stderr. When an install fails, the result and\n" +
-			"the hint give the command that installs it by hand.",
+			"from meshy-dev/meshy-3d-agent (--cli-skill-only leaves those out). The installer\n" +
+			"picks the agents: the one it runs in, else those it finds on this machine, else\n" +
+			"every agent it supports that has a global skills directory.\n\n" +
+			"A repository whose skills are all installed already is left alone. npx skills update\n" +
+			"-g updates the 3D skills; the meshy-cli skill stays at the release it came from, and\n" +
+			"its source's command in the result installs this release's over it. The installer's\n" +
+			"output goes to stderr. When an install fails, the result and the hint give the\n" +
+			"command that installs it by hand.",
 		Example: "  meshy skills install\n  meshy skills install --cli-skill-only",
 		Args:    cobra.NoArgs,
 	}
@@ -250,7 +254,8 @@ func newSkillsInstallCommand() *cobra.Command {
 		res, warnings, err := installSkills(ctx, inv, cliOnly)
 		if err != nil {
 			err.Result = res
-			return nil, warnings, err
+			err.Warnings = append(err.Warnings, warnings...)
+			return nil, nil, err
 		}
 		return res, warnings, nil
 	})
@@ -297,7 +302,15 @@ func installSkills(ctx context.Context, inv *Invocation, cliOnly bool) (*skillsI
 			continue
 		}
 		fmt.Fprintf(inv.Stderr, "Installing %s from %s…\n", strings.Join(r.skills, ", "), s.Source)
-		code, err := runTool(ctx, npx, strings.Fields(strings.TrimPrefix(s.Command, "npx ")), inv.Stderr, inv.Stderr)
+		// With --json the installer exits 1 when it installed a skill
+		// nowhere (skipped) as well as when one failed, and prints a JSON
+		// array on stdout, its progress on stderr. The array is shown only
+		// when the install did not succeed: it says why.
+		var report bytes.Buffer
+		code, err := runTool(ctx, npx, append(strings.Fields(strings.TrimPrefix(s.Command, "npx ")), "--json"), &report, inv.Stderr)
+		if code != 0 {
+			_, _ = inv.Stderr.Write(report.Bytes())
+		}
 		if ctx.Err() != nil {
 			s.Status = "failed"
 			return res, warnings, interrupted("installing " + s.Source)
@@ -345,14 +358,18 @@ func installedSkills(ctx context.Context, npx string) ([]string, error) {
 		return nil, fmt.Errorf("exit %d: %s", code, strings.TrimSpace(errOut.String()))
 	}
 	var list []struct {
-		Name string `json:"name"`
+		Name   string `json:"name"`
+		Status string `json:"status"`
 	}
 	if err := json.Unmarshal(out.Bytes(), &list); err != nil {
 		return nil, fmt.Errorf("its list is not JSON: %w", err)
 	}
 	var names []string
 	for _, s := range list {
-		names = append(names, s.Name)
+		// "missing": in the installer's lock file, but not on disk.
+		if s.Status != "missing" {
+			names = append(names, s.Name)
+		}
 	}
 	return names, nil
 }
@@ -445,25 +462,32 @@ func newInstallCommand() *cobra.Command {
 		}
 		skillsRes, warnings, serr := installSkills(ctx, inv, cliOnly)
 		res.Skills = skillsRes
+		var fail *output.Error
 		switch {
 		case serr != nil && serr.Code == output.CodeInterrupted:
-			serr.Result = res
-			return nil, warnings, serr
+			fail = serr
 		case res.CLI.Status == "failed":
 			hint := "Run by hand: " + res.CLI.Command
 			if serr != nil {
 				hint += " ; " + manualCommands(res.Skills)
 			}
-			return nil, warnings, &output.Error{
+			msg := "npm could not install " + res.CLI.Package + "@" + res.CLI.Version
+			if res.CLI.Reason != "" {
+				msg = "the CLI was not installed: " + res.CLI.Reason
+			}
+			fail = &output.Error{
 				Code:     output.CodeLocalIO,
-				Message:  "npm could not install " + res.CLI.Package + "@" + res.CLI.Version,
-				Result:   res,
+				Message:  msg,
 				Recovery: &output.Recovery{Action: "run_hint", Command: res.CLI.Command},
 				Hint:     hint + ". Where global installs are refused, npm exec --yes --package=" + res.CLI.Package + "@" + res.CLI.Version + " -- meshy runs the CLI without installing it.",
 			}
 		case serr != nil:
-			serr.Result = res
-			return nil, warnings, serr
+			fail = serr
+		}
+		if fail != nil {
+			fail.Result = res
+			fail.Warnings = append(fail.Warnings, warnings...)
+			return nil, nil, fail
 		}
 		return res, warnings, nil
 	})
@@ -489,7 +513,13 @@ func installCLI(ctx context.Context, inv *Invocation) cliInstall {
 		r.Status, r.Reason, r.Command = "failed", "npm is not on PATH", "npm install -g "+pkg+"@"+version.Version
 		return r
 	}
-	globals, _ := npmGlobals(ctx, npm)
+	globals, err := npmGlobals(ctx, npm)
+	if err != nil {
+		// Installing without knowing what is there could downgrade the CLI
+		// or install a second package over the meshy command.
+		r.Status, r.Reason, r.Command = "failed", "could not read the globally installed npm packages: "+err.Error(), "npm install -g "+pkg+"@"+version.Version
+		return r
+	}
 	for _, name := range []string{pkg, otherPackage(pkg)} {
 		have, ok := globals[name]
 		if !ok {
@@ -527,19 +557,29 @@ func otherPackage(pkg string) string {
 }
 
 // npmGlobals maps the globally installed npm packages to their versions.
+// The settings that would leave installed packages out of the list (link,
+// package-lock-only) are turned off for this call.
 func npmGlobals(ctx context.Context, npm string) (map[string]string, error) {
 	var out bytes.Buffer
-	// npm ls exits 1 on problems it also reports in the JSON; read it anyway.
-	if _, err := runTool(ctx, npm, []string{"ls", "-g", "--depth=0", "--json"}, &out, io.Discard); err != nil {
+	// npm ls exits 1 on problems it also reports in the JSON (ELSPROBLEMS,
+	// an extraneous or invalid package): the list is still whole.
+	code, err := runTool(ctx, npm, []string{"ls", "-g", "--depth=0", "--json", "--link=false", "--package-lock-only=false"}, &out, io.Discard)
+	if err != nil {
 		return nil, err
 	}
 	var tree struct {
 		Dependencies map[string]struct {
 			Version string `json:"version"`
 		} `json:"dependencies"`
+		Error *struct {
+			Code string `json:"code"`
+		} `json:"error"`
 	}
 	if err := json.Unmarshal(out.Bytes(), &tree); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("npm ls exited %d with no JSON list", code)
+	}
+	if tree.Error != nil && tree.Error.Code != "ELSPROBLEMS" {
+		return nil, fmt.Errorf("npm ls exited %d: %s", code, tree.Error.Code)
 	}
 	m := map[string]string{}
 	for name, d := range tree.Dependencies {
