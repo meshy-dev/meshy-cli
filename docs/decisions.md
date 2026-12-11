@@ -2501,14 +2501,16 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   read; otherwise, when `npm root -g` fails or a package directory holds
   files but no readable version, the step installs nothing and gives no
   command that writes: its reason names the two `package.json` files to
-  check, and the run's recovery is a failed skill's command if there is
-  one. With npm's view known, an older package is upgraded, and with
+  check, or, when `npm root -g` fails, gives npm's error to fix before
+  running again. With npm's view known, an older package is upgraded, and with
   neither installed the launching package is installed. When the other
   package is installed at an older version, that one is upgraded: both
   install the `meshy` command, and npm refuses the second. No `sudo`, no
   npm setting. Then the skills, as `skills install`. A failed step does not
-  stop the other; the run then fails `local_io`, with the CLI's command as
-  the recovery and every failed step's command in the hint.
+  stop the other; the run then fails `local_io`. Its recovery is the
+  command of a write that ran and failed: npm's install of the CLI, else the
+  first failed skills source; the hint lists each of them, and the CLI's
+  reason when it wrote nothing.
 - `skills` is one of the commands that start no update check: it calls no
   API command.
 - Not run from npm's `postinstall`: an install script runs on every install,

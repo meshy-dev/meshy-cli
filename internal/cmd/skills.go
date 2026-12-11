@@ -452,12 +452,14 @@ func newInstallCommand() *cobra.Command {
 			"  1. Install the CLI globally with npm (npm install -g meshy-cli@<this version>), unless\n" +
 			"     this version or a later one is installed already, as meshy-cli or @meshy-ai/cli\n" +
 			"     (read from their package.json under npm root -g). When that cannot be told, the\n" +
-			"     step installs nothing and says which file to check.\n" +
+			"     step installs nothing and says what to check: the two package.json files, or\n" +
+			"     the npm error when npm root -g fails.\n" +
 			"     Skipped for a binary npm did not start, such as one from a release archive.\n" +
 			"  2. Install the agent skills, as meshy skills install does (--cli-skill-only for the\n" +
 			"     meshy-cli skill alone).\n\n" +
-			"A step that fails does not stop the other; the result and the hint give the command\n" +
-			"that does it by hand. It never runs with sudo and changes no npm setting.",
+			"A step that fails does not stop the other. The result and the hint give the command\n" +
+			"that does a failed install by hand: npm's install of the CLI when it ran and failed,\n" +
+			"and each failed skills source. It never runs with sudo and changes no npm setting.",
 		Example: "  npx meshy-cli@latest install\n  meshy install --cli-skill-only",
 		Args:    cobra.NoArgs,
 	}
