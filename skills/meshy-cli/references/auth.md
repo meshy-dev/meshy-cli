@@ -23,7 +23,10 @@ call, so it says whether a credential exists, not whether the site still accepts
   absent). Confirm it with the free balance call below.
 - exit 3, `ok: false`, `error.code: "auth"`, `result.authenticated: false`: no usable credential.
   With `result.needs_login` the site stopped accepting that stored login: sign the same profile
-  in again, as the first bullet below says. Without it, log in (section 2).
+  in again, as the first bullet below says. Without it, an empty `result.profiles` means nothing
+  is stored: log in (section 2). An `error.message` starting `The stored login cannot be read`
+  means a listed login this shell cannot open: start no login, and follow its reason
+  ([troubleshooting.md](troubleshooting.md), *Sign-in and connectivity*).
 
 ```bash
 meshy balance get --format json
@@ -38,9 +41,10 @@ Exit 0 means the session works: continue with this account. **No new login.** Ex
   it is: run the same command again outside the sandbox, asking the user to allow that if the
   host requires approval, and start no login.
 - `kind: "oauth"` from `source: "file"`, or `needs_login`: the stored login expired or was
-  revoked. When `balance get` or `auth status` names a login in `error.recovery.command`, run
-  that command, adding `--format json`: the CLI writes one only when it keeps the profile and its
-  site. Otherwise do not sign in from here, since a login the CLI did not write can land in
+  revoked. When `balance get` or `auth status` names a login in `error.recovery.command` whose
+  `--region` is the job's site, run that command, adding `--format json`: the CLI writes one only
+  for the profile and the region the login was stored for, and a `MESHY_REGION` or `--region` the
+  job sets can point elsewhere. Otherwise do not sign in from here, since a login the CLI did not write can land in
   another profile or on the other site (a plain `auth login` writes `default`, for the active
   profile's site). Stop before any paid step and ask the user to sign that profile in again in
   their own terminal, on the job's own API base and credentials settings, as `error.hint` says.
@@ -75,8 +79,9 @@ The CLI signs in with a device code. It writes the instruction to **stderr**, th
 the user approves or the code expires (about 10 minutes):
 
 ```text
-To sign in, open https://www.meshy.ai/device and enter the code WXYZ-1234
-  (or open https://www.meshy.ai/device?user_code=WXYZ-1234)
+To sign in, open https://www.meshy.ai/oauth/device and enter the code WXYZ-1234
+  (or open https://www.meshy.ai/oauth/device?user_code=WXYZ-1234)
+Waiting for the approval (the code expires in 10m0s)...
 ```
 
 Read that instruction as soon as it appears (ignore preceding npm notices) and show the URL

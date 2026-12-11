@@ -46,6 +46,26 @@ answer, with the same `--api-key-file` or `--profile` the job uses.
   (`kind: "oauth"`, `source: "file"`, or `needs_login`) is signed in again into the same profile
   on its own site, as [auth.md](auth.md), section 1 says; a refused API key, from any source, is
   reported to the user, not replaced by a login. Do not delete profiles.
+- **Stored login cannot be read** (exit 3, `auth`, from `auth status` or any signed-in command,
+  with an `error.message` starting `The stored login cannot be read`; `auth status` still lists
+  the profile in `result.profiles`, with no `kind` and no `needs_login`): neither a refusal nor a
+  missing login. The key that opens it ([auth.md](auth.md), section 3) cannot be used here, and
+  the site was never asked. Start no login, and do not delete profiles; the rest of the message
+  gives the reason:
+  - `the … key could not be read (…)` for any reason but `is corrupt` (a locked OS keychain,
+    `permission denied` on the key file, a sandbox or SSH session that cannot reach the OS
+    store): access to the key failed. Ask the user to restore it, or run the same command again
+    outside the sandbox, then repeat the free check. A new login is no way out: while a key file
+    cannot be read, the CLI cannot save one either (exit 11, `local_io`, after the user approved).
+  - `the file key could not be read (… is corrupt)` or `its file key is unusable`: the key file
+    itself is broken, and the CLI seals every new login with it, so none can be saved. Tell the
+    user, and start no login until they repair or replace it.
+  - Any other reason (an OS store key that is corrupt or unusable, a key that `is gone`, a value
+    that `does not match`, a sealed value of unknown format): the key no longer opens this login,
+    and a new one can still be saved. Tell the user, and sign in again only when they agree, as
+    for a refused login ([auth.md](auth.md), section 1), with the job's `--profile` or else
+    `result.active_profile`; never with a plain `meshy auth login`, which writes `default` and
+    makes it active.
 - **Refresh failure**: a still-valid access token may keep working; an expired one cannot.
   Exit 3 whose message says the refresh needs to write the credentials file means a sandbox, not
   a refused login: run the command outside it.
