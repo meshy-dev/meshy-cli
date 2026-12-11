@@ -64,9 +64,9 @@ first.
 - The package has no JavaScript API: `require('meshy-cli')` no longer finds
   anything. Run the `meshy` command.
 - The agent skill is no longer in the npm package. Meshy's agent skills are in
-  [meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent); they are
-  written for 0.8 and install it, so keep them on 0.8 until they are updated
-  for 1.0.
+  [meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent): its 1.x
+  releases are written for meshy-cli 1.x (1.0.1 or later) and install it, and
+  its 0.9.x releases are for 0.8. Upgrade the CLI first, then the skills.
 
 ## Commands
 

@@ -1,135 +1,261 @@
 # meshy-cli
 
-> **This is meshy-cli 1.0**: a rewrite in Go that calls the Meshy API v2. The
-> commands changed: see
-> [Upgrading from 0.8](https://github.com/meshy-dev/meshy-cli/blob/main/docs/upgrading.md).
-> To stay on 0.8, install `meshy-cli@0.8`. Its guide is on the
-> [release/0.8 branch](https://github.com/meshy-dev/meshy-cli/tree/release/0.8#readme),
-> written when 0.8 was the default: add `@0.8` to the install commands there.
+The command line for the [Meshy API](https://docs.meshy.ai/en/api/): turn a
+prompt or a photo into a 3D model, then texture, remesh, rig, animate or print
+it, from a terminal, a script or an AI agent.
 
-The command line for the [Meshy API](https://docs.meshy.ai/en/api/): text-to-3D,
-image-to-3D, text-to-motion, remesh, convert, resize, UV unwrap, rigging,
-animation, retexture, 2D images, printability, auto split, multi-color print,
-photo to bas-relief, Creative Lab products and usage records, plus the local
-helpers a 3D-printing or agent workflow needs. Built for people and AI agents:
-a terminal gets a readable view, a pipe or an agent gets JSON.
+[![npm](https://img.shields.io/npm/v/meshy-cli)](https://www.npmjs.com/package/meshy-cli)
+[![License: MIT](https://img.shields.io/github/license/meshy-dev/meshy-cli)](https://github.com/meshy-dev/meshy-cli/blob/main/LICENSE)
+[![CI](https://github.com/meshy-dev/meshy-cli/actions/workflows/go.yml/badge.svg?branch=main)](https://github.com/meshy-dev/meshy-cli/actions/workflows/go.yml)
 
-## Install
+[Why](#why-meshy-cli) · [Where to start](#where-to-start) · [What it does](#what-it-does) · [Quick start](#quick-start) · [Agent skills](#agent-skills) · [Log in](#log-in) · [Commands](#three-layers-of-commands) · [Going further](#going-further) · [Safety](#safety-and-spending) · [Contributing](#contributing)
+
+> Coming from 0.8? The commands changed in 1.0: see [Upgrading from 0.8](https://github.com/meshy-dev/meshy-cli/blob/main/docs/upgrading.md).
+
+## Why meshy-cli
+
+- **Built for agents:** JSON whenever stdout is not a terminal, stable exit
+  codes, and a create whose outcome is unknown is never sent again.
+- **Follows the API:** commands and flags come from the published API
+  reference, so what the API adds works without upgrading.
+- **One command, one model:** `meshy make "a red sports car" -o car/`.
+- **Local 3D-printing tools:** measure a model, scale it for print and open it
+  in a slicer, with nothing uploaded.
+- **Credentials in the OS key store:** a browser sign-in, stored encrypted.
+- **One install:** `npm i -g meshy-cli`, a native binary for macOS, Linux and
+  Windows.
+
+## Where to start
+
+| You are | Start with |
+|---|---|
+| A person at a terminal | [Quick start for people](#for-people), then [Using meshy-cli](https://github.com/meshy-dev/meshy-cli/blob/main/docs/usage.md) |
+| Setting up an AI agent | [Quick start for agents](#for-ai-agents) and the [agent skills](#agent-skills) |
+| Writing a script or a CI job | [Going further](#going-further), then [Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/main/docs/scripting.md) |
+| Preparing 3D prints | The [printing skill](#agent-skills) and the [local helpers](https://github.com/meshy-dev/meshy-cli/blob/main/docs/usage.md#local-helpers) |
+
+## What it does
+
+| Area | What | Commands |
+|---|---|---|
+| Generate | A textured model from a prompt, an image or several views | `make`, `text-to-3d`, `image-to-3d`, `multi-image-to-3d` |
+| Post-process | Fewer faces, another format, a real size, UVs, a reshaped mesh | `remesh`, `convert`, `resize`, `uv-unwrap`, `model-edit` |
+| Texture | New textures from a prompt or a reference image | `retexture` |
+| Rig and animate | Rig a character; animate it from a library, a prompt or a video | `rigging`, `animations`, `text-to-motion`, `video-to-motion` |
+| 2D images | Generate an image, or edit and combine images | `text-to-image`, `image-to-image` |
+| Print | Printability analysis and repair, multi-color, auto split, photo to bas-relief | `print`, `relief` |
+| Creative Lab | Figures, keycaps, lamps, keychains and more from a photo | `creative-lab` |
+| Local tools | Viewer, measurements, face-count gate, print preparation, slicers | `view`, `inspect`, `mesh`, `slicer` |
+| Account | Logins, credit balance, your tasks, usage records | `auth`, `balance`, `tasks`, `usage` |
+
+## Quick start
+
+### For people
 
 ```bash
-npm i -g meshy-cli        # installs `meshy` and `meshy-cli`
-meshy --version
-meshy doctor              # checks this machine's setup, sends nothing
+npm i -g meshy-cli                          # installs the `meshy` command
+meshy auth login                            # prints a link and a code: approve them in any browser
+meshy make "a red sports car" --dry-run     # the request and the credit estimate; sends nothing
+meshy make "a red sports car" -o car/       # waits, then saves model.glb, thumbnail.png and meta.json
+meshy view car/model.glb                    # an interactive viewer in your browser; nothing is uploaded
 ```
 
-The CLI is a native binary. npm installs the build for your platform (macOS,
-Linux and Windows, each on x64 and arm64) as an optional dependency, so do not
-install with `--omit=optional`. The `meshy` command npm puts on your PATH is a
-small Node.js script that starts that binary, so it needs Node.js (tested with
-22 and 24); the archives below run without it.
+The binary is an optional dependency, so do not use `--omit=optional`. Its
+launcher needs Node.js; the [release archives](https://github.com/meshy-dev/meshy-cli/releases)
+do not. `meshy doctor` checks the setup.
+[`@meshy-ai/cli`](https://www.npmjs.com/package/@meshy-ai/cli) is the same
+build: install one of the two, since both provide `meshy`.
 
-To run it without installing:
+### For AI agents
 
-```bash
-npm exec --yes --package=meshy-cli@latest -- meshy --version
-```
+Read results from stdout with `--format json`; messages go to stderr.
 
-Each release on
-[GitHub](https://github.com/meshy-dev/meshy-cli/releases) also has an archive
-per platform and a `checksums.txt`.
+1. **Find the CLI.** `meshy --version` prints 1.x. Without it, run
+   `npm i -g meshy-cli`, or, where global installs are not allowed, use
+   `npm exec --yes --package=meshy-cli@1 -- meshy` in place of `meshy`.
+2. **Check the login.** `meshy auth status --format json` exits 3 when you
+   need to sign in; `meshy balance get` (free) confirms the API accepts it.
+3. **Sign in.** Run `meshy auth login` and keep it running. It prints:
 
-The same build is published as
-[`@meshy-ai/cli`](https://www.npmjs.com/package/@meshy-ai/cli), at the same
-versions: `npm i -g @meshy-ai/cli` installs 1.0 and `@meshy-ai/cli@0.8` 0.8.
-**Install one, not both**: they share the `meshy` command, and npm refuses the
-second with `EEXIST`. To switch, `npm uninstall -g` the one you have first.
+   ```text
+   To sign in, open https://www.meshy.ai/oauth/device and enter the code ABCD-1234
+     (or open https://www.meshy.ai/oauth/device?user_code=ABCD-1234)
+   ```
+
+   Send the link and code to the user exactly as printed, and wait: the
+   command exits once they approve (within about 10 minutes). Do not ask for
+   an API key or start a second login.
+4. **Estimate.** `meshy make "a low-poly fox" --dry-run --format json` sends
+   nothing. Tell the user `result.estimated_credits` and wait for their go-ahead.
+5. **Run** within the approved budget:
+   `meshy make "a low-poly fox" -o fox/ --max-credits 30 --format json`.
+   Check `ok` or the exit code, then read `result.submission.task_id` and
+   `result.downloads.files[].path`.
+6. **On failure,** follow `error.recovery` or `error.hint`. Exit 10
+   (`submission_unknown`) means a task may exist: find it with
+   `meshy tasks list` instead of creating again.
+
+## Agent skills
+
+[meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent) has two skills
+that teach coding agents to use meshy-cli 1.x, quoting a credit estimate and
+staying within the budget the user approves:
+
+| Skill | Handles |
+|---|---|
+| [meshy-3d-generation](https://github.com/meshy-dev/meshy-3d-agent/tree/main/skills/meshy-3d-generation) | Text, image and multi-view to 3D, 2D images, textures, remeshing, conversion, sizing, UVs, rigging, animation |
+| [meshy-3d-printing](https://github.com/meshy-dev/meshy-3d-agent/tree/main/skills/meshy-3d-printing) | White models, multi-color 3MF, printability analysis and repair, Creative Lab, slicers |
+
+To install the CLI and both skills, give your agent this prompt:
+
+> Help me install Meshy CLI and the meshy-3d-agent skills:
+> https://raw.githubusercontent.com/meshy-dev/meshy-3d-agent/main/INSTALL.md
+
+The [meshy-3d-agent README](https://github.com/meshy-dev/meshy-3d-agent#readme)
+covers installing them by hand.
 
 ## Log in
 
-```bash
-meshy auth login                                # prints a link and a code: approve it in any browser
-meshy auth login --with-key msy_your_key_here   # or store an API key
-meshy auth status
-```
+| Command | What it does |
+|---|---|
+| `meshy auth login` | Prints a link and a code on stderr and waits while you approve the code in any browser; works over SSH and in containers |
+| `meshy auth login --with-key msy_…` | Stores an API key instead |
+| `meshy auth status` | Which credential is in effect, from where, and whose; exit 3 when there is none |
+| `meshy auth logout` | Removes the stored login, revoking an OAuth login on the server first; `--all` removes every profile |
 
-Signed in with meshy-cli 0.8 already? 1.0 uses the same stored login.
+Get an API key at <https://www.meshy.ai/developers/keys>. `MESHY_API_KEY`
+uses one without storing it, ahead of any stored login. **Creative Lab takes an
+API key only.** The China site, profiles and 0.8 logins are in
+[Log in](https://github.com/meshy-dev/meshy-cli/blob/main/docs/usage.md#log-in).
 
-In CI, set `MESHY_API_KEY` instead; it wins over a stored login. Get a key at
-<https://www.meshy.ai/developers/keys>. Creative Lab takes an API key only.
+## Three layers of commands
 
-## Your first model
+| Layer | Commands | Use it when |
+|---|---|---|
+| 1. Workflows | `make`, `creative-lab`, the local tools | you want the result in one step |
+| 2. API commands | `<command> create`, `tasks`, `download` | you need a parameter `make` does not set, or a chain of tasks |
+| 3. Raw requests | `meshy api <method> <path>` | the CLI has no command for an endpoint yet |
 
-One command, one model. `make` runs one task: a prompt makes a text-to-3D
-model, an image an image-to-3D model, both with 4K PBR textures and a GLB:
-
-```bash
-meshy make "a red sports car" --dry-run   # the request and the credit estimate; sends nothing
-meshy make "a red sports car" -o car/     # waits, then saves model.glb, thumbnail.png and meta.json
-meshy make ./cat.png -o cat/              # a local image works too
-```
-
-The API v2 endpoints are also commands, named after their path:
-
-```bash
-meshy image-to-3d create --image-url ./cat.png --texture-model meshy-7   # returns the task at once
-meshy tasks wait <task-id> -o cat/                                       # waits, then saves its files
-meshy text-to-3d create --prompt "a toy robot" --texture-model meshy-7 --wait -o robot/
-meshy tasks list
-meshy download <task-id> --list
-meshy balance get
-meshy schema                     # the API commands this run has
-meshy schema rigging create      # one command's flags, schemas and billing
-```
-
-A create returns as soon as the API accepts the task; `--wait` waits for it,
-and `-o` saves its files. API tasks of every type are read with
-`meshy tasks get`, `list`, `wait`, `stream` and `delete` (Creative Lab has
-commands of its own). `meshy <command> --help` documents each command, and
-`meshy api GET /v2/balance` sends a request as written, for an endpoint the CLI
-does not have yet.
-
-## For scripts and agents
-
-stdout is the result and nothing else; progress and messages go to stderr.
-Whenever stdout is not a terminal, a command prints its result as one
-`meshy.cli/v2` envelope in JSON (`schema_version`, `command`, `ok`, `result`,
-`error`, `warnings`, and `meta`, which names the API reference the commands
-came from); a terminal gets a readable view of it. Help (`--help`,
-`meshy help …`, a command group run alone such as `meshy auth`) and
-`--version` print plain text, and `tasks stream --format ndjson` prints a
-line per event, as
-[Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/main/docs/scripting.md)
-says. Say `--format json` and the shape never depends on how you are run:
+**Workflows.** `make` runs one text-to-3d task for a prompt, or one
+image-to-3d task for an image, both with 4K PBR textures and a GLB:
 
 ```bash
-meshy text-to-3d create --prompt "a cactus" --texture-model meshy-7 --format json \
-  | jq -r .result.submission.task_id
+meshy make ./cat.png -o cat/
+meshy creative-lab figure prototype create --image-url ./photo.png --wait
 ```
 
-The API commands and their flags follow the API reference the docs site
-publishes, so a parameter or command the API adds works without upgrading;
-`MESHY_CATALOG=embedded` keeps a script to the ones this release was built
-with, and `meshy catalog status` says which reference a run uses.
+**API commands** are the API v2 endpoints named after their path
+(`POST /v2/rigging` is `meshy rigging create`), with the request's fields as
+flags. `--wait` waits and `-o` saves the files; chain tasks by id:
 
-Exit codes are stable (`3` auth, `8` timed out, `10` submission unknown, …),
-and a create whose outcome is unknown is never sent again behind your back. The envelope, the
-create, wait and download rules and the exit codes are in
+```bash
+meshy image-to-3d create --image-url ./cat.png --texture-model meshy-7 --wait -o cat/
+meshy rigging create --input-task-id <task-id> --wait
+meshy tasks list --page-size 5
+```
+
+**Raw requests** go out as written and keep no record of creates, so do not
+use them for a paid create a script may repeat:
+
+```bash
+meshy api GET /v2/balance
+```
+
+## Going further
+
+### Output and exit codes
+
+`--format` takes `json`, `pretty` or `ndjson`. Unset, it is `pretty` on a
+terminal and `json` everywhere else; do not parse `pretty`, which drops
+fields. `ndjson` puts the envelope on one line, and `tasks stream` a line per
+event. Help and `--version` are plain text. A success, from
+`meshy make "a red sports car" --dry-run --format json`:
+
+```json
+{
+  "schema_version": "meshy.cli/v2",
+  "command": "make",
+  "ok": true,
+  "result": {
+    "dry_run": true, "route": "text", "command": "text-to-3d create", "estimated_credits": 30,
+    "request": { "method": "POST", "url": "https://api.meshy.ai/openapi/v2/text-to-3d", "headers": {}, "body": { … } },
+    "note": "Estimates only: …"
+  },
+  "error": null,
+  "warnings": [],
+  "meta": { "catalog": { "source": "remote", "version": "…", "sha256": "…", "url": "https://docs.meshy.ai/api/v2/openapi.json" } }
+}
+```
+
+A failure, from `meshy balance get` with no login (exit 3):
+
+```json
+{
+  "schema_version": "meshy.cli/v2",
+  "command": "balance.get",
+  "ok": false,
+  "result": null,
+  "error": {
+    "code": "auth",
+    "message": "No credentials found. Export MESHY_API_KEY, pass --api-key-file, or log in.",
+    "http_status": null, "retryable": false,
+    "recovery": { "action": "login", "automatic": false },
+    "hint": "Run: meshy auth login  (or export MESHY_API_KEY)"
+  },
+  "warnings": [],
+  "meta": { "catalog": { … } }
+}
+```
+
+Check `ok` or the exit code. `ok` is about the command, not the task: a
+`tasks get` of a FAILED task is `ok: true`, with `result.task.status` FAILED.
+
+| Exit | `error.code` | Meaning |
+|---|---|---|
+| 0 | | success |
+| 1 | `task_failed`, … | the task FAILED or was CANCELED, or another error |
+| 2 | `usage` | a flag or argument problem |
+| 3 | `auth` | no usable credential, or the API refused it |
+| 4 | `validation` | the request is invalid |
+| 7 | `network` | a network failure |
+| 8 | `timed_out` | the wait timed out; the task keeps running |
+| 9 | `credit` | not enough credits |
+| 10 | `submission_unknown` | a create was sent and its outcome is unknown |
+| 130 | `interrupted` | Ctrl-C |
+
+Every exit code, and the rules for creates, waits and downloads, are in
 [Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/main/docs/scripting.md).
 
-## Documentation
+### Dry runs, schemas and the API reference
 
-- [Using meshy-cli](https://github.com/meshy-dev/meshy-cli/blob/main/docs/usage.md):
-  logins, `make`, the commands and where they come from, downloads, local
-  helpers, environment variables
-- [Scripts and agents](https://github.com/meshy-dev/meshy-cli/blob/main/docs/scripting.md):
-  the envelope, create and wait, downloads, exit codes
-- [Upgrading from 0.8](https://github.com/meshy-dev/meshy-cli/blob/main/docs/upgrading.md):
-  the commands, flags and API v2 changes
-- [Developing](https://github.com/meshy-dev/meshy-cli/blob/main/docs/development.md):
-  building from source
-- [Meshy API reference](https://docs.meshy.ai/en/api/): parameters and credit
-  costs
+- `--dry-run` on `make` and the API commands prints the request and sends
+  nothing; `make` adds `estimated_credits`.
+- `meshy schema rigging create` shows a command's flags, JSON Schemas, OAuth
+  scopes, billing and response; `meshy schema` lists them all.
+- `MESHY_CATALOG=embedded` keeps to the API reference this release was built
+  with; `meshy catalog status` says which one is in use.
+
+## Safety and spending
+
+- **An agent spends your credits.** It runs as your login; `meshy schema`
+  marks the commands that may charge (`"billing": "may-charge"`).
+- **Estimate first.** `meshy make … --dry-run` shows the estimate and
+  `--max-credits` refuses a run that costs more. `meshy balance get` is free;
+  prices are at <https://docs.meshy.ai/en/api/pricing>.
+- **No blind retries.** A create whose outcome is unknown is not sent again:
+  look for its task before creating again. Running `make` again pays again.
+- **Credentials are encrypted.** The OS key store keeps the key, or a `0600`
+  file where there is none (CI, containers).
+- **In CI, use `MESHY_API_KEY`** from your CI's secret store; it is never stored.
+- **Keep keys out of prompts and repositories;** an agent signs in through
+  the browser instead. Report vulnerabilities as
+  [SECURITY.md](https://github.com/meshy-dev/meshy-cli/blob/main/SECURITY.md) says.
+
+## Contributing
+
+Issues and pull requests are welcome. Building and testing from source is in
+[Developing meshy-cli](https://github.com/meshy-dev/meshy-cli/blob/main/docs/development.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](https://github.com/meshy-dev/meshy-cli/blob/main/LICENSE).
