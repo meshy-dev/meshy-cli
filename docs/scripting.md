@@ -364,8 +364,9 @@ meshy inspect model chair.glb --format json |
 ## Agent skill
 
 Meshy's agent skills for Claude Code, Cursor and other agents are in
-[meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent). They are
-written for meshy-cli 0.8 and install it: keep them on 0.8 until they are
-updated for 1.0. An agent using 1.0 can learn its commands on demand: `meshy schema` lists the API commands,
+[meshy-3d-agent](https://github.com/meshy-dev/meshy-3d-agent). Its 1.x
+releases are written for meshy-cli 1.x (1.0.1 or later) and install it; its
+0.9.x releases are for 0.8. An agent can also learn the commands on demand:
+`meshy schema` lists the API commands,
 `meshy schema <command>` describes one (flags, JSON Schemas, OAuth scopes,
 billing, the response), and `meshy <command> --help` documents every command.
