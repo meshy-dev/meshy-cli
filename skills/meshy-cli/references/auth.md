@@ -155,6 +155,13 @@ no longer set), pass that base as `--base-url-v2`. A command that drops one can 
 account's tasks, or send the credential to another site; when the job's site is not known,
 confirm it before any signed-in command.
 
+When that first `auth status` read a login stored in a profile (`source: "file"`), its
+`result.profile` is part of the identity: pass it as `--profile` on every later signed-in
+command, where the host allows the flag (section 6). Without it each command takes whichever
+profile is active then, and any `auth login` (the user's, another session's) changes that for
+every session. When that profile is gone or holds another login, it is a new sign-in: *After a
+new sign-in* below.
+
 The default store is `~/.config/meshy/credentials.v2.json` (mode 0600); the key or tokens in it
 are encrypted under a key the OS keeps (Keychain, DPAPI or the Secret Service; a `master.key`
 file where none is usable). Every skill and tool that runs the CLI as the same OS user with the

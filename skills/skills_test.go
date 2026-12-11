@@ -462,7 +462,7 @@ func checkCommand(t *testing.T, bin string, env []string, global flagArity, ex e
 		}
 	}
 	runAsIs := !asksHelp && !slices.ContainsFunc(query, isPlaceholder) && len(words) > 0 &&
-		(words[0] == "schema" || slices.Contains(args, "--dry-run"))
+		(words[0] == "schema" || slices.Contains(opts, "--dry-run"))
 	if runAsIs {
 		stdout, stderr, code := run(t, bin, env, query)
 		var e struct {
@@ -494,12 +494,16 @@ func checkCommand(t *testing.T, bin string, env []string, global flagArity, ex e
 		return
 	}
 	if strings.Contains(help, "\nAvailable Commands:") {
-		if rest := words[len(path):]; len(rest) > 0 && !isPlaceholder(rest[0]) {
-			t.Errorf("%s\n`meshy %s` has no command %q", ex.text, strings.Join(path, " "), rest[0])
+		if extra := words[len(path):]; len(extra) > 0 && !isPlaceholder(extra[0]) {
+			t.Errorf("%s\n`meshy %s` has no command %q", ex.text, strings.Join(path, " "), extra[0])
 		}
 		return
 	}
-	positional := nonFlags(args, parseFlags(help))[len(path):]
+	// The words after "--" are arguments as they are.
+	positional := nonFlags(opts, parseFlags(help))[len(path):]
+	if len(rest) > 0 {
+		positional = append(positional, rest[1:]...)
+	}
 	lo, hi := argBounds(usage)
 	// A command named in a sentence with no arguments (`meshy tasks
 	// delete`), or asked for its help, is a mention, not a command line to
