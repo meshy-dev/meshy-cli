@@ -500,6 +500,16 @@ func TestInstall(t *testing.T) {
 		}
 	})
 
+	t.Run("a failed npm install and no npx: not_found, both commands in the hint", func(t *testing.T) {
+		f := &fakeTools{missing: []string{"npx"}, replies: map[string]toolReply{npmRoot: globalRoot(t, nil), "npm install -g meshy-cli@1.1.0": {code: 1}}}
+		f.install(t)
+		r := runEnv(t, withPackage(t, "meshy-cli"), "install", "--format", "json")
+		e := decodeEnv[installResult](t, r)
+		if r.code != 5 || e.Error.Code != "not_found" || !strings.Contains(e.Error.Hint, "npm install -g meshy-cli@1.1.0") || !strings.Contains(e.Error.Hint, addCLI) || strings.Contains(e.Error.Hint, "npm exec") {
+			t.Fatalf("exit %d: %s", r.code, r.stdout)
+		}
+	})
+
 	t.Run("a development build installs no CLI", func(t *testing.T) {
 		setVersion(t, "0.0.0-dev")
 		f := &fakeTools{replies: map[string]toolReply{npxList: allSkills}}

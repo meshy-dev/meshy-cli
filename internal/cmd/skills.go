@@ -504,6 +504,9 @@ func newInstallCommand() *cobra.Command {
 				// No npx, and so no npm exec either: installing Node.js
 				// comes first.
 				code, msg, hint = serr.Code, serr.Message+"; and "+msg, serr.Hint
+				if res.CLI.Command != "" {
+					hint += " ; the CLI, run by hand: " + res.CLI.Command
+				}
 			}
 			fail = &output.Error{
 				Code:     code,
