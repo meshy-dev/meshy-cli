@@ -246,7 +246,8 @@ func TestSkillsInstall(t *testing.T) {
 	})
 
 	t.Run("an unreadable list installs every source", func(t *testing.T) {
-		f := &fakeTools{replies: map[string]toolReply{npxList: {code: 1}}}
+		// A list from a run that failed is not trusted, even one that parses.
+		f := &fakeTools{replies: map[string]toolReply{npxList: {code: 1, stdout: `[{"name":"meshy-cli"},{"name":"meshy-3d-generation"},{"name":"meshy-3d-printing"}]`}}}
 		f.install(t)
 		r := runEnv(t, testEnv(t), "skills", "install", "--format", "json")
 		if r.code != 0 || !slices.Equal(f.calls, []string{npxList, addCLIRun, add3DRun}) || !strings.Contains(r.stdout, "installed_skills_unknown") {
