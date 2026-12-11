@@ -88,15 +88,14 @@ stderr.
 1. **Find the CLI.** Run `meshy --version`. If there is no `meshy`, or it is
    not 1.x, run `npm i -g meshy-cli`. Where a global install is not allowed,
    use `npm exec --yes --package=meshy-cli@1 -- meshy` in place of `meshy`.
-2. **Check the login** with `meshy balance get --format json`, which is free:
-   - Exit 0: the login works. Go to step 4.
-   - Otherwise run `meshy auth status --format json`. If it finds no
-     credential (`"source": null`), sign in (step 3).
-   - If a credential exists but was refused, or anything else failed, tell the
-     user what the error says (`error.hint`, else `error.message`) and stop. Do
-     not sign in over an existing login or API key: recovering those is covered
-     in [Sign in](https://github.com/meshy-dev/meshy-3d-agent/blob/main/INSTALL.md#step-3-sign-in) of the agent skills' install guide.
-3. **Sign in.** Run `meshy auth login` and keep it running. It prints:
+2. **Check the login** with `meshy balance get --format json`, which is free.
+   Exit 0: the login works, so go to step 4. Any other result: decide whether
+   to sign in, and how to recover a login or API key that was refused, as
+   [Sign in](https://github.com/meshy-dev/meshy-3d-agent/blob/main/INSTALL.md#step-3-sign-in) in the agent
+   skills' install guide says. When it says to sign in, do step 3; when it
+   says to tell the user, do that and stop.
+3. **Sign in**, only when step 2 sends you here. Run `meshy auth login` and
+   keep it running. It prints:
 
    ```text
    To sign in, open https://www.meshy.ai/oauth/device and enter the code ABCD-1234
@@ -106,9 +105,9 @@ stderr.
    Send the link and the code to the user exactly as printed, and ask them to
    approve in a browser on any device. Do not ask for an API key, and do not
    start a second login. The command exits once they approve, or when the
-   code expires after about 10 minutes. If it succeeded, go back to step 2;
-   if it failed (the code expired, or the user declined), tell the user and
-   stop.
+   code expires after about 10 minutes. If it succeeded, go back to step 2.
+   If it failed (the code expired, or the user declined), tell the user, and
+   sign in again only if they ask.
 4. **Estimate.** `meshy make "a low-poly fox" --dry-run --format json` sends
    nothing. Tell the user `result.estimated_credits`, and wait for their
    go-ahead before spending.
