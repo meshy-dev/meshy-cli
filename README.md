@@ -86,8 +86,11 @@ Read results from stdout with `--format json`; progress and messages go to
 stderr.
 
 1. **Find the CLI.** Run `meshy --version`. If there is no `meshy`, or it is
-   not 1.x, run `npm i -g meshy-cli`. Where a global install is not allowed,
-   use `npm exec --yes --package=meshy-cli@1 -- meshy` in place of `meshy`.
+   not 1.x, run `npm i -g meshy-cli`. Where npm cannot write its global
+   folder (`EACCES`, `EPERM` or `EROFS`), use
+   `npm exec --yes --package=meshy-cli@1 -- meshy` in place of `meshy`. Where
+   the user or the host declines the install, or the machine's policy forbids
+   installing packages, tell the user what is needed and stop.
 2. **Check the login** with `meshy balance get --format json`, which is free.
    Exit 0: the login works, so go to step 4. Any other result: decide whether
    to sign in, and how to recover a login or API key that was refused, as
