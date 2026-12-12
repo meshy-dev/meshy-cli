@@ -100,9 +100,9 @@ func TestHelp(t *testing.T) {
 		if r.code != 0 {
 			t.Errorf("%q: exit %d", args, r.code)
 		}
-		for _, flag := range []string{"--profile", "--format", "--workspace", "--debug", "--version"} {
-			if !strings.Contains(r.stdout, flag) {
-				t.Errorf("%q: help does not mention %s:\n%s", args, flag, r.stdout)
+		for _, entry := range []string{"--profile", "--format", "--workspace", "--debug", "--version", "MESHY_STATE_DIR", "DSH_MESHY_STATE_DIR"} {
+			if !strings.Contains(r.stdout, entry) {
+				t.Errorf("%q: help does not mention %s:\n%s", args, entry, r.stdout)
 			}
 		}
 	}

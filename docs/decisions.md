@@ -92,9 +92,11 @@ D-097 and D-098 are the entries below.
 
 ## D-010 Operation journal
 
-- Location: `<MESHY_CONFIG_DIR or ~/.config/meshy>/operations/<operation_id>.json`,
-  private mode, written atomically under a lock (`operations/locks/`). Tests inject a
-  root through the existing `MESHY_CONFIG_DIR` variable — no new env var.
+- Location: `<MESHY_STATE_DIR>/operations/<operation_id>.json` when set, else
+  `<MESHY_CONFIG_DIR or ~/.config/meshy>/operations/<operation_id>.json`;
+  `DSH_MESHY_STATE_DIR` is a legacy alias. Files use private mode and are written
+  atomically under a lock (`operations/locks/`). Tests inject a root through
+  `MESHY_CONFIG_DIR`.
 - States: `started` → `accepted | rejected | unknown | not_submitted`. Records hold
   resource, endpoint, API origin, credential fingerprint (sha256 of profile/origin,
   never the key), payload fingerprint (sha256 of canonical JSON with media data URIs
