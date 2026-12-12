@@ -303,7 +303,7 @@ func newRoot(inv *Invocation, extra ...*cobra.Command) *cobra.Command {
 	root := &cobra.Command{
 		Use:     rootName,
 		Short:   "Meshy command-line interface",
-		Long:    "Meshy command-line interface for the Meshy API.\n\nOutput: pretty on a terminal, JSON otherwise (--format to choose).\nEnvironment: MESHY_CONFIG_DIR overrides the configuration directory (default ~/.config/meshy).",
+		Long:    "Meshy command-line interface for the Meshy API.\n\nOutput: pretty on a terminal, JSON otherwise (--format to choose).\nEnvironment: MESHY_CONFIG_DIR overrides the configuration directory (default ~/.config/meshy); MESHY_STATE_DIR sets the base directory for the operations journal (stored under operations/; DSH_MESHY_STATE_DIR is a legacy alias).",
 		Version: version.Version,
 		// Errors and usage are printed once, by fail.
 		SilenceErrors: true,

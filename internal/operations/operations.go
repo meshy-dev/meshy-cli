@@ -7,11 +7,12 @@
 // (it was sent and nothing proves what happened). Reusing an operation id
 // replays the record instead of sending again, when the request is the same.
 //
-// Records live in <config dir>/operations/<operation id>.json, one file each,
-// in the format the 0.x releases write, under the same lock, so either
-// version can list and resolve the other's records. They hold no secret:
-// the credential and the request are kept only as one-way digests, and a
-// failure keeps the error message it ended with.
+// Records live under <state dir>/operations/ when MESHY_STATE_DIR (or its
+// legacy alias) is set, or under <config dir>/operations/ otherwise. Each
+// operation has one file in the format the 0.x releases write, under the same
+// lock, so either version can list and resolve the other's records. They hold
+// no secret: the credential and the request are kept only as one-way digests,
+// and a failure keeps the error message it ended with.
 //
 // It is a local record, not a server-side idempotency key: it cannot tell
 // whether the server created a task whose response was lost.
@@ -111,17 +112,18 @@ type Store struct {
 	beforeCreate func()
 }
 
-// StateDirEnv names the directory a host app gives the journal. DeepSeek
-// Harness runs its shell in a sandbox that cannot write the configuration
-// directory, and lets its plugin set only DSH_* variables; a create whose
-// operation cannot be recorded sends nothing, so the host points this at a
-// writable directory.
-const StateDirEnv = "DSH_MESHY_STATE_DIR"
+// StateDirEnv names the base directory for the operations journal.
+const StateDirEnv = "MESHY_STATE_DIR"
 
-// Dir is the journal directory: operations under the host app's state
-// directory when it names one, else under the configuration directory.
+const legacyStateDirEnv = "DSH_MESHY_STATE_DIR"
+
+// Dir is the journal directory: operations under MESHY_STATE_DIR, then its
+// legacy alias, else under the configuration directory.
 func Dir(getenv func(string) string) (string, error) {
 	if dir := strings.TrimSpace(getenv(StateDirEnv)); dir != "" {
+		return filepath.Join(dir, "operations"), nil
+	}
+	if dir := strings.TrimSpace(getenv(legacyStateDirEnv)); dir != "" {
 		return filepath.Join(dir, "operations"), nil
 	}
 	dir, err := config.Dir(getenv)

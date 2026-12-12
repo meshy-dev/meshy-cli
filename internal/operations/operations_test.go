@@ -168,21 +168,30 @@ func TestReadAndListRecordsTheZeroXReleasesWrote(t *testing.T) {
 	}
 }
 
-// The journal is under a host app's state directory when it names one, as
-// 0.8 has it, and under the configuration directory otherwise.
+// Dir prefers MESHY_STATE_DIR, accepts its legacy alias, and defaults to the
+// configuration directory.
 func TestDir(t *testing.T) {
-	config, state := filepath.Join(t.TempDir(), "config"), filepath.Join(t.TempDir(), "state")
+	config := filepath.Join(t.TempDir(), "config")
+	state, legacyState := filepath.Join(t.TempDir(), "state"), filepath.Join(t.TempDir(), "legacy-state")
 	cases := map[string]struct {
-		state string
-		want  string
+		state       string
+		legacyState string
+		want        string
 	}{
-		"no state directory":    {"", filepath.Join(config, "operations")},
-		"a blank one":           {"  ", filepath.Join(config, "operations")},
-		"a host app's, trimmed": {" " + state + " ", filepath.Join(state, "operations")},
+		"no state directory":                        {"", "", filepath.Join(config, "operations")},
+		"a blank state directory":                   {"  ", "", filepath.Join(config, "operations")},
+		"the state directory, trimmed":              {" " + state + " ", "", filepath.Join(state, "operations")},
+		"the legacy alias, trimmed":                 {"", " " + legacyState + " ", filepath.Join(legacyState, "operations")},
+		"the state directory takes precedence":      {" " + state + " ", legacyState, filepath.Join(state, "operations")},
+		"blank state directory uses the legacy one": {"  ", legacyState, filepath.Join(legacyState, "operations")},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			env := map[string]string{"MESHY_CONFIG_DIR": config, StateDirEnv: c.state}
+			env := map[string]string{
+				"MESHY_CONFIG_DIR":    config,
+				"MESHY_STATE_DIR":     c.state,
+				"DSH_MESHY_STATE_DIR": c.legacyState,
+			}
 			if got, err := Dir(func(k string) string { return env[k] }); err != nil || got != c.want {
 				t.Errorf("Dir = %q, %v; want %q", got, err, c.want)
 			}
