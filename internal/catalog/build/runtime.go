@@ -2,10 +2,10 @@ package build
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/meshy-dev/meshy-cli/apiv2/spec"
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 )
 
@@ -74,15 +74,6 @@ const (
 	NoteScopeDropped = "scope_dropped"
 )
 
-// runtimeBudget bounds how many schema nodes a runtime build may write out
-// as it resolves $ref: a spec whose references fan out could otherwise grow
-// without bound. The committed spec needs about 1,300.
-const runtimeBudget = 500_000
-
-// scopeName is what a scope a login asks for may look like: one word of
-// printable ASCII, as OAuth requires.
-var scopeName = regexp.MustCompile(`^[\x21\x23-\x5b\x5d-\x7e]{1,100}$`)
-
 // Runtime builds the command catalog of a spec fetched at run time. Unlike
 // Build, it fails only when the document as a whole is unusable (not an
 // OpenAPI 3.1 JSON object, no info.version, a required command missing):
@@ -91,25 +82,9 @@ var scopeName = regexp.MustCompile(`^[\x21\x23-\x5b\x5d-\x7e]{1,100}$`)
 // dropped; the report lists each. It reads no servers, so the API base
 // stays the CLI's, and makes commands only of /v2/ operations.
 func Runtime(in RuntimeInputs) (*catalog.Catalog, *Report, error) {
-	v, err := decodeJSON(in.Spec)
+	doc, err := spec.Parse(in.Spec)
 	if err != nil {
-		return nil, nil, fmt.Errorf("spec: %w", err)
-	}
-	root, ok := v.(map[string]any)
-	if !ok {
-		return nil, nil, fmt.Errorf("spec: not a JSON object")
-	}
-	s := &spec{root: root, limited: true, budget: runtimeBudget}
-	if oa, _ := root["openapi"].(string); !strings.HasPrefix(oa, "3.1.") {
-		return nil, nil, fmt.Errorf("spec: openapi %q, want 3.1.x", oa)
-	}
-	version, _ := s.get("info", "version").(string)
-	if version == "" || len(version) > 200 || strings.ContainsFunc(version, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-		return nil, nil, fmt.Errorf("spec: info.version %q is not a version", version)
-	}
-	paths, _ := root["paths"].(map[string]any)
-	if len(paths) == 0 {
-		return nil, nil, fmt.Errorf("spec: no paths")
+		return nil, nil, err
 	}
 	o, err := parseOverlay(in.Overlay)
 	if err != nil {
@@ -124,9 +99,9 @@ func Runtime(in RuntimeInputs) (*catalog.Catalog, *Report, error) {
 		baseByID[base.Commands[i].OperationID] = &base.Commands[i]
 	}
 
-	r := &Report{Extensions: hasExtensions(root)}
+	r := &Report{Extensions: doc.HasExtensions()}
 	if !r.Extensions {
-		lendExtensions(paths, baseByID)
+		lendExtensions(doc, baseByID)
 	}
 
 	var cmds []catalog.Command
@@ -142,40 +117,33 @@ func Runtime(in RuntimeInputs) (*catalog.Catalog, *Report, error) {
 		r.Notes = append(r.Notes, Note{Kind: NoteKeptBuiltin, Command: b.Name(), Operation: id, Message: why + "; the built-in definition is used"})
 	}
 	seenID := map[string]bool{}
-	for _, p := range sortedKeys(paths) {
-		item, _ := paths[p].(map[string]any)
-		for _, m := range httpMethods {
-			op, ok := item[m].(map[string]any)
-			if !ok {
-				continue
-			}
-			where := strings.ToUpper(m) + " " + p
-			id, _ := op["operationId"].(string)
-			switch {
-			case !strings.HasPrefix(p, "/v2/"):
-				r.Notes = append(r.Notes, Note{Kind: NoteSkipped, Operation: id, Message: where + " is not a /v2/ operation"})
-				continue
-			case id == "":
-				r.Notes = append(r.Notes, Note{Kind: NoteSkipped, Message: where + " has no operationId"})
-				continue
-			case seenID[id]:
-				r.Notes = append(r.Notes, Note{Kind: NoteSkipped, Operation: id, Message: where + ": another operation has the operationId " + id})
-				continue
-			}
-			seenID[id] = true
-			c, problems := s.command(p, m, item, op)
-			if c != nil {
-				problems = append(problems, badScopes(c)...)
-			}
-			if s.budget < 0 {
-				return nil, nil, fmt.Errorf("spec: its schemas expand past %d nodes", runtimeBudget)
-			}
-			if len(problems) > 0 {
-				keep(id, "", strings.Join(problems, "; "))
-				continue
-			}
-			cmds = append(cmds, *c)
+	for _, ref := range doc.Refs() {
+		where := ref.Method + " " + ref.Path
+		id := ref.ID
+		switch {
+		case !strings.HasPrefix(ref.Path, "/v2/"):
+			r.Notes = append(r.Notes, Note{Kind: NoteSkipped, Operation: id, Message: where + " is not a /v2/ operation"})
+			continue
+		case id == "":
+			r.Notes = append(r.Notes, Note{Kind: NoteSkipped, Message: where + " has no operationId"})
+			continue
+		case seenID[id]:
+			r.Notes = append(r.Notes, Note{Kind: NoteSkipped, Operation: id, Message: where + ": another operation has the operationId " + id})
+			continue
 		}
+		seenID[id] = true
+		c, problems := command(doc, ref)
+		if c != nil {
+			problems = append(problems, spec.CheckScopes(c.Scopes)...)
+		}
+		if err := doc.Err(); err != nil {
+			return nil, nil, fmt.Errorf("spec: %w", err)
+		}
+		if len(problems) > 0 {
+			keep(id, "", strings.Join(problems, "; "))
+			continue
+		}
+		cmds = append(cmds, *c)
 	}
 
 	cmds = dropDuplicates(cmds, base, builtin, r)
@@ -202,7 +170,7 @@ func Runtime(in RuntimeInputs) (*catalog.Catalog, *Report, error) {
 	}
 
 	cat := catalog.Catalog{
-		Spec:     catalog.SpecInfo{Version: version, SHA256: sha256Hex(in.Spec)},
+		Spec:     catalog.SpecInfo{Version: doc.Version(), SHA256: sha256Hex(in.Spec)},
 		Scopes:   []string{},
 		Commands: cmds,
 	}
@@ -214,7 +182,7 @@ func Runtime(in RuntimeInputs) (*catalog.Catalog, *Report, error) {
 		}
 	}
 	slices.Sort(cat.Scopes)
-	cat.ResponseScopes = runtimeResponseScopes(s, o, cat.Scopes, r)
+	cat.ResponseScopes = runtimeResponseScopes(doc, o, cat.Scopes, r)
 
 	var missing []string
 	for _, name := range in.Require {
@@ -237,71 +205,16 @@ func Runtime(in RuntimeInputs) (*catalog.Catalog, *Report, error) {
 	return out, r, nil
 }
 
-// hasExtensions reports whether a spec carries any of the extensions the
-// catalog reads: then it is taken as it is, and an operation without one
-// does not have it.
-func hasExtensions(root map[string]any) bool {
-	found := false
-	walk(root, "", func(_, key string, _ any) {
-		if key == "x-meshy-scopes" || key == "x-meshy-pagination" || key == "x-meshy-stream" {
-			found = true
-		}
-	})
-	return found
-}
-
 // lendExtensions gives each operation of a spec without extensions the
 // scopes, paging and streaming of the built-in command with its
 // operationId. Paging decides whether a GET is a list or a get, so without
 // it GET /v2/tasks would become a second "tasks get".
-func lendExtensions(paths map[string]any, baseByID map[string]*catalog.Command) {
-	for _, p := range sortedKeys(paths) {
-		item, _ := paths[p].(map[string]any)
-		for _, m := range httpMethods {
-			op, ok := item[m].(map[string]any)
-			if !ok {
-				continue
-			}
-			id, _ := op["operationId"].(string)
-			b := baseByID[id]
-			if b == nil {
-				continue
-			}
-			if len(b.Scopes) > 0 {
-				scopes := make([]any, len(b.Scopes))
-				for i, sc := range b.Scopes {
-					scopes[i] = sc
-				}
-				op["x-meshy-scopes"] = scopes
-			}
-			if b.Pagination != nil {
-				op["x-meshy-pagination"] = asJSON(b.Pagination)
-			}
-			if b.Stream != nil {
-				op["x-meshy-stream"] = asJSON(b.Stream)
-			}
+func lendExtensions(doc *spec.Document, baseByID map[string]*catalog.Command) {
+	for _, ref := range doc.Refs() {
+		if b := baseByID[ref.ID]; b != nil {
+			doc.SetExtensions(ref.Path, ref.Method, spec.Extensions{Scopes: b.Scopes, Pagination: b.Pagination, Stream: b.Stream})
 		}
 	}
-}
-
-// asJSON is v as decodeJSON would have read it from a spec.
-func asJSON(v any) any {
-	b, err := encode(v)
-	if err != nil {
-		return nil
-	}
-	out, _ := decodeJSON(b)
-	return out
-}
-
-func badScopes(c *catalog.Command) []string {
-	var problems []string
-	for _, sc := range c.Scopes {
-		if !scopeName.MatchString(sc) {
-			problems = append(problems, fmt.Sprintf("x-meshy-scopes holds %q, not a scope name", sc))
-		}
-	}
-	return problems
 }
 
 // dropDuplicates keeps one command per name: the one whose operation the
@@ -482,8 +395,8 @@ func runtimeOverlay(o *overlay, cmds []catalog.Command, baseByID map[string]*cat
 // ask for under this spec: all of them when the spec lists no scopes, else
 // those its security scheme lists. One an operation declares is asked for
 // already.
-func runtimeResponseScopes(s *spec, o *overlay, operationScopes []string, r *Report) []string {
-	registry, _ := s.scopeRegistry()
+func runtimeResponseScopes(doc *spec.Document, o *overlay, operationScopes []string, r *Report) []string {
+	registry, _ := doc.Scopes()
 	out := []string{}
 	for _, rs := range o.ResponseScopes {
 		switch {

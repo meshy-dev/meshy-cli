@@ -2530,3 +2530,36 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   to the installer's command line comes with a change of its pinned major
   version.
 
+
+## D-111 The code that reads the v2 spec is a Go module of its own, `apiv2`
+
+- Reading the API reference into operations is not CLI work: any Go client
+  that follows the published spec instead of hand-written types needs the
+  same reader, with the same rules for a spec fetched at run time. It moved
+  from `internal/catalog/build` into `apiv2/spec`, in the module
+  `github.com/meshy-dev/meshy-cli/apiv2`, which imports nothing from the CLI
+  and nothing outside the standard library. The CLI keeps what is its own:
+  command names (`internal/cmdpath`), flag names, the overlay, the lock
+  file, and keeping a built-in command when a fetched spec breaks it.
+- A module of its own in this repository, rather than packages of the CLI's
+  module or a repository of its own. A package of the CLI's module would tie
+  its API to the CLI's major version, and every user would require the
+  whole CLI module. A repository of its own would make each change to the
+  reader and to the CLI two pull requests and two releases. Here the root
+  `go.mod` replaces the module with `./apiv2`, so one pull request changes
+  and tests both, and the module is tagged `apiv2/vX.Y.Z` when another
+  client needs a version. It stays at v0, without a compatibility promise,
+  while the CLI is its main user.
+- What a run reads is unchanged: the embedded catalog is byte for byte the
+  same, and a fetched spec gives the same catalog and the same notes, but
+  for two that are now worded for any client: a cookie parameter is in a
+  place "which is not supported" (was "which the CLI does not send"), and a
+  body schema with allOf, oneOf or anyOf is refused since "only a plain
+  object maps to parameters" (was "to flags").
+- The `replace` directive means `go install
+  github.com/meshy-dev/meshy-cli/cmd/meshy@<version>` no longer works: the
+  go command refuses a module with one. The CLI is released through npm and
+  the release archives, which build from this repository.
+- Reviewer check: `apiv2` imports no package of the CLI and no module but
+  the standard library (its `go.mod` has no `require`); a reader rule
+  changes in `apiv2/spec` with a test there, not in `internal/catalog/build`.

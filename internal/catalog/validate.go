@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/meshy-dev/meshy-cli/apiv2/spec"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
@@ -163,12 +164,12 @@ func lookup(req Request, p *Param) (any, bool) {
 // (enum, minimum, maxLength, format, …), is left to the server.
 func checkType(s map[string]any, v any, at string) []string {
 	if v == nil {
-		if nullable(s) || len(schemaTypes(s)) == 0 {
+		if spec.Nullable(s) || len(spec.Types(s)) == 0 {
 			return nil
 		}
 		return []string{at + "must not be null"}
 	}
-	types := schemaTypes(s)
+	types := spec.Types(s)
 	if len(types) == 0 {
 		return nil
 	}

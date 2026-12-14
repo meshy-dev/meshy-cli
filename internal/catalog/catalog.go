@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/meshy-dev/meshy-cli/apiv2/spec"
 )
 
 //go:generate go run ../../cmd/catalog-gen
@@ -23,20 +25,20 @@ import (
 //go:embed catalog.json
 var embedded []byte
 
-// Parameter locations.
+// Parameter locations, as the spec reader names them.
 const (
-	InPath   = "path"
-	InQuery  = "query"
-	InHeader = "header"
-	InBody   = "body"
+	InPath   = spec.InPath
+	InQuery  = spec.InQuery
+	InHeader = spec.InHeader
+	InBody   = spec.InBody
 )
 
-// Response kinds.
+// Response kinds, as the spec reader names them.
 const (
-	ResponseObject = "object" // one JSON object
-	ResponseList   = "list"   // a JSON array, or an object whose data is one
-	ResponseStream = "stream" // Server-Sent Events
-	ResponseEmpty  = "empty"  // no body
+	ResponseObject = spec.ResponseObject // one JSON object
+	ResponseList   = spec.ResponseList   // a JSON array, or an object whose data is one
+	ResponseStream = spec.ResponseStream // Server-Sent Events
+	ResponseEmpty  = spec.ResponseEmpty  // no body
 )
 
 // Catalog is every generated command.
@@ -116,36 +118,15 @@ type Media struct {
 	Kind string `json:"kind"`
 }
 
-// Pagination says how a list command pages.
-type Pagination struct {
-	Kind string `json:"kind"`
-	// Max is the largest page size.
-	Max int `json:"max"`
-	// Params are the query parameters that page.
-	Params []string `json:"params,omitempty"`
-}
-
-// Stream describes a Server-Sent Events response.
-type Stream struct {
-	// ErrorEvent is the event name that carries an error and ends the stream.
-	ErrorEvent string `json:"error_event,omitempty"`
-	// TerminalEvents are the task statuses after which the stream closes.
-	TerminalEvents []string `json:"terminal_events,omitempty"`
-	Ordering       string   `json:"ordering,omitempty"`
-	Reconnect      string   `json:"reconnect,omitempty"`
-	Cancel         string   `json:"cancel,omitempty"`
-}
-
-// Response is what a successful call returns.
-type Response struct {
-	// Status is the success HTTP status, such as 200 or 202.
-	Status int `json:"status"`
-	// Kind is one of the Response* constants.
-	Kind string `json:"kind"`
-	// Schema names the body's schema in the spec ("RigTask"), with a "[]"
-	// suffix for an array of them.
-	Schema string `json:"schema,omitempty"`
-}
+// Pagination says how a list command pages; Stream describes a
+// Server-Sent Events response; Response is what a successful call returns.
+// The spec reader reads them from the spec, and catalog.json holds them as
+// it does.
+type (
+	Pagination = spec.Pagination
+	Stream     = spec.Stream
+	Response   = spec.Response
+)
 
 // Param is one parameter of a command.
 type Param struct {
@@ -221,35 +202,4 @@ func (c *Catalog) Find(path []string) *Command {
 		}
 	}
 	return nil
-}
-
-func schemaTypes(s map[string]any) []string {
-	var out []string
-	switch t := s["type"].(type) {
-	case string:
-		if t != "null" {
-			out = append(out, t)
-		}
-	case []any:
-		for _, x := range t {
-			if x, ok := x.(string); ok && x != "null" {
-				out = append(out, x)
-			}
-		}
-	}
-	return out
-}
-
-func nullable(s map[string]any) bool {
-	switch t := s["type"].(type) {
-	case string:
-		return t == "null"
-	case []any:
-		for _, x := range t {
-			if x == "null" {
-				return true
-			}
-		}
-	}
-	return false
 }

@@ -1,6 +1,7 @@
 name: go
 
-# Checks for the Go CLI, on pushes to refactor and main and on pull requests.
+# Checks for the Go CLI and the apiv2 module, on pushes to refactor and main
+# and on pull requests.
 # A pull request runs the workflows of its merge commit, so this runs for pull
 # requests into refactor (or into a branch cut from it) and not for pull
 # requests into main from branches without this file.
@@ -52,6 +53,9 @@ jobs:
           test -z "$(gofmt -l .)" || { gofmt -l .; echo "::error::run gofmt -w"; exit 1; }
           go mod tidy -diff
           go mod verify
+          cd apiv2
+          go mod tidy -diff
+          go mod verify
 
       # The credential store tests also run meshy-cli 0.8.8 itself, so each
       # release is shown to read what the other wrote, and on macOS and
@@ -72,6 +76,13 @@ jobs:
         env:
           MESHY_TEST_TS_CLI: ${{ runner.temp }}/ts/node_modules/meshy-cli
           MESHY_TEST_OS_KEYRING: ${{ runner.os != 'Linux' && '1' || '' }}
+
+      # apiv2 is a module of its own, which ./... above does not reach.
+      - name: go vet and go test in apiv2
+        working-directory: apiv2
+        run: |
+          go vet ./...
+          go test ${{ runner.os == 'Linux' && '-race' || '' }} ./...
 
   # golangci-lint with .golangci.yml, once per GOOS the CLI ships for, and
   # actionlint (with the runner's shellcheck) on the workflows. Both are built
@@ -94,12 +105,15 @@ jobs:
           GOBIN="$RUNNER_TEMP/bin" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      # Each module apart: ./... stops at apiv2's go.mod.
       - name: golangci-lint
         run: |
           status=0
-          for goos in linux darwin windows; do
-            echo "GOOS=$goos"
-            GOOS=$goos golangci-lint run ./... || status=1
+          for dir in . apiv2; do
+            for goos in linux darwin windows; do
+              echo "$dir GOOS=$goos"
+              (cd "$dir" && GOOS=$goos golangci-lint run ./...) || status=1
+            done
           done
           exit $status
 
