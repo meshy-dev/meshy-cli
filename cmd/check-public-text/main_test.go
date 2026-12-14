@@ -54,6 +54,9 @@ func TestCheck(t *testing.T) {
 		// A period with more of the path after it belongs to the name.
 		{"/home/u./work", []string{"home-path /home/u./"}},
 		{"/home/user.李/work", []string{"home-path /home/user."}},
+		{"/home/u./", []string{"home-path /home/u./"}},
+		{`see "/Users/runner./" and /home/user./ there`, []string{"home-path /Users/runner./", "home-path /home/user./"}},
+		{`C:\Users\u.\`, []string{`home-path C:\Users\u.\`}},
 		{`C:\Users\u.\x`, []string{`home-path C:\Users\u.\`}},
 		{"`C:\\Users\\u`, (`c:/users/runner`) and 'C:\\Users\\Me';", nil},
 		{"(`C:\\Users\\Dave`)", []string{"home-path C:\\Users\\Dave"}},

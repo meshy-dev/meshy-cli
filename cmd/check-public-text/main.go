@@ -74,8 +74,8 @@ var rules = []rule{
 		allowed: func(m []string, after string) bool {
 			name := m[1] + m[2] + m[3]
 			// A period that ends a sentence is not part of the user name;
-			// one with more of the path after it is.
-			if sentenceEnd(after) {
+			// one with more of the path after it, a separator included, is.
+			if sentenceEnd(after) && !strings.HasSuffix(m[0], "/") && !strings.HasSuffix(m[0], `\`) {
 				name = strings.TrimSuffix(name, ".")
 			}
 			return slices.Contains(placeholderUsers, strings.ToLower(name))
