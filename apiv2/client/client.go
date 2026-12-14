@@ -4,12 +4,12 @@
 //
 // A Client sends a call once. It sends it over the http.RoundTripper it is
 // given, so a caller can send through a proxy, a test server or a handler
-// in the same process; it has no transport of its own. The credential and the User-Agent are the caller's:
-// a Client keeps neither. A redirect is answered, never followed, so the
-// credential never goes to another URL. A response body is read whole, up
-// to MaxBodyBytes. Which calls may be sent again is the caller's to decide;
-// Retry sends a call that is safe to repeat, such as a GET, again after a
-// 429, a 5xx or no response.
+// in the same process; it has no transport of its own. The credential and
+// the User-Agent are the caller's: a Client keeps neither. A redirect is
+// answered, never followed, so the credential never goes to another URL. A
+// response body is read whole, up to MaxBodyBytes. Which calls may be sent
+// again is the caller's to decide; Retry sends a call that is safe to
+// repeat, such as a GET, again after a 429, a 5xx or no response.
 package client
 
 import (
