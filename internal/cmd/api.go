@@ -31,9 +31,10 @@ func newAPICommand() *cobra.Command {
 			"no validation, no retry and no operations journal. The one exception: a 401 to an OAuth login,\n" +
 			"stored or handed over by a host app (DSH_MESHY_CREDENTIAL) of the stored login, is sent again\n" +
 			"once with the token another process refreshed meanwhile (a 401 is answered before the API acts\n" +
-			"on a request). A POST whose outcome is unknown (no response\n" +
-			"once it was sent, or a status that is neither 2xx nor 4xx) fails with submission_unknown, exit 10:\n" +
-			"it may have created a task, so check before sending it again.",
+			"on a request). A POST whose outcome is unknown (no response once it was sent, or a 3xx,\n" +
+			"a 5xx, or a 408 or 499, which a proxy in front of the API may answer after passing the\n" +
+			"request on) fails with submission_unknown, exit 10: it may have created a task, so check\n" +
+			"before sending it again.",
 		Example: "  meshy api GET /v2/balance\n" +
 			"  meshy api GET '/v2/tasks?page_size=5&sort_by=-created_at'\n" +
 			"  meshy api POST /v2/remesh --data '{\"input_task_id\":\"…\",\"target_polycount\":30000}'\n" +

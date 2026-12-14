@@ -493,21 +493,30 @@ func TestAPIPassthrough(t *testing.T) {
 }
 
 // A POST the API refused made nothing; one a proxy may have passed on
-// before answering 408 or 499 may have created a task.
-func TestAPIPostOutcomeByStatus(t *testing.T) {
-	for status, want := range map[int]struct {
+// before answering 408 or 499 may have created a task. A GET answered the
+// same way made nothing either way.
+func TestAPIOutcomeByStatus(t *testing.T) {
+	for _, c := range []struct {
+		method  string
+		status  int
 		code    int
 		errCode string
 	}{
-		400:                       {4, "validation"},
-		404:                       {5, "not_found"},
-		http.StatusRequestTimeout: {10, "submission_unknown"},
-		499:                       {10, "submission_unknown"},
+		{"POST", 400, 4, "validation"},
+		{"POST", 404, 5, "not_found"},
+		{"POST", http.StatusRequestTimeout, 10, "submission_unknown"},
+		{"POST", 499, 10, "submission_unknown"},
+		{"GET", http.StatusRequestTimeout, 1, "server"},
+		{"GET", 499, 1, "server"},
 	} {
-		a := newAPI(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) })
-		r := runEnv(t, a.env(t), "api", "POST", "/v2/remesh", "--data", "{}", "--format", "json")
-		if r.code != want.code || len(a.requests()) != 1 || r.envelope(t)["error"].(map[string]any)["code"] != want.errCode {
-			t.Errorf("POST answered %d: exit %d after %d requests, want %d (%s)\n%s", status, r.code, len(a.requests()), want.code, want.errCode, r.stdout)
+		a := newAPI(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(c.status) })
+		args := []string{"api", c.method, "/v2/remesh", "--format", "json"}
+		if c.method == "POST" {
+			args = append(args, "--data", "{}")
+		}
+		r := runEnv(t, a.env(t), args...)
+		if r.code != c.code || len(a.requests()) != 1 || r.envelope(t)["error"].(map[string]any)["code"] != c.errCode {
+			t.Errorf("%s answered %d: exit %d after %d requests, want %d (%s)\n%s", c.method, c.status, r.code, len(a.requests()), c.code, c.errCode, r.stdout)
 		}
 	}
 }
