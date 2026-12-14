@@ -70,9 +70,12 @@ var rules = []rule{
 		// between the parts; its user name may hold spaces when a separator
 		// follows it, and ends at a space, quote, comma or bracket when none
 		// does.
-		re:      regexp.MustCompile(`(?:/Users|/home)/([A-Za-z0-9._-]+)/?|(?i:\b[a-z]:(?:\\{1,2}|/)users(?:\\{1,2}|/))(?:([^\\/:*?"<>|\r\n]+)[\\/]|([^\\/:*?"<>|\s\x60',;()\[\]{}]+))|/var/folders/[A-Za-z0-9_+-]+/`),
-		allowed: func(m []string) bool { return slices.Contains(placeholderUsers, strings.ToLower(m[1]+m[2]+m[3])) },
-		why:     "is a path on someone's machine: use a path relative to the repository, or a placeholder user such as /home/u/",
+		re: regexp.MustCompile(`(?:/Users|/home)/([A-Za-z0-9._-]+)/?|(?i:\b[a-z]:(?:\\{1,2}|/)users(?:\\{1,2}|/))(?:([^\\/:*?"<>|\r\n]+)[\\/]|([^\\/:*?"<>|\s\x60',;()\[\]{}]+))|/var/folders/[A-Za-z0-9_+-]+/`),
+		// A period that ends a sentence is not part of the user name.
+		allowed: func(m []string) bool {
+			return slices.Contains(placeholderUsers, strings.ToLower(strings.TrimSuffix(m[1]+m[2]+m[3], ".")))
+		},
+		why: "is a path on someone's machine: use a path relative to the repository, or a placeholder user such as /home/u/",
 	},
 	{
 		name: "workspace-link",

@@ -48,6 +48,8 @@ func TestCheck(t *testing.T) {
 		{`"C:\\Users\\carol", then`, []string{`home-path C:\\Users\\carol`}},
 		{`set USERPROFILE=c:\users\U & echo done`, nil},
 		{"HOME=/home/runner", nil},
+		{`Set HOME to /home/runner. Then USERPROFILE to C:\Users\u.`, nil},
+		{"Set HOME to /home/alice.", []string{"home-path /home/alice."}},
 		{"`C:\\Users\\u`, (`c:/users/runner`) and 'C:\\Users\\Me';", nil},
 		{"(`C:\\Users\\Dave`)", []string{"home-path C:\\Users\\Dave"}},
 		// Built from parts: the scanners run on this file too.
