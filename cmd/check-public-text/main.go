@@ -65,10 +65,13 @@ var rules = []rule{
 	},
 	{
 		name: "home-path",
-		// A Windows profile in any case, with \, / or a JSON-escaped \\
-		// between the parts, and a user name that may hold spaces.
-		re:      regexp.MustCompile(`(?:/Users|/home)/([A-Za-z0-9._-]+)/|(?i:\b[a-z]:(?:\\{1,2}|/)users(?:\\{1,2}|/))([^\\/:*?"<>|\r\n]+)[\\/]|/var/folders/[A-Za-z0-9_+-]+/`),
-		allowed: func(m []string) bool { return slices.Contains(placeholderUsers, strings.ToLower(m[1]+m[2])) },
+		// A home directory, alone (HOME=/Users/name) or with a path after
+		// it. A Windows profile in any case, with \, / or a JSON-escaped \\
+		// between the parts; its user name may hold spaces when a separator
+		// follows it, and ends at a space, quote, comma or bracket when none
+		// does.
+		re:      regexp.MustCompile(`(?:/Users|/home)/([A-Za-z0-9._-]+)/?|(?i:\b[a-z]:(?:\\{1,2}|/)users(?:\\{1,2}|/))(?:([^\\/:*?"<>|\r\n]+)[\\/]|([^\\/:*?"<>|\s\x60',;()\[\]{}]+))|/var/folders/[A-Za-z0-9_+-]+/`),
+		allowed: func(m []string) bool { return slices.Contains(placeholderUsers, strings.ToLower(m[1]+m[2]+m[3])) },
 		why:     "is a path on someone's machine: use a path relative to the repository, or a placeholder user such as /home/u/",
 	},
 	{

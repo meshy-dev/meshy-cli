@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func names(fs []finding) []string {
@@ -39,6 +42,14 @@ func TestCheck(t *testing.T) {
 		{"/var/folders/xy/abc123/T/x", []string{"home-path /var/folders/xy/"}},
 		{`Home: "/Users/u/", HOME=/home/u/x, /home/runner/work`, nil},
 		{"/Users/u is a home without a slash after it", nil},
+		{"HOME=/Users/alice", []string{"home-path /Users/alice"}},
+		{"cd /home/bob && make", []string{"home-path /home/bob"}},
+		{`USERPROFILE=C:\Users\Carol`, []string{`home-path C:\Users\Carol`}},
+		{`"C:\\Users\\carol", then`, []string{`home-path C:\\Users\\carol`}},
+		{`set USERPROFILE=c:\users\U & echo done`, nil},
+		{"HOME=/home/runner", nil},
+		{"`C:\\Users\\u`, (`c:/users/runner`) and 'C:\\Users\\Me';", nil},
+		{"(`C:\\Users\\Dave`)", []string{"home-path C:\\Users\\Dave"}},
 		// Built from parts: the scanners run on this file too.
 		{"see https://" + "linear" + ".app/t/issue/X and https://team." + "slack" + ".com/archives/C1",
 			[]string{"workspace-link linear" + ".app", "workspace-link team." + "slack" + ".com"}},
@@ -76,6 +87,10 @@ func TestAdded(t *testing.T) {
 		"+++ /dev/null",
 		"@@ -1 +0,0 @@",
 		"-XYZ-5",
+		"diff --git a/internal/catalog/catalog.json b/internal/catalog/catalog.json",
+		"+++ b/internal/catalog/catalog.json",
+		"@@ -1 +1 @@",
+		"+generated from the spec: XYZ-6",
 		"diff --git a/new.go b/new.go",
 		"new file mode 100644",
 		"--- /dev/null",
@@ -109,6 +124,10 @@ func TestAdded(t *testing.T) {
 	}
 	if _, err := added(strings.NewReader("+++ b/x\n@@ nonsense\n")); err == nil {
 		t.Fatal("a broken hunk header is an error")
+	}
+	broken := io.MultiReader(strings.NewReader("+++ b/x\n@@ -0,0 +1 @@\n+fine\n"), iotest.ErrReader(errors.New("read failed")))
+	if _, err := added(broken); err == nil || err.Error() != "read failed" {
+		t.Fatalf("a diff that cannot be read: %v", err)
 	}
 }
 
