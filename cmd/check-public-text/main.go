@@ -39,9 +39,11 @@ const allowMarker = "public-text: allow"
 type rule struct {
 	name string
 	re   *regexp.Regexp
-	// allowed reports whether a match is fine after all, given its
-	// submatches and the text that follows it.
-	allowed func(m []string, after string) bool
+	// allowed reports how many bytes from the start of a match are fine
+	// after all, given its submatches and the text that follows it: 0 for
+	// none, the whole match, or less, when the text from there on is read
+	// again for further matches.
+	allowed func(m []string, after string) int
 	why     string
 }
 
@@ -60,10 +62,15 @@ var placeholderUsers = []string{"u", "user", "me", "you", "name", "example", "ru
 
 var rules = []rule{
 	{
-		name:    "issue-key",
-		re:      regexp.MustCompile(`\b[A-Z]{2,5}-[0-9]+\b`),
-		allowed: func(m []string, _ string) bool { return slices.Contains(notIssueKeys, m[0]) },
-		why:     "looks like an issue-tracker key, which readers here cannot open: say what the change does instead",
+		name: "issue-key",
+		re:   regexp.MustCompile(`\b[A-Z]{2,5}-[0-9]+\b`),
+		allowed: func(m []string, _ string) int {
+			if slices.Contains(notIssueKeys, m[0]) {
+				return len(m[0])
+			}
+			return 0
+		},
+		why: "looks like an issue-tracker key, which readers here cannot open: say what the change does instead",
 	},
 	{
 		name: "home-path",
@@ -73,25 +80,27 @@ var rules = []rule{
 		// follows it, and ends at a space, quote, comma or bracket when none
 		// does.
 		re: regexp.MustCompile(`(?:/Users|/home)/([A-Za-z0-9._-]+)/?|(?i:\b[a-z]:(?:\\{1,2}|/)users(?:\\{1,2}|/))(?:([^\\/:*?"<>|\r\n]+)[\\/]|([^\\/:*?"<>|\s\x60',;()\[\]{}]+))|/var/folders/[A-Za-z0-9_+-]+/`),
-		allowed: func(m []string, after string) bool {
-			name := strings.ToLower(m[1] + m[2] + m[3])
-			if slices.Contains(placeholderUsers, name) {
-				return true
+		allowed: func(m []string, after string) int {
+			name := m[1] + m[2] + m[3]
+			if slices.Contains(placeholderUsers, strings.ToLower(name)) {
+				return len(m[0])
 			}
 			// A period that ends a sentence is not part of the user name;
 			// one with more of the path after it, a separator included, is.
 			// A Windows name with no separator after it runs on over a
-			// closing quote or a no-break space, so what ends the sentence
-			// is read from the rest of the name and then the text after it.
+			// closing quote or a no-break space, and may reach into the next
+			// path, so what ends the sentence is read from the rest of the
+			// name and then the text after it, and only the match up to the
+			// period is accepted.
 			if strings.HasSuffix(m[0], "/") || strings.HasSuffix(m[0], `\`) {
-				return false
+				return 0
 			}
 			for _, p := range placeholderUsers {
-				if rest, ok := strings.CutPrefix(name, p+"."); ok && sentenceEnd(rest+after) {
-					return true
+				if len(name) > len(p) && strings.EqualFold(name[:len(p)+1], p+".") && sentenceEnd(name[len(p)+1:]+after) {
+					return len(m[0]) - len(name) + len(p) + 1
 				}
 			}
-			return false
+			return 0
 		},
 		why: "is a path on someone's machine: use a path relative to the repository, or a placeholder user such as /home/u/",
 	},
@@ -126,17 +135,31 @@ func check(where string, line int, text string) []finding {
 	}
 	var out []finding
 	for _, r := range rules {
-		for _, ix := range r.re.FindAllStringSubmatchIndex(text, -1) {
-			m := make([]string, len(ix)/2)
-			for i := range m {
-				if ix[2*i] >= 0 {
-					m[i] = text[ix[2*i]:ix[2*i+1]]
-				}
+		out = append(out, scan(where, line, r, text)...)
+	}
+	return out
+}
+
+// scan returns the findings of one rule in text. When a rule accepts only
+// the start of a match, the text after that is scanned again.
+func scan(where string, line int, r rule, text string) []finding {
+	var out []finding
+	for _, ix := range r.re.FindAllStringSubmatchIndex(text, -1) {
+		m := make([]string, len(ix)/2)
+		for i := range m {
+			if ix[2*i] >= 0 {
+				m[i] = text[ix[2*i]:ix[2*i+1]]
 			}
-			if r.allowed != nil && r.allowed(m, text[ix[1]:]) {
-				continue
-			}
+		}
+		n := 0
+		if r.allowed != nil {
+			n = r.allowed(m, text[ix[1]:])
+		}
+		switch {
+		case n == 0:
 			out = append(out, finding{where: where, line: line, rule: r, text: m[0]})
+		case n < len(m[0]):
+			return append(out, scan(where, line, r, text[ix[0]+n:])...)
 		}
 	}
 	return out

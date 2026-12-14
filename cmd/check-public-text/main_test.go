@@ -57,6 +57,11 @@ func TestCheck(t *testing.T) {
 		{"USERPROFILE=C:\\Users\\U’Ren", []string{"home-path C:\\Users\\U’Ren"}},
 		{"C:\\Users\\runner.d", []string{"home-path C:\\Users\\runner.d"}},
 		{"/home/runner.d", []string{"home-path /home/runner.d"}},
+		// A placeholder before a period does not hide a path after it.
+		{"「C:\\Users\\u.」、「D:\\Users\\alice」", []string{"home-path D:\\Users\\alice」"}},
+		{"C:\\Users\\u.\u00a0D:\\Users\\alice", []string{"home-path D:\\Users\\alice"}},
+		// A space of another script inside a name is part of it.
+		{"`C:\\Users\\You　Chen`", []string{"home-path C:\\Users\\You　Chen"}},
 		// A period with more of the path after it belongs to the name.
 		{"/home/u./work", []string{"home-path /home/u./"}},
 		{"/home/user.李/work", []string{"home-path /home/user."}},
