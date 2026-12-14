@@ -29,6 +29,17 @@ GOOS=windows golangci-lint run ./...
 actionlint
 ```
 
+The repository is public, so CI also checks the text a pull request adds,
+and its title and description, for what points into private tools: an
+issue-tracker key, a path in someone's home directory, a link into a chat,
+tracker or document workspace. `cmd/check-public-text` lists the patterns, and a line that must keep such
+a word (an example, a test) carries `public-text: allow`. To run it on your
+branch:
+
+```bash
+go run ./cmd/check-public-text origin/main
+```
+
 `go run ./cmd/dist -out dist` builds what a release publishes: the binary for
 each platform, one npm package per platform, and the release archives with
 `checksums.txt`. The version comes from `package.json`, whose
