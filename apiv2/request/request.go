@@ -35,10 +35,13 @@ type Values struct {
 	Body   map[string]any
 }
 
-// SetBody sets a body field. A dotted field (options.include_result_json) is
-// set inside its object, which is made when missing and otherwise keeps its
-// other fields.
-func (v Values) SetBody(field string, x any) error {
+// SetBody sets a body field, making Body when it is nil. A dotted field
+// (options.include_result_json) is set inside its object, which is made
+// when missing and otherwise keeps its other fields.
+func (v *Values) SetBody(field string, x any) error {
+	if v.Body == nil {
+		v.Body = map[string]any{}
+	}
 	keys := strings.Split(field, ".")
 	m := v.Body
 	for _, k := range keys[:len(keys)-1] {

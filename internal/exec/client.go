@@ -22,8 +22,9 @@ import (
 // refusal's body is cut at the cap, since its status stands.
 const maxBodyBytes = client.DefaultMaxBodyBytes
 
-// Call is one HTTP request to the v2 API, Response a response read in full,
-// and SendError a request that got no response: apiv2/client's.
+// Call is one HTTP request to the v2 API, Response a response and its body,
+// and SendError a request that got no response or a 2xx whose body could
+// not be read whole: apiv2/client's.
 type (
 	Call      = client.Call
 	Response  = client.Response
@@ -57,8 +58,8 @@ func (x *Executor) URL(c Call) (string, error) {
 }
 
 // Do sends a call once. A response of any status comes back as a
-// *Response; a request that got none fails with a *SendError, which wraps
-// ctx's error when ctx ended.
+// *Response; a request that got none, or a 2xx whose body could not be read
+// whole, fails with a *SendError, which wraps ctx's error when ctx ended.
 //
 // The one exception, as in the 0.x releases: an OAuth login answered with
 // a 401 is looked up again, and when another process has refreshed it
