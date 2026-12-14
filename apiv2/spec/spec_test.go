@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -243,7 +244,8 @@ func TestParseRefuses(t *testing.T) {
 		doc  func() []byte
 		want string
 	}{
-		{"too large", func() []byte { return []byte(`{"x":"` + strings.Repeat("a", MaxSize) + `"}`) }, "more than the"},
+		// 8 MiB is the limit the CLI has always had; one byte more is refused.
+		{"too large", func() []byte { return padded(t, 8<<20+1) }, "8388609 bytes, more than the 8388608"},
 		{"not JSON", func() []byte { return []byte(`{`) }, "spec: unexpected EOF"},
 		{"trailing data", func() []byte { return []byte(`{} {}`) }, "trailing data"},
 		{"not an object", func() []byte { return []byte(`[]`) }, "spec: not a JSON object"},
@@ -258,6 +260,37 @@ func TestParseRefuses(t *testing.T) {
 				t.Fatalf("err = %v, want one containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// padded is the fixture with whitespace after it, n bytes in all.
+func padded(t *testing.T, n int) []byte {
+	b := encode(t, fixture())
+	return append(b, bytes.Repeat([]byte(" "), n-len(b))...)
+}
+
+// A document of exactly 8 MiB is read.
+func TestParseTakesEightMiB(t *testing.T) {
+	if _, err := Parse(padded(t, 8<<20)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A document from Parse reads only /v2/ operations, one at a time as in
+// Operations; Decode reads any, so Lint and a build can report them.
+func TestRuntimeReadsOnlyV2(t *testing.T) {
+	s := fixture()
+	s["paths"].(obj)["/v1/old"] = obj{"get": obj{"operationId": "old", "responses": obj{"200": obj{"description": "ok"}}}}
+	d := parse(t, s)
+	want := []string{"GET /v1/old: not a /v2/ operation"}
+	if op, problems := d.Head("/v1/old", "GET"); op != nil || !slices.Equal(problems, want) {
+		t.Fatalf("Head = %+v, %q", op, problems)
+	}
+	if op, problems := d.Operation("/v1/old", "GET"); op != nil || !slices.Equal(problems, want) {
+		t.Fatalf("Operation = %+v, %q", op, problems)
+	}
+	if op, problems := mustDecode(t, s).Operation("/v1/old", "GET"); op == nil || len(problems) != 0 {
+		t.Fatalf("Decode's Operation = %+v, %q", op, problems)
 	}
 }
 

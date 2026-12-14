@@ -133,11 +133,11 @@ func (d *Document) Operation(path, method string) (*Operation, []string) {
 
 // Head reads what an operation is: its operationId, summary and
 // description, its extensions and its success response, with no
-// parameters. It returns nil only when the operation is missing or has no
-// usable success response; a broken extension is a problem but leaves the
-// operation. Operation is Head and then Params; a caller that names an
-// operation from what Head reads can do the two apart and report a
-// problem of its own between them.
+// parameters. It returns nil only when the operation is missing, is outside
+// /v2/ in a document from Parse, or has no usable success response; a
+// broken extension is a problem but leaves the operation. Operation is Head
+// and then Params; a caller that names an operation from what Head reads
+// can do the two apart and report a problem of its own between them.
 func (d *Document) Head(path, method string) (*Operation, []string) {
 	where := strings.ToUpper(method) + " " + path
 	var problems []string
@@ -145,8 +145,12 @@ func (d *Document) Head(path, method string) (*Operation, []string) {
 		problems = append(problems, where+": "+fmt.Sprintf(format, args...))
 	}
 	_, raw := d.operation(path, method)
-	if raw == nil {
+	switch {
+	case raw == nil:
 		fail("no such operation")
+		return nil, problems
+	case d.runtime && !strings.HasPrefix(path, "/v2/"):
+		fail("not a /v2/ operation")
 		return nil, problems
 	}
 

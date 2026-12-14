@@ -11,8 +11,8 @@
 //
 // Neither reads the document's servers: where the API is, and which
 // credential goes there, is for the caller to say, never for a fetched
-// document. Only operations under /v2/ are read as operations (Operations,
-// Lint).
+// document. A document from Parse reads only operations under /v2/ (Head,
+// Operation, Operations); Lint reports any other path.
 package spec
 
 import (
@@ -36,9 +36,10 @@ const MaxNodes = 500_000
 // schema repeats them exactly as the document writes them.
 type Document struct {
 	root map[string]any
-	// limited makes budget how many more schema nodes inline may write; it
-	// goes below zero once the document has written too many.
-	limited bool
+	// runtime marks a document from Parse: it reads only /v2/ operations,
+	// and budget is how many more schema nodes inline may write, which goes
+	// below zero once the document has written too many.
+	runtime bool
 	budget  int
 }
 
@@ -62,8 +63,9 @@ func Decode(b []byte) (*Document, error) {
 
 // Parse reads a document fetched at run time. It refuses one larger than
 // MaxSize, one that is not a JSON object, not OpenAPI 3.1.x, without an
-// info.version that reads as a version, or without paths. Resolving $ref in
-// its schemas may write out at most MaxNodes nodes; past that, Err says so.
+// info.version that reads as a version, or without paths. Its operations
+// are read only under /v2/, and resolving $ref in its schemas may write out
+// at most MaxNodes nodes; past that, Err says so.
 func Parse(b []byte) (*Document, error) {
 	if len(b) > MaxSize {
 		return nil, fmt.Errorf("spec: %d bytes, more than the %d a spec may have", len(b), MaxSize)
@@ -72,7 +74,7 @@ func Parse(b []byte) (*Document, error) {
 	if err != nil {
 		return nil, fmt.Errorf("spec: %w", err)
 	}
-	d.limited, d.budget = true, MaxNodes
+	d.runtime, d.budget = true, MaxNodes
 	if oa := d.OpenAPI(); !strings.HasPrefix(oa, "3.1.") {
 		return nil, fmt.Errorf("spec: openapi %q, want 3.1.x", oa)
 	}
@@ -102,7 +104,7 @@ func (d *Document) Version() string {
 // operations were read. Once it does, every operation read after may be
 // missing parameters, and the document should not be used.
 func (d *Document) Err() error {
-	if d.limited && d.budget < 0 {
+	if d.runtime && d.budget < 0 {
 		return fmt.Errorf("its schemas expand past %d nodes", MaxNodes)
 	}
 	return nil

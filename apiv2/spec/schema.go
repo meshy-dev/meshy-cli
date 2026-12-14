@@ -74,7 +74,7 @@ func (d *Document) inline(n any) (any, error) {
 }
 
 func (d *Document) inlineSeen(n any, stack []string) (any, error) {
-	if d.limited {
+	if d.runtime {
 		if d.budget--; d.budget < 0 {
 			return nil, fmt.Errorf("schemas expand too far")
 		}

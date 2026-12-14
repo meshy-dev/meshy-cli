@@ -42,15 +42,16 @@ func TestInputSchemaProjects(t *testing.T) {
 	op := createOp(t)
 	got, err := op.InputSchema(Projection{
 		Params:       []string{"shape", "name"},
-		Names:        map[string]string{"shape": "form"},
+		Names:        map[string]string{"shape": "form", "name": "title"},
 		Descriptions: map[string]string{"name": "What to call it."},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	props := got["properties"].(obj)
-	if len(props) != 2 || props["form"].(obj)["enum"] == nil || props["name"].(obj)["description"] != "What to call it." ||
-		!reflect.DeepEqual(got["required"], []any{"name"}) {
+	// A renamed required parameter is required under its new name.
+	if len(props) != 2 || props["form"].(obj)["enum"] == nil || props["title"].(obj)["description"] != "What to call it." ||
+		!reflect.DeepEqual(got["required"], []any{"title"}) {
 		t.Fatalf("InputSchema = %v", got)
 	}
 	// The result is the caller's: changing it leaves the operation as it was.
