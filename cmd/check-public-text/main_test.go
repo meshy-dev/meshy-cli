@@ -53,6 +53,10 @@ func TestCheck(t *testing.T) {
 		{"(see /home/runner.) and `/home/u.`", nil},
 		{"“Set HOME to /home/runner.” 「/home/u.」 /home/user.\u00a0then", nil},
 		{"“Set USERPROFILE to C:\\Users\\u.” 「C:\\Users\\runner.」 C:\\Users\\user.\u00a0then", nil},
+		// A name that starts like a placeholder is still a name.
+		{"USERPROFILE=C:\\Users\\U’Ren", []string{"home-path C:\\Users\\U’Ren"}},
+		{"C:\\Users\\runner.d", []string{"home-path C:\\Users\\runner.d"}},
+		{"/home/runner.d", []string{"home-path /home/runner.d"}},
 		// A period with more of the path after it belongs to the name.
 		{"/home/u./work", []string{"home-path /home/u./"}},
 		{"/home/user.李/work", []string{"home-path /home/user."}},
