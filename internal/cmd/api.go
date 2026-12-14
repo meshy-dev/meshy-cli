@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/meshy-dev/meshy-cli/apiv2/client"
 	"github.com/meshy-dev/meshy-cli/internal/credential"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -30,9 +31,10 @@ func newAPICommand() *cobra.Command {
 			"no validation, no retry and no operations journal. The one exception: a 401 to an OAuth login,\n" +
 			"stored or handed over by a host app (DSH_MESHY_CREDENTIAL) of the stored login, is sent again\n" +
 			"once with the token another process refreshed meanwhile (a 401 is answered before the API acts\n" +
-			"on a request). A POST whose outcome is unknown (no response\n" +
-			"once it was sent, or a status that is neither 2xx nor 4xx) fails with submission_unknown, exit 10:\n" +
-			"it may have created a task, so check before sending it again.",
+			"on a request). A POST whose outcome is unknown (no response once it was sent, or a 3xx,\n" +
+			"a 5xx, or a 408 or 499, which a proxy in front of the API may answer after passing the\n" +
+			"request on) fails with submission_unknown, exit 10: it may have created a task, so check\n" +
+			"before sending it again.",
 		Example: "  meshy api GET /v2/balance\n" +
 			"  meshy api GET '/v2/tasks?page_size=5&sort_by=-created_at'\n" +
 			"  meshy api POST /v2/remesh --data '{\"input_task_id\":\"…\",\"target_polycount\":30000}'\n" +
@@ -87,7 +89,9 @@ func runAPI(ctx context.Context, inv *Invocation, method, path, data string, has
 		return nil, nil, exec.Failure(call, err)
 	}
 	if resp.Status < 200 || resp.Status > 299 {
-		if method == "POST" && (resp.Status < 400 || resp.Status > 499) {
+		// A POST may have created something unless the API refused it,
+		// which a create's outcome says (a 408 or 499 does not).
+		if method == "POST" && client.ClassifyCreate(resp, nil).Outcome != client.Rejected {
 			e := unknownPost(inv, call, cred, nil, resp.Status)
 			e.Details = exec.ResponseError(call, resp, cred, exec.TypedRoute).Details
 			return nil, nil, e

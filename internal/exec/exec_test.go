@@ -199,8 +199,9 @@ func TestCreateRejectedIsNotRetried(t *testing.T) {
 	}
 }
 
-// A 5xx, a redirect, a lost response and a 2xx without a task id all leave
-// the outcome unknown: exit 10, one POST, the journal at unknown.
+// A 5xx, a redirect, a 408, a 499, a lost response and a 2xx without a
+// task id all leave the outcome unknown: exit 10, one POST, the journal at
+// unknown.
 func TestCreateUnknownOutcomes(t *testing.T) {
 	cases := map[string]func(w http.ResponseWriter, r *http.Request){
 		"5xx": func(w http.ResponseWriter, r *http.Request) {
@@ -210,6 +211,10 @@ func TestCreateUnknownOutcomes(t *testing.T) {
 		"redirect": func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "https://elsewhere.example/", http.StatusFound)
 		},
+		// A proxy in front of the API may answer these after passing the
+		// request on.
+		"408": func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusRequestTimeout) },
+		"499": func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(499) },
 		"lost": func(w http.ResponseWriter, r *http.Request) {
 			conn, _, err := w.(http.Hijacker).Hijack()
 			if err == nil {

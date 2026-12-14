@@ -79,14 +79,15 @@ type Outcome string
 const (
 	// Created: a 2xx that names the task it made.
 	Created Outcome = "created"
-	// Rejected: the API answered with a 4xx: it made no task.
+	// Rejected: the API answered with a 4xx other than 408 and 499: it made
+	// no task.
 	Rejected Outcome = "rejected"
 	// NotSent: the request was not written whole, so the API cannot have
 	// acted on it.
 	NotSent Outcome = "not_sent"
 	// Unknown: the request may have reached the API and nothing says what
-	// it did: no response once it was written, a 3xx, a 5xx, or a 2xx
-	// without a task id. Sending it again may make a second task.
+	// it did: no response once it was written, a 3xx, a 408, a 499, a 5xx,
+	// or a 2xx without a task id. Sending it again may make a second task.
 	Unknown Outcome = "unknown"
 )
 
@@ -103,6 +104,11 @@ type Create struct {
 	// reading a 2xx body.
 	Err error
 }
+
+// statusClientClosed is the status some proxies give a request whose
+// client went away before the answer came: the request may have been passed
+// on.
+const statusClientClosed = 499
 
 // createdTask is the part of a create response that names the task.
 type createdTask struct {
@@ -123,6 +129,11 @@ func ClassifyCreate(resp *Response, err error) Create {
 	}
 	out := Create{RequestID: resp.Header.Get("X-Request-Id")}
 	switch {
+	case resp.Status == http.StatusRequestTimeout || resp.Status == statusClientClosed:
+		// A proxy in front of the API may answer these once it has passed
+		// the request on: they do not say the API refused it.
+		out.Outcome, out.Reason = Unknown, fmt.Sprintf("HTTP %d", resp.Status)
+		return out
 	case resp.Status >= 400 && resp.Status < 500:
 		out.Outcome = Rejected
 		return out

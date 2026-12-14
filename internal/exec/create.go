@@ -34,8 +34,8 @@ type CreateResult struct {
 // --operation-id, except as Do sends any call again once after a 401 with a
 // login another process refreshed meanwhile: the API refuses a 401 before
 // it creates anything. When the outcome cannot be known (no response once
-// the request was written, a 5xx, a 3xx, or a 2xx without a task id) the
-// error is submission_unknown, exit 10.
+// the request was written, a 3xx, a 408, a 499, a 5xx, or a 2xx without a
+// task id) the error is submission_unknown, exit 10.
 func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cred credential.Credential, o Options) (any, []output.Warning, error) {
 	operationID, beforeSubmit, list := o.OperationID, o.BeforeSubmit, o.reconcile()
 	base, err := x.BaseURL()
