@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httptrace"
 	"net/url"
 	"os"
 	"strings"
@@ -245,17 +244,27 @@ func TestDoNotSent(t *testing.T) {
 	if s, err := sent(&Client{BaseURL: closed, Transport: http.DefaultTransport}); s {
 		t.Fatalf("refused dial: sent (%v)", err)
 	}
-	// A transport that calls the trace hooks says so too.
-	traced := roundTrip(func(r *http.Request) (*http.Response, error) {
-		if tr := httptrace.ContextClientTrace(r.Context()); tr != nil && tr.GetConn != nil {
-			tr.GetConn(r.URL.Host)
+	// A handler in the same process that took the request and then failed
+	// on a request of its own, made with the same context: the hooks that
+	// request fires say nothing of this one, which was handled.
+	nested := 0
+	handler := roundTrip(func(r *http.Request) (*http.Response, error) {
+		io.ReadAll(r.Body)
+		nested++
+		down, _ := http.NewRequestWithContext(r.Context(), "GET", closed, nil)
+		if _, err := http.DefaultTransport.RoundTrip(down); err == nil {
+			t.Error("the downstream dial succeeded")
 		}
-		return nil, errors.New("connection refused")
+		return nil, errors.New("handler failed")
 	})
-	if s, err := sent(&Client{BaseURL: "http://api.invalid", Transport: traced}); s || err.Error() != "connection refused" {
-		t.Fatalf("traced refusal: sent %v, %v", s, err)
+	s, err := sent(&Client{BaseURL: "http://api.invalid", Transport: handler})
+	if !s || nested != 1 {
+		t.Fatalf("nested request: sent %v after %d", s, nested)
 	}
-	// One that calls none may have handed the request on: it counts as
+	if out := ClassifyCreate(nil, err); out.Outcome != Unknown {
+		t.Fatalf("nested request: %+v", out)
+	}
+	// Any other transport may have handed the request on: it counts as
 	// sent, and a create it lost the answer to is unknown.
 	handled := 0
 	silent := roundTrip(func(r *http.Request) (*http.Response, error) {
@@ -263,7 +272,7 @@ func TestDoNotSent(t *testing.T) {
 		handled++
 		return nil, errors.New("response lost")
 	})
-	s, err := sent(&Client{BaseURL: "http://api.invalid", Transport: silent})
+	s, err = sent(&Client{BaseURL: "http://api.invalid", Transport: silent})
 	if !s || handled != 1 {
 		t.Fatalf("silent transport: sent %v after %d", s, handled)
 	}

@@ -59,8 +59,8 @@ type Response struct {
 // SendError is a request that got no response.
 type SendError struct {
 	// Sent is true once the whole request may have been written: from then
-	// on the server may have acted on it. False means it cannot have. It is
-	// read from the transport's httptrace hooks (see Client.Transport).
+	// on the server may have acted on it. False means it cannot have, which
+	// only an *http.Transport can show (see Client.Transport).
 	Sent bool
 	Err  error
 }
@@ -80,9 +80,9 @@ type Client struct {
 	Resolve func(Call) (string, error)
 	// Transport sends the requests. It must be set: a Client without one
 	// sends nothing, and each request fails as not sent. Whether a request
-	// that got no response was written is read from httptrace: an
-	// *http.Transport reports it, and so does a transport that calls the
-	// trace hooks of its request's context. With any other, such a request
+	// that got no response was written is known only for an
+	// *http.Transport, which reports it through httptrace. With any other
+	// transport (a wrapper, a handler in the same process) such a request
 	// counts as sent (SendError.Sent), since nothing shows it was not.
 	Transport http.RoundTripper
 	// UserAgent is the User-Agent of a request to url; nil sends Go's.
@@ -174,16 +174,10 @@ func (c *Client) Do(ctx context.Context, token string, call Call) (*Response, er
 
 	// written is whether the last attempt the transport made wrote the
 	// whole request. The transport may retry a request on a fresh
-	// connection only when it wrote nothing of it. traced is whether the
-	// transport called a hook at all: one that calls none says nothing
-	// about what it wrote.
-	var written, traced atomic.Bool
+	// connection only when it wrote nothing of it.
+	var written atomic.Bool
 	trace := &httptrace.ClientTrace{
-		GetConn: func(string) { traced.Store(true) },
-		WroteRequest: func(i httptrace.WroteRequestInfo) {
-			traced.Store(true)
-			written.Store(i.Err == nil)
-		},
+		WroteRequest: func(i httptrace.WroteRequestInfo) { written.Store(i.Err == nil) },
 	}
 	var body io.Reader
 	if call.Body != nil {
@@ -222,7 +216,7 @@ func (c *Client) Do(ctx context.Context, token string, call Call) (*Response, er
 		} else {
 			err = c.describe(err)
 		}
-		return nil, &SendError{Sent: written.Load() || !c.reportsWrites(&traced), Err: err}
+		return nil, &SendError{Sent: written.Load() || !c.reportsWrites(), Err: err}
 	}
 	defer resp.Body.Close()
 	limit := c.MaxBodyBytes
@@ -251,11 +245,13 @@ func (c *Client) Do(ctx context.Context, token string, call Call) (*Response, er
 	return &Response{Status: resp.StatusCode, Header: resp.Header, Body: b}, nil
 }
 
-// reportsWrites is whether the transport says when it writes a request:
-// none is set (nothing is sent), it is an *http.Transport, or it called a
-// trace hook during this request.
-func (c *Client) reportsWrites(traced *atomic.Bool) bool {
-	if c.Transport == nil || traced.Load() {
+// reportsWrites is whether a request that got no response and was not
+// reported written can be known not to have been sent: no transport is set
+// (nothing is sent), or it is an *http.Transport, whose httptrace hooks
+// report what it wrote. A trace hook another transport calls may come from
+// a request it makes of its own.
+func (c *Client) reportsWrites() bool {
+	if c.Transport == nil {
 		return true
 	}
 	_, std := c.Transport.(*http.Transport)
