@@ -1,24 +1,16 @@
 package exec
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/meshy-dev/meshy-cli/apiv2/client"
 	"github.com/meshy-dev/meshy-cli/internal/credential"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
-
-// apiErrorBody is the v2 error body.
-type apiErrorBody struct {
-	Type    string  `json:"type"`
-	Code    string  `json:"code"`
-	Message string  `json:"message"`
-	DocURL  *string `json:"doc_url"`
-}
 
 // creditHint is what a 402 tells the caller to do next.
 const creditHint = "Out of credits, or this request needs a paid plan (the message says which). " +
@@ -39,7 +31,8 @@ const (
 
 // ResponseError is the envelope error for a response that is not a 2xx.
 // error.code comes from the HTTP status, as in the 0.x releases; the v2
-// body's type, code and doc_url go in error.details.
+// body's type, code and doc_url (as apiv2/client.ParseError reads them) go
+// in error.details.
 func ResponseError(c Call, resp *Response, cred credential.Credential, route RouteNotFound) *output.Error {
 	code := output.CodeForHTTPStatus(resp.Status)
 	e := &output.Error{
@@ -48,8 +41,8 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 		Retryable:  resp.Status == http.StatusTooManyRequests || resp.Status >= 500,
 	}
 
-	var body apiErrorBody
-	isV2 := json.Unmarshal(resp.Body, &body) == nil && body.Type != "" && body.Code != ""
+	body := client.ParseError(resp)
+	isV2 := body.V2()
 	msg := body.Message
 	details := map[string]any{}
 	switch {
@@ -66,8 +59,8 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 		}
 		msg = http.StatusText(resp.Status)
 	}
-	if d, ok := RetryAfter(resp.Header); ok {
-		details["retry_after_seconds"] = int(d.Seconds())
+	if body.HasRetryAfter {
+		details["retry_after_seconds"] = int(body.RetryAfter.Seconds())
 	}
 	if len(details) > 0 {
 		e.Details = details

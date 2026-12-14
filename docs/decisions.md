@@ -2563,3 +2563,37 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 - Reviewer check: `apiv2` imports no package of the CLI and no module but
   the standard library (its `go.mod` has no `require`); a reader rule
   changes in `apiv2/spec` with a test there, not in `internal/catalog/build`.
+
+## D-112 Checking a call's values and sending it are in `apiv2` too
+
+- A Go client that follows the spec needs more than the reader (D-111): it
+  checks the values of a call before sending them, sends the call, decides
+  when it may send it again, reads the v2 error body, and says whether a
+  create made a task. Left in the CLI, each client would decide those for
+  itself, the last one above all: when a create whose answer never came may
+  be sent again. They moved into `apiv2/request` (the checks, and building
+  the request) and `apiv2/client` (sending, retries, the error body, what a
+  create did).
+- The CLI keeps what is its own and hands it in as values and hooks: flag
+  and argument names in messages (`--page-size`, `<task-id>`), the
+  credential and its refresh after a 401, the proxy transport and its
+  timeouts, how a failed request is described (with the variables that set
+  the timeouts), the journal of creates, the `request_retried` warnings and
+  the envelope.
+- `client.Client` has no transport of its own: its caller gives it one, and
+  a Client without one sends nothing. Every request the CLI makes goes
+  through `proxy.Transport`, and a test fails on code that would send
+  around it; a library that fell back to `http.DefaultTransport` would be
+  such a path.
+- A request that got no response counts as never sent only when the
+  transport is an `*http.Transport`, which says through httptrace whether it
+  wrote the request. Any other transport may have handed the request on (to
+  a handler in the same process, say), and a trace hook it calls may come
+  from a request of its own, so the request counts as sent, and a create
+  whose answer was lost is unknown rather than safe to send again.
+- What a run does is unchanged: the same requests, checks, retries,
+  warnings, errors and envelopes.
+- Reviewer check: a rule about which values a call may carry, when a call
+  is sent again, or what an answer means changes in `apiv2` with a test
+  there; `internal/exec` and `internal/catalog` only put it in the CLI's
+  words.

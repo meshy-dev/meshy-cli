@@ -49,7 +49,7 @@ each platform, one npm package per platform, and the release archives with
 
 ```
 meshy-cli/
-├── apiv2/              # a Go module of its own: reads the v2 spec (apiv2/README.md)
+├── apiv2/              # a Go module of its own: reads the v2 spec, checks and sends calls (apiv2/README.md)
 ├── cmd/
 │   ├── meshy/          # the CLI's main package
 │   ├── catalog-gen/    # writes internal/catalog/catalog.json
@@ -75,7 +75,11 @@ meshy-cli/
 `apiv2/` is a Go module of its own, `github.com/meshy-dev/meshy-cli/apiv2`:
 the code a client of the API v2 needs whatever its interface, which the CLI
 is built on and other clients can use. It reads the spec into operations
-(`apiv2/spec`). It imports nothing from the CLI and nothing outside the
+(`apiv2/spec`), checks a call's values and builds its request
+(`apiv2/request`), and sends it and reads the answer (`apiv2/client`). The
+CLI keeps what is its own around them: flag names in messages, the
+credential, the proxy transport, the journal of creates and the envelope.
+It imports nothing from the CLI and nothing outside the
 standard library. The root `go.mod` replaces it with this directory, so a
 change to it and to the CLI that uses it go in one pull request; `go test
 ./...` at the root does not reach its tests, so run them in `apiv2/` too:
@@ -85,8 +89,8 @@ change to it and to the CLI that uses it go in one pull request; `go test
 ```
 
 It is tagged `apiv2/vX.Y.Z` apart from the CLI's releases, and stays at v0
-(no compatibility promise) while the CLI is its main user. D-111 says why
-it is here.
+(no compatibility promise) while the CLI is its main user. D-111 and D-112
+say why it is here and what moved into it.
 
 ## The API commands are generated
 
