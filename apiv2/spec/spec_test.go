@@ -248,6 +248,8 @@ func TestParseRefuses(t *testing.T) {
 		{"too large", func() []byte { return padded(t, 8<<20+1) }, "8388609 bytes, more than the 8388608"},
 		{"not JSON", func() []byte { return []byte(`{`) }, "spec: unexpected EOF"},
 		{"trailing data", func() []byte { return []byte(`{} {}`) }, "trailing data"},
+		{"a closing brace after it", func() []byte { return append(encode(t, fixture()), '}') }, "trailing data"},
+		{"a closing bracket after it", func() []byte { return append(encode(t, fixture()), ']') }, "trailing data"},
 		{"not an object", func() []byte { return []byte(`[]`) }, "spec: not a JSON object"},
 		{"OpenAPI 3.0", func() []byte { s := fixture(); s["openapi"] = "3.0.3"; return encode(t, s) }, `openapi "3.0.3", want 3.1.x`},
 		{"no version", func() []byte { s := fixture(); s["info"] = obj{}; return encode(t, s) }, "is not a version"},

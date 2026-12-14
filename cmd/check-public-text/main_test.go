@@ -48,6 +48,27 @@ func TestCheck(t *testing.T) {
 		{`"C:\\Users\\carol", then`, []string{`home-path C:\\Users\\carol`}},
 		{`set USERPROFILE=c:\users\U & echo done`, nil},
 		{"HOME=/home/runner", nil},
+		{`Set HOME to /home/runner. Then USERPROFILE to C:\Users\u.`, nil},
+		{"Set HOME to /home/alice.", []string{"home-path /home/alice."}},
+		{"(see /home/runner.) and `/home/u.`", nil},
+		{"“Set HOME to /home/runner.” 「/home/u.」 /home/user.\u00a0then", nil},
+		{"“Set USERPROFILE to C:\\Users\\u.” 「C:\\Users\\runner.」 C:\\Users\\user.\u00a0then", nil},
+		// A name that starts like a placeholder is still a name.
+		{"USERPROFILE=C:\\Users\\U’Ren", []string{"home-path C:\\Users\\U’Ren"}},
+		{"C:\\Users\\runner.d", []string{"home-path C:\\Users\\runner.d"}},
+		{"/home/runner.d", []string{"home-path /home/runner.d"}},
+		// A placeholder before a period does not hide a path after it.
+		{"「C:\\Users\\u.」、「D:\\Users\\alice」", []string{"home-path D:\\Users\\alice」"}},
+		{"C:\\Users\\u.\u00a0D:\\Users\\alice", []string{"home-path D:\\Users\\alice"}},
+		// A space of another script inside a name is part of it.
+		{"`C:\\Users\\You　Chen`", []string{"home-path C:\\Users\\You　Chen"}},
+		// A period with more of the path after it belongs to the name.
+		{"/home/u./work", []string{"home-path /home/u./"}},
+		{"/home/user.李/work", []string{"home-path /home/user."}},
+		{"/home/u./", []string{"home-path /home/u./"}},
+		{`see "/Users/runner./" and /home/user./ there`, []string{"home-path /Users/runner./", "home-path /home/user./"}},
+		{`C:\Users\u.\`, []string{`home-path C:\Users\u.\`}},
+		{`C:\Users\u.\x`, []string{`home-path C:\Users\u.\`}},
 		{"`C:\\Users\\u`, (`c:/users/runner`) and 'C:\\Users\\Me';", nil},
 		{"(`C:\\Users\\Dave`)", []string{"home-path C:\\Users\\Dave"}},
 		// Built from parts: the scanners run on this file too.
