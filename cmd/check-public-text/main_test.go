@@ -50,6 +50,11 @@ func TestCheck(t *testing.T) {
 		{"HOME=/home/runner", nil},
 		{`Set HOME to /home/runner. Then USERPROFILE to C:\Users\u.`, nil},
 		{"Set HOME to /home/alice.", []string{"home-path /home/alice."}},
+		{"(see /home/runner.) and `/home/u.`", nil},
+		// A period with more of the path after it belongs to the name.
+		{"/home/u./work", []string{"home-path /home/u./"}},
+		{"/home/user.李/work", []string{"home-path /home/user."}},
+		{`C:\Users\u.\x`, []string{`home-path C:\Users\u.\`}},
 		{"`C:\\Users\\u`, (`c:/users/runner`) and 'C:\\Users\\Me';", nil},
 		{"(`C:\\Users\\Dave`)", []string{"home-path C:\\Users\\Dave"}},
 		// Built from parts: the scanners run on this file too.

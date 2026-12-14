@@ -38,8 +38,8 @@ type rule struct {
 	name string
 	re   *regexp.Regexp
 	// allowed reports whether a match is fine after all, given its
-	// submatches.
-	allowed func(m []string) bool
+	// submatches and the text that follows it.
+	allowed func(m []string, after string) bool
 	why     string
 }
 
@@ -60,7 +60,7 @@ var rules = []rule{
 	{
 		name:    "issue-key",
 		re:      regexp.MustCompile(`\b[A-Z]{2,5}-[0-9]+\b`),
-		allowed: func(m []string) bool { return slices.Contains(notIssueKeys, m[0]) },
+		allowed: func(m []string, _ string) bool { return slices.Contains(notIssueKeys, m[0]) },
 		why:     "looks like an issue-tracker key, which readers here cannot open: say what the change does instead",
 	},
 	{
@@ -71,9 +71,14 @@ var rules = []rule{
 		// follows it, and ends at a space, quote, comma or bracket when none
 		// does.
 		re: regexp.MustCompile(`(?:/Users|/home)/([A-Za-z0-9._-]+)/?|(?i:\b[a-z]:(?:\\{1,2}|/)users(?:\\{1,2}|/))(?:([^\\/:*?"<>|\r\n]+)[\\/]|([^\\/:*?"<>|\s\x60',;()\[\]{}]+))|/var/folders/[A-Za-z0-9_+-]+/`),
-		// A period that ends a sentence is not part of the user name.
-		allowed: func(m []string) bool {
-			return slices.Contains(placeholderUsers, strings.ToLower(strings.TrimSuffix(m[1]+m[2]+m[3], ".")))
+		allowed: func(m []string, after string) bool {
+			name := m[1] + m[2] + m[3]
+			// A period that ends a sentence is not part of the user name;
+			// one with more of the path after it is.
+			if sentenceEnd(after) {
+				name = strings.TrimSuffix(name, ".")
+			}
+			return slices.Contains(placeholderUsers, strings.ToLower(name))
 		},
 		why: "is a path on someone's machine: use a path relative to the repository, or a placeholder user such as /home/u/",
 	},
@@ -108,14 +113,26 @@ func check(where string, line int, text string) []finding {
 	}
 	var out []finding
 	for _, r := range rules {
-		for _, m := range r.re.FindAllStringSubmatch(text, -1) {
-			if r.allowed != nil && r.allowed(m) {
+		for _, ix := range r.re.FindAllStringSubmatchIndex(text, -1) {
+			m := make([]string, len(ix)/2)
+			for i := range m {
+				if ix[2*i] >= 0 {
+					m[i] = text[ix[2*i]:ix[2*i+1]]
+				}
+			}
+			if r.allowed != nil && r.allowed(m, text[ix[1]:]) {
 				continue
 			}
 			out = append(out, finding{where: where, line: line, rule: r, text: m[0]})
 		}
 	}
 	return out
+}
+
+// sentenceEnd reports whether text that follows a match starts where a
+// sentence may end: nothing, white space, or a closing quote or bracket.
+func sentenceEnd(after string) bool {
+	return after == "" || strings.ContainsAny(after[:1], " \t\r\n\"'`)]}>")
 }
 
 // added reads a diff made with --unified=0 and returns the findings in
