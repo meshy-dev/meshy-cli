@@ -64,9 +64,11 @@ var rules = []rule{
 		why:     "looks like an issue-tracker key, which readers here cannot open: say what the change does instead",
 	},
 	{
-		name:    "home-path",
-		re:      regexp.MustCompile(`(?:/Users|/home)/([A-Za-z0-9._-]+)/|[A-Za-z]:\\Users\\([A-Za-z0-9._-]+)\\|/var/folders/[A-Za-z0-9_+-]+/`),
-		allowed: func(m []string) bool { return slices.Contains(placeholderUsers, m[1]+m[2]) },
+		name: "home-path",
+		// A Windows profile in any case, with \, / or a JSON-escaped \\
+		// between the parts, and a user name that may hold spaces.
+		re:      regexp.MustCompile(`(?:/Users|/home)/([A-Za-z0-9._-]+)/|(?i:\b[a-z]:(?:\\{1,2}|/)users(?:\\{1,2}|/))([^\\/:*?"<>|\r\n]+)[\\/]|/var/folders/[A-Za-z0-9_+-]+/`),
+		allowed: func(m []string) bool { return slices.Contains(placeholderUsers, strings.ToLower(m[1]+m[2])) },
 		why:     "is a path on someone's machine: use a path relative to the repository, or a placeholder user such as /home/u/",
 	},
 	{
@@ -111,22 +113,20 @@ func check(where string, line int, text string) []finding {
 }
 
 // added reads a diff made with --unified=0 and returns the findings in
-// the lines it adds, with their line numbers in the new file.
+// the lines it adds, with their line numbers in the new file. A file's
+// header (from "diff --git" to its first "@@") names the file; in a hunk,
+// every line starting with "+" is added text, even one that reads like a
+// header.
 func added(diff io.Reader) ([]finding, error) {
 	var out []finding
-	file, line := "", 0
+	file, line, inHunk := "", 0, false
 	sc := bufio.NewScanner(diff)
 	sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
 	for sc.Scan() {
 		t := sc.Text()
 		switch {
-		case strings.HasPrefix(t, "+++ "):
-			file = strings.TrimPrefix(strings.TrimPrefix(t, "+++ "), "b/")
-			if file == "/dev/null" || slices.ContainsFunc(skipped, func(s string) bool {
-				return file == s || (strings.HasSuffix(s, "/") && strings.HasPrefix(file, s))
-			}) {
-				file = ""
-			}
+		case strings.HasPrefix(t, "diff --git "):
+			file, inHunk = "", false
 		case strings.HasPrefix(t, "@@ "):
 			// @@ -a[,b] +c[,d] @@: the first added line is line c.
 			plus := strings.Fields(t)
@@ -137,13 +137,35 @@ func added(diff io.Reader) ([]finding, error) {
 			if err != nil {
 				return nil, fmt.Errorf("unexpected hunk header %q", t)
 			}
-			line = n
-		case strings.HasPrefix(t, "+") && file != "":
-			out = append(out, check(file, line, t[1:])...)
+			line, inHunk = n, true
+		case !inHunk && strings.HasPrefix(t, "+++ "):
+			file = headerPath(strings.TrimPrefix(t, "+++ "))
+			if file == "/dev/null" || slices.ContainsFunc(skipped, func(s string) bool {
+				return file == s || (strings.HasSuffix(s, "/") && strings.HasPrefix(file, s))
+			}) {
+				file = ""
+			}
+		case inHunk && strings.HasPrefix(t, "+"):
+			if file != "" {
+				out = append(out, check(file, line, t[1:])...)
+			}
 			line++
 		}
 	}
 	return out, sc.Err()
+}
+
+// headerPath is the path a "+++ " line names: git ends one that holds a
+// space with a tab, and quotes one with a quote, backslash or control
+// character.
+func headerPath(v string) string {
+	v = strings.TrimSuffix(v, "\t")
+	if strings.HasPrefix(v, `"`) {
+		if u, err := strconv.Unquote(v); err == nil {
+			v = u
+		}
+	}
+	return strings.TrimPrefix(v, "b/")
 }
 
 // annotation is a GitHub Actions error annotation for f.
@@ -162,41 +184,50 @@ func escape(s string) string {
 }
 
 func main() {
-	if len(os.Args) < 2 || len(os.Args) > 3 {
-		fmt.Fprintln(os.Stderr, "usage: check-public-text BASE [HEAD]")
-		os.Exit(2)
+	os.Exit(run("", os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+}
+
+// run checks what git diff BASE HEAD adds in the repository at dir ("" for
+// the working directory), and PR_TITLE and PR_BODY from getenv, and returns
+// the exit status: 0 clean, 1 with findings, 2 when it cannot check.
+func run(dir string, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) < 1 || len(args) > 2 {
+		fmt.Fprintln(stderr, "usage: check-public-text BASE [HEAD]")
+		return 2
 	}
 	head := "HEAD"
-	if len(os.Args) == 3 {
-		head = os.Args[2]
+	if len(args) == 2 {
+		head = args[1]
 	}
 	cmd := exec.Command("git", "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
-		"--unified=0", "-M", "--src-prefix=a/", "--dst-prefix=b/", os.Args[1], head)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+		"--unified=0", "-M", "--src-prefix=a/", "--dst-prefix=b/", args[0], head)
+	cmd.Dir = dir
+	var gitErr bytes.Buffer
+	cmd.Stderr = &gitErr
 	diff, err := cmd.Output()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "check-public-text: git diff: %v\n%s", err, stderr.String())
-		os.Exit(2)
+		fmt.Fprintf(stderr, "check-public-text: git diff: %v\n%s", err, gitErr.String())
+		return 2
 	}
 	findings, err := added(bytes.NewReader(diff))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "check-public-text:", err)
-		os.Exit(2)
+		fmt.Fprintln(stderr, "check-public-text:", err)
+		return 2
 	}
 	for _, v := range []struct{ name, where string }{{"PR_TITLE", "title"}, {"PR_BODY", "description"}} {
-		for i, l := range strings.Split(os.Getenv(v.name), "\n") {
-			for _, f := range check(v.where, 0, l) {
+		for i, l := range strings.Split(getenv(v.name), "\n") {
+			for _, f := range check(v.where, 0, strings.TrimSuffix(l, "\r")) {
 				f.line = i + 1
 				findings = append(findings, f)
 			}
 		}
 	}
 	for _, f := range findings {
-		fmt.Println(annotation(f))
+		fmt.Fprintln(stdout, annotation(f))
 	}
 	if len(findings) > 0 {
-		fmt.Fprintf(os.Stderr, "check-public-text: %d finding(s); a line that must keep its words carries %q\n", len(findings), allowMarker)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "check-public-text: %d finding(s); a line that must keep its words carries %q\n", len(findings), allowMarker)
+		return 1
 	}
+	return 0
 }

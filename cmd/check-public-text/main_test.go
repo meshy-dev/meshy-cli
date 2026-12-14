@@ -1,7 +1,9 @@
 package main
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,6 +32,10 @@ func TestCheck(t *testing.T) {
 		{"open /Users/alice/Dev/repo/file.go", []string{"home-path /Users/alice/"}},
 		{"cd /home/bob/work", []string{"home-path /home/bob/"}},
 		{`C:\Users\carol\AppData`, []string{`home-path C:\Users\carol\`}},
+		{`"C:\\Users\\alice\\project"`, []string{`home-path C:\\Users\\alice\`}},
+		{`c:\users\Alice Smith\file`, []string{`home-path c:\users\Alice Smith\`}},
+		{`D:/Users/dave/x`, []string{`home-path D:/Users/dave/`}},
+		{`USERPROFILE=C:\Users\U\x`, nil},
 		{"/var/folders/xy/abc123/T/x", []string{"home-path /var/folders/xy/"}},
 		{`Home: "/Users/u/", HOME=/home/u/x, /home/runner/work`, nil},
 		{"/Users/u is a home without a slash after it", nil},
@@ -76,6 +82,18 @@ func TestAdded(t *testing.T) {
 		"+++ b/new.go",
 		"@@ -0,0 +1 @@",
 		"+// see QQ-7",
+		// A path with a space ends in a tab; added text may start with "++ "
+		// or "-- " and is still text.
+		"diff --git a/a b.md b/a b.md",
+		"--- a/a b.md\t",
+		"+++ b/a b.md\t",
+		"@@ -0,0 +1,2 @@",
+		"+++ XYZ-8",
+		"+-- XYZ-9",
+		"diff --git \"a/q\\\"x.md\" \"b/q\\\"x.md\"",
+		"+++ \"b/q\\\"x.md\"",
+		"@@ -0,0 +1 @@",
+		"+XYZ-10",
 	}, "\n")
 	fs, err := added(strings.NewReader(diff))
 	if err != nil {
@@ -85,7 +103,7 @@ func TestAdded(t *testing.T) {
 	for _, f := range fs {
 		got = append(got, f.where+":"+strconv.Itoa(f.line)+" "+f.text)
 	}
-	want := []string{"docs/x.md:5 XYZ-1", "docs/x.md:12 /Users/alice/", "new.go:1 QQ-7"}
+	want := []string{"docs/x.md:5 XYZ-1", "docs/x.md:12 /Users/alice/", "new.go:1 QQ-7", "a b.md:1 XYZ-8", "a b.md:2 XYZ-9", `q"x.md:1 XYZ-10`}
 	if !slices.Equal(got, want) {
 		t.Fatalf("added = %q, want %q", got, want)
 	}
@@ -105,18 +123,78 @@ func TestAnnotation(t *testing.T) {
 	}
 }
 
-// A diff git makes with the options main uses parses. Skipped outside a git
-// checkout with history.
-func TestRunsOnGitDiff(t *testing.T) {
-	if err := exec.Command("git", "rev-parse", "HEAD~1").Run(); err != nil {
-		t.Skip("not in a git checkout with history")
+// run checks a real git diff and the pull request's title and
+// description, and exits 1 on what it finds, 0 on clean text, 2 when git
+// fails.
+func TestRun(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
 	}
-	out, err := exec.Command("git", "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
-		"--unified=0", "-M", "--src-prefix=a/", "--dst-prefix=b/", "HEAD~1", "HEAD").Output()
-	if err != nil {
-		t.Skip(err)
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := added(strings.NewReader(string(out))); err != nil {
-		t.Fatal(err)
+	git("init", "-q")
+	write("a.md", "already here: XYZ-1\n")
+	git("add", ".")
+	git("commit", "-q", "-m", "base")
+	base := git("rev-parse", "HEAD")
+	write("a.md", "already here: XYZ-1\nnew: XYZ-2\n")
+	write("b b.md", "++ see /Users/alice/x\n")
+	git("add", ".")
+	git("commit", "-q", "-m", "change")
+
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		env    map[string]string
+		status int
+		want   []string
+	}{
+		{"findings", []string{base}, map[string]string{"PR_TITLE": "fix: thing (QQ-1)", "PR_BODY": "line\r\nsee QQ-2\r\n"}, 1, []string{
+			"::error file=a.md,line=2,title=public-text::\"XYZ-2\"",
+			"::error file=b b.md,line=1,title=public-text::\"/Users/alice/\"",
+			"::error title=public-text::the pull request's title, line 1: \"QQ-1\"",
+			"::error title=public-text::the pull request's description, line 2: \"QQ-2\"",
+		}},
+		{"only the title", []string{base, base}, map[string]string{"PR_TITLE": "fix: thing (QQ-1)"}, 1, []string{
+			"::error title=public-text::the pull request's title, line 1: \"QQ-1\"",
+		}},
+		{"clean", []string{base, base}, map[string]string{"PR_TITLE": "fix: a thing", "PR_BODY": "MPEG-4 and UTF-8"}, 0, nil},
+		{"no such base", []string{"nope"}, nil, 2, nil},
+		{"usage", nil, nil, 2, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr strings.Builder
+			if got := run(dir, tc.args, env(tc.env), &stdout, &stderr); got != tc.status {
+				t.Fatalf("status %d, want %d\nstdout:\n%s\nstderr:\n%s", got, tc.status, stdout.String(), stderr.String())
+			}
+			lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+			if len(tc.want) == 0 {
+				if stdout.Len() != 0 {
+					t.Fatalf("stdout:\n%s", stdout.String())
+				}
+				return
+			}
+			if len(lines) != len(tc.want) {
+				t.Fatalf("stdout:\n%s", stdout.String())
+			}
+			for i, w := range tc.want {
+				if !strings.HasPrefix(lines[i], w) {
+					t.Errorf("line %d = %q, want it to start with %q", i+1, lines[i], w)
+				}
+			}
+		})
 	}
 }
