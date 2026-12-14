@@ -76,7 +76,9 @@ jobs:
       # The action only lists a dependency whose license it cannot identify.
       # Such a module fails here. GitHub Actions are let through: they run in
       # CI only, nothing of them ships, and one referenced by tag (@v7) has no
-      # repository on record for the action to look its license up in.
+      # repository on record for the action to look its license up in. So is
+      # a module that go.mod replaces with a directory of this repository
+      # (./apiv2): it is this repository's own code, under its license.
       - name: Every added module has a license GitHub identifies
         env:
           INVALID: ${{ steps.review.outputs.invalid-license-changes }}
@@ -85,6 +87,7 @@ jobs:
           [ -n "$json" ] || json='{}'
           unknown="$(printf '%s' "$json" | jq -r '.unlicensed // [] | .[]
             | select(.change_type == "added" and .ecosystem != "actions")
+            | select(.ecosystem != "gomod" or (.name | startswith("./") | not))
             | "\(.manifest): \(.name)@\(.version)"')"
           if [ -n "$unknown" ]; then
             printf '%s\n' "$unknown"
