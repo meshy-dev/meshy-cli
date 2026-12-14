@@ -24,12 +24,14 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
 // DefaultMaxBodyBytes is the largest response body a Client reads when
-// MaxBodyBytes is zero. A larger body is an error, never a truncation.
+// MaxBodyBytes is zero. A larger 2xx body is an error; a refusal's body is
+// cut at the limit, since its status stands.
 const DefaultMaxBodyBytes = 16 << 20
 
 // Call is one HTTP request to the v2 API.
@@ -45,7 +47,9 @@ type Call struct {
 	Body []byte
 }
 
-// Response is a response whose body has been read in full.
+// Response is a response and its body: all of it, but for a refusal (not
+// a 2xx) whose body broke off or passed the limit, which keeps what came
+// up to the limit.
 type Response struct {
 	Status int
 	Header http.Header
@@ -54,8 +58,9 @@ type Response struct {
 
 // SendError is a request that got no response.
 type SendError struct {
-	// Sent is true once the whole request has been written: from then on
-	// the server may have acted on it. False means it cannot have.
+	// Sent is true once the whole request may have been written: from then
+	// on the server may have acted on it. False means it cannot have. It is
+	// read from the transport's httptrace hooks (see Client.Transport).
 	Sent bool
 	Err  error
 }
@@ -74,14 +79,19 @@ type Client struct {
 	// says where they go.
 	Resolve func(Call) (string, error)
 	// Transport sends the requests. It must be set: a Client without one
-	// sends nothing, and each request fails as not sent.
+	// sends nothing, and each request fails as not sent. Whether a request
+	// that got no response was written is read from httptrace: an
+	// *http.Transport reports it, and so does a transport that calls the
+	// trace hooks of its request's context. With any other, such a request
+	// counts as sent (SendError.Sent), since nothing shows it was not.
 	Transport http.RoundTripper
 	// UserAgent is the User-Agent of a request to url; nil sends Go's.
 	UserAgent func(url string) string
 	// Timeout bounds one request, its response body included; zero is no
 	// bound beyond the context's.
 	Timeout time.Duration
-	// MaxBodyBytes caps a response body; zero is DefaultMaxBodyBytes.
+	// MaxBodyBytes caps a response body; zero is DefaultMaxBodyBytes. A
+	// larger 2xx body is an error; a refusal's body is cut at the cap.
 	MaxBodyBytes int
 	// DescribeError, when set, turns the error of a request that got no
 	// response, or whose body broke off, into the one its SendError
@@ -92,6 +102,7 @@ type Client struct {
 	// Log gets a debug record of each request; nil logs nothing.
 	Log *slog.Logger
 
+	once sync.Once
 	http *http.Client
 }
 
@@ -99,7 +110,7 @@ type Client struct {
 // redirects answered rather than followed. A caller that needs a request
 // shape Do does not make (a stream it reads as it comes) sends with it.
 func (c *Client) HTTPClient() *http.Client {
-	if c.http == nil {
+	c.once.Do(func() {
 		t := c.Transport
 		if t == nil {
 			t = noTransport{}
@@ -110,7 +121,7 @@ func (c *Client) HTTPClient() *http.Client {
 			// not go to another URL.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
-	}
+	})
 	return c.http
 }
 
@@ -163,10 +174,16 @@ func (c *Client) Do(ctx context.Context, token string, call Call) (*Response, er
 
 	// written is whether the last attempt the transport made wrote the
 	// whole request. The transport may retry a request on a fresh
-	// connection only when it wrote nothing of it.
-	var written atomic.Bool
+	// connection only when it wrote nothing of it. traced is whether the
+	// transport called a hook at all: one that calls none says nothing
+	// about what it wrote.
+	var written, traced atomic.Bool
 	trace := &httptrace.ClientTrace{
-		WroteRequest: func(i httptrace.WroteRequestInfo) { written.Store(i.Err == nil) },
+		GetConn: func(string) { traced.Store(true) },
+		WroteRequest: func(i httptrace.WroteRequestInfo) {
+			traced.Store(true)
+			written.Store(i.Err == nil)
+		},
 	}
 	var body io.Reader
 	if call.Body != nil {
@@ -205,7 +222,7 @@ func (c *Client) Do(ctx context.Context, token string, call Call) (*Response, er
 		} else {
 			err = c.describe(err)
 		}
-		return nil, &SendError{Sent: written.Load(), Err: err}
+		return nil, &SendError{Sent: written.Load() || !c.reportsWrites(&traced), Err: err}
 	}
 	defer resp.Body.Close()
 	limit := c.MaxBodyBytes
@@ -232,6 +249,17 @@ func (c *Client) Do(ctx context.Context, token string, call Call) (*Response, er
 		return nil, &SendError{Sent: true, Err: fmt.Errorf("the %d response body exceeds %d bytes", resp.StatusCode, limit)}
 	}
 	return &Response{Status: resp.StatusCode, Header: resp.Header, Body: b}, nil
+}
+
+// reportsWrites is whether the transport says when it writes a request:
+// none is set (nothing is sent), it is an *http.Transport, or it called a
+// trace hook during this request.
+func (c *Client) reportsWrites(traced *atomic.Bool) bool {
+	if c.Transport == nil || traced.Load() {
+		return true
+	}
+	_, std := c.Transport.(*http.Transport)
+	return std
 }
 
 func (c *Client) describe(err error) error {

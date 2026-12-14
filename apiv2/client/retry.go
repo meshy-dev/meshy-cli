@@ -65,11 +65,6 @@ func Retry(ctx context.Context, send func() (*Response, error), o RetryOptions) 
 	}
 }
 
-// Get sends a GET with Retry.
-func (c *Client) Get(ctx context.Context, token string, call Call, o RetryOptions) (*Response, error) {
-	return Retry(ctx, func() (*Response, error) { return c.Do(ctx, token, call) }, o)
-}
-
 // retryAfterFailure says whether a call that ended this way is tried
 // again, and after how long.
 func retryAfterFailure(resp *Response, err error, n int) (time.Duration, bool) {

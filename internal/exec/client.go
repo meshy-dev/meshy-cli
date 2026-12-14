@@ -18,8 +18,8 @@ import (
 	"github.com/meshy-dev/meshy-cli/internal/version"
 )
 
-// maxBodyBytes caps a response body. A larger body is an error, never a
-// truncation.
+// maxBodyBytes caps a response body. A larger 2xx body is an error; a
+// refusal's body is cut at the cap, since its status stands.
 const maxBodyBytes = client.DefaultMaxBodyBytes
 
 // Call is one HTTP request to the v2 API, Response a response read in full,

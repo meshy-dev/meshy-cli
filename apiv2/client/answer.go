@@ -15,7 +15,8 @@ import (
 type APIError struct {
 	Status int
 	// Type and Code are the v2 error body's: what to do next, and the
-	// specific problem. Both are set in a v2 error body (V2).
+	// specific problem. A v2 error body (V2) has both; another body keeps
+	// whichever of them it has.
 	Type string
 	Code string
 	// Message is the body's message, which may come without a type and a
@@ -48,8 +49,8 @@ func (e *APIError) Error() string {
 }
 
 // ParseError reads the error of a response; it is meant for one that is
-// not a 2xx. A body that is not a v2 error body leaves Type and Code empty,
-// and Message too unless it carries one.
+// not a 2xx. From a body that is not a v2 error body it keeps the fields
+// it can read, and V2 is false.
 func ParseError(resp *Response) *APIError {
 	var body struct {
 		Type    string  `json:"type"`

@@ -9,9 +9,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -29,9 +31,12 @@ type seen struct {
 func server(t *testing.T, h http.HandlerFunc) (*httptest.Server, *[]seen) {
 	t.Helper()
 	var got []seen
+	var mu sync.Mutex
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
 		got = append(got, seen{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Clone(), string(b)})
+		mu.Unlock()
 		h(w, r)
 	}))
 	t.Cleanup(s.Close)
@@ -46,8 +51,16 @@ func TestDoSends(t *testing.T) {
 	})
 	var agentFor []string
 	sends := 0
+	// A request body the transport could get again would let it resend a
+	// create it had started to write.
+	noReplay := roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.Body != nil && r.GetBody != nil {
+			t.Errorf("%s %s reaches the transport with GetBody set", r.Method, r.URL.Path)
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})
 	c := &Client{
-		Transport: http.DefaultTransport,
+		Transport: noReplay,
 		BaseURL:   s.URL + "/openapi/v2/",
 		UserAgent: func(u string) string { agentFor = append(agentFor, u); return "meshy-test/1" },
 		OnSend:    func() { sends++ },
@@ -211,11 +224,69 @@ func TestDoBrokenResponse(t *testing.T) {
 }
 
 func TestDoNotSent(t *testing.T) {
-	refused := roundTrip(func(*http.Request) (*http.Response, error) { return nil, errors.New("connection refused") })
-	_, err := (&Client{BaseURL: "http://api.invalid", Transport: refused}).Do(t.Context(), "k", Call{Method: "POST", Path: "/v2/x", Body: []byte(`{}`)})
-	var se *SendError
-	if !errors.As(err, &se) || se.Sent || err.Error() != "connection refused" {
-		t.Fatalf("err %#v", err)
+	create := Call{Method: "POST", Path: "/v2/x", Body: []byte(`{}`)}
+	sent := func(c *Client) (bool, error) {
+		t.Helper()
+		_, err := c.Do(t.Context(), "k", create)
+		se, ok := errors.AsType[*SendError](err)
+		if !ok {
+			t.Fatalf("err %#v", err)
+		}
+		return se.Sent, err
+	}
+
+	// Nothing listens: an *http.Transport says it wrote nothing.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := "http://" + ln.Addr().String()
+	ln.Close()
+	if s, err := sent(&Client{BaseURL: closed, Transport: http.DefaultTransport}); s {
+		t.Fatalf("refused dial: sent (%v)", err)
+	}
+	// A transport that calls the trace hooks says so too.
+	traced := roundTrip(func(r *http.Request) (*http.Response, error) {
+		if tr := httptrace.ContextClientTrace(r.Context()); tr != nil && tr.GetConn != nil {
+			tr.GetConn(r.URL.Host)
+		}
+		return nil, errors.New("connection refused")
+	})
+	if s, err := sent(&Client{BaseURL: "http://api.invalid", Transport: traced}); s || err.Error() != "connection refused" {
+		t.Fatalf("traced refusal: sent %v, %v", s, err)
+	}
+	// One that calls none may have handed the request on: it counts as
+	// sent, and a create it lost the answer to is unknown.
+	handled := 0
+	silent := roundTrip(func(r *http.Request) (*http.Response, error) {
+		io.ReadAll(r.Body)
+		handled++
+		return nil, errors.New("response lost")
+	})
+	s, err := sent(&Client{BaseURL: "http://api.invalid", Transport: silent})
+	if !s || handled != 1 {
+		t.Fatalf("silent transport: sent %v after %d", s, handled)
+	}
+	if out := ClassifyCreate(nil, err); out.Outcome != Unknown {
+		t.Fatalf("silent transport: %+v", out)
+	}
+}
+
+// Goroutines may share a Client from its first request on.
+func TestDoConcurrentFirstUse(t *testing.T) {
+	s, _ := server(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") })
+	c := &Client{Transport: http.DefaultTransport, BaseURL: s.URL}
+	errs := make(chan error, 8)
+	for range 8 {
+		go func() {
+			_, err := c.Do(t.Context(), "k", Call{Method: "GET", Path: "/v2/x"})
+			errs <- err
+		}()
+	}
+	for range 8 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -393,23 +464,6 @@ func TestRetry(t *testing.T) {
 	n = 0
 	if _, err = Retry(done, func() (*Response, error) { n++; return respond(503), nil }, RetryOptions{}); !errors.Is(err, context.Canceled) || n != 1 {
 		t.Fatalf("ended context: %v after %d sends", err, n)
-	}
-}
-
-func TestGet(t *testing.T) {
-	tries := 0
-	s, got := server(t, func(w http.ResponseWriter, r *http.Request) {
-		tries++
-		if tries == 1 {
-			w.WriteHeader(503)
-			return
-		}
-		io.WriteString(w, "ok")
-	})
-	c := &Client{Transport: http.DefaultTransport, BaseURL: s.URL}
-	resp, err := c.Get(t.Context(), "k", Call{Method: "GET", Path: "/v2/balance"}, RetryOptions{Sleep: func(context.Context, time.Duration) error { return nil }})
-	if err != nil || string(resp.Body) != "ok" || len(*got) != 2 {
-		t.Fatalf("%+v, %v, %d requests", resp, err, len(*got))
 	}
 }
 
