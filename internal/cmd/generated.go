@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/meshy-dev/meshy-cli/apiv2/spec"
 	"github.com/meshy-dev/meshy-cli/internal/auth"
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/credential"
@@ -365,7 +366,7 @@ type paramValue struct {
 }
 
 func newParamValue(schema map[string]any) *paramValue {
-	types := schemaTypes(schema)
+	types := spec.Types(schema)
 	kind := "string"
 	switch {
 	case slices.Contains(types, "array"):
@@ -442,7 +443,7 @@ func commaSeparated(items map[string]any) bool {
 	if _, ok := items["enum"]; ok {
 		return true
 	}
-	types := schemaTypes(items)
+	types := spec.Types(items)
 	if len(types) == 0 {
 		return false
 	}
@@ -457,7 +458,7 @@ func commaSeparated(items map[string]any) bool {
 // scalarValue reads one typed value: a string as typed, a boolean or a
 // number when the schema asks for one and it parses.
 func scalarValue(schema map[string]any, raw string) any {
-	types := schemaTypes(schema)
+	types := spec.Types(schema)
 	if slices.Contains(types, "string") || len(types) == 0 {
 		return raw
 	}
@@ -497,22 +498,6 @@ func clipText(s string, n int) string {
 		return s
 	}
 	return s[:n] + "…"
-}
-
-// schemaTypes are the non-null JSON types a schema allows.
-func schemaTypes(s map[string]any) []string {
-	var out []string
-	switch t := s["type"].(type) {
-	case string:
-		out = append(out, t)
-	case []any:
-		for _, x := range t {
-			if x, ok := x.(string); ok {
-				out = append(out, x)
-			}
-		}
-	}
-	return slices.DeleteFunc(out, func(t string) bool { return t == "null" })
 }
 
 // firstSentence is a description's first sentence, for flag help, without

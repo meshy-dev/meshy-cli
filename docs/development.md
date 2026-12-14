@@ -38,6 +38,7 @@ each platform, one npm package per platform, and the release archives with
 
 ```
 meshy-cli/
+├── apiv2/              # a Go module of its own: reads the v2 spec (apiv2/README.md)
 ├── cmd/
 │   ├── meshy/          # the CLI's main package
 │   ├── catalog-gen/    # writes internal/catalog/catalog.json
@@ -58,6 +59,24 @@ meshy-cli/
 └── package.json        # the meshy-cli npm package
 ```
 
+## The apiv2 module
+
+`apiv2/` is a Go module of its own, `github.com/meshy-dev/meshy-cli/apiv2`:
+the code a client of the API v2 needs whatever its interface, which the CLI
+is built on and other clients can use. It reads the spec into operations
+(`apiv2/spec`). It imports nothing from the CLI and nothing outside the
+standard library. The root `go.mod` replaces it with this directory, so a
+change to it and to the CLI that uses it go in one pull request; `go test
+./...` at the root does not reach its tests, so run them in `apiv2/` too:
+
+```bash
+(cd apiv2 && go vet ./... && go test ./...)
+```
+
+It is tagged `apiv2/vX.Y.Z` apart from the CLI's releases, and stays at v0
+(no compatibility promise) while the CLI is its main user. D-111 says why
+it is here.
+
 ## The API commands are generated
 
 Each API command comes from `spec/openapi.v2.json`, the API v2 reference as
@@ -73,7 +92,9 @@ go generate ./internal/catalog
 That catalog is the one built into a release. At run time the CLI builds its
 catalog the same way from the spec the docs site publishes
 (`internal/catalog/live`, `build.Runtime`), with the overlay the binary
-carries; `MESHY_CATALOG=embedded` keeps to the built-in one (D-103).
+carries; `MESHY_CATALOG=embedded` keeps to the built-in one (D-103). Both
+read the spec with `apiv2/spec`; `internal/catalog/build` names the commands
+and flags and applies the overlay.
 [spec/README.md](../spec/README.md) says how the spec is updated.
 
 ## The agent skill

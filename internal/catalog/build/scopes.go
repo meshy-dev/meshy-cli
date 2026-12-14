@@ -6,47 +6,6 @@ import (
 	"strings"
 )
 
-// scopeRegistry is every scope the spec says a credential can be limited
-// to: the x-meshy-scopes of the security schemes its top-level security
-// requirement names, sorted. A spec without one names no scope.
-func (s *spec) scopeRegistry() ([]string, []string) {
-	var problems []string
-	schemes, _ := s.get("components", "securitySchemes").(map[string]any)
-	reqs, _ := s.root["security"].([]any)
-	var registry []string
-	for _, r := range reqs {
-		req, _ := r.(map[string]any)
-		for _, name := range sortedKeys(req) {
-			scheme, ok := schemes[name].(map[string]any)
-			if !ok {
-				problems = append(problems, fmt.Sprintf("spec security: %s is not a security scheme", name))
-				continue
-			}
-			raw, ok := scheme["x-meshy-scopes"]
-			if !ok {
-				continue
-			}
-			names, isList := raw.([]any)
-			if !isList {
-				problems = append(problems, fmt.Sprintf("spec security scheme %s: x-meshy-scopes is not a list", name))
-				continue
-			}
-			for _, n := range names {
-				sc, _ := n.(string)
-				if strings.TrimSpace(sc) == "" || strings.ContainsAny(sc, " \t\r\n") {
-					problems = append(problems, fmt.Sprintf("spec security scheme %s: x-meshy-scopes holds %v, not a scope name", name, n))
-					continue
-				}
-				if !slices.Contains(registry, sc) {
-					registry = append(registry, sc)
-				}
-			}
-		}
-	}
-	slices.Sort(registry)
-	return registry, problems
-}
-
 // responseScopes checks the overlay's response_scopes against the spec and
 // returns their names, sorted. Each must be a scope the spec's security
 // scheme lists, and none an operation declares: a login asks for those

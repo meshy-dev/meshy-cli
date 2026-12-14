@@ -9,7 +9,7 @@
 
 ## Checklist
 
-- [ ] `go vet ./...` and `go test ./...` pass
+- [ ] `go vet ./...` and `go test ./...` pass, at the root and in `apiv2/`
 - [ ] If `spec/` or `overlay/` changed: `go generate ./internal/catalog` was run
 - [ ] If a command, flag or output changed: `docs/` says so
 - [ ] The title reads `type(scope): summary` (`feat`, `fix`, `docs`, `ci`, …): it becomes the commit message

@@ -19,9 +19,9 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
+	"github.com/meshy-dev/meshy-cli/apiv2/spec"
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/cmdpath"
 )
@@ -33,16 +33,13 @@ type Inputs struct {
 	Overlay []byte // overlay/cli.yaml
 }
 
-var (
-	flagName  = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
-	pathParam = regexp.MustCompile(`\{([^{}/]+)\}`)
-)
+var flagName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // Build returns catalog.json for the inputs. The same inputs always give the
 // same bytes. The error lists every problem found, one per line.
 func Build(in Inputs) ([]byte, error) {
-	s, lock, problems := checkSpec(in.Spec, in.Lock)
-	if s == nil {
+	doc, lock, problems := checkSpec(in.Spec, in.Lock)
+	if doc == nil {
 		return nil, joinProblems(problems)
 	}
 	o, err := parseOverlay(in.Overlay)
@@ -51,19 +48,11 @@ func Build(in Inputs) ([]byte, error) {
 	}
 
 	var cmds []catalog.Command
-	paths, _ := s.root["paths"].(map[string]any)
-	for _, p := range sortedKeys(paths) {
-		item, _ := paths[p].(map[string]any)
-		for _, m := range httpMethods {
-			op, ok := item[m].(map[string]any)
-			if !ok {
-				continue
-			}
-			c, errs := s.command(p, m, item, op)
-			problems = append(problems, errs...)
-			if c != nil {
-				cmds = append(cmds, *c)
-			}
+	for _, r := range doc.Refs() {
+		c, errs := command(doc, r)
+		problems = append(problems, errs...)
+		if c != nil {
+			cmds = append(cmds, *c)
 		}
 	}
 	slices.SortFunc(cmds, func(a, b catalog.Command) int { return strings.Compare(a.Name(), b.Name()) })
@@ -91,7 +80,7 @@ func Build(in Inputs) ([]byte, error) {
 		}
 	}
 	slices.Sort(cat.Scopes)
-	registry, problems := s.scopeRegistry()
+	registry, problems := doc.Scopes()
 	var more []string
 	cat.ResponseScopes, more = responseScopes(o, registry, cat.Scopes)
 	if problems = append(problems, more...); len(problems) > 0 {
@@ -117,115 +106,50 @@ func joinProblems(ps []string) error {
 	return errors.New(strings.Join(ps, "\n"))
 }
 
-// command builds the command for one operation.
-func (s *spec) command(p, method string, item, op map[string]any) (*catalog.Command, []string) {
-	where := strings.ToUpper(method) + " " + p
-	var problems []string
+// command builds the command for one operation: spec.Document.Head reads
+// what the operation is, internal/cmdpath names it from that, and only then
+// are its parameters read, so a name that cannot be derived is reported
+// without them. Each parameter then gets its flag name.
+func command(doc *spec.Document, r spec.Ref) (*catalog.Command, []string) {
+	op, problems := doc.Head(r.Path, r.Method)
+	if op == nil {
+		return nil, problems
+	}
+	where := op.Method + " " + op.Path
 	fail := func(format string, args ...any) {
 		problems = append(problems, where+": "+fmt.Sprintf(format, args...))
 	}
 
+	// cmdpath's own messages name the method as the spec's key does: in
+	// lower case.
+	path, err := cmdpath.For(cmdpath.Operation{Method: strings.ToLower(op.Method), Path: op.Path, Singleton: op.Response.Kind == catalog.ResponseObject})
+	if err != nil {
+		fail("%v", err)
+		return nil, problems
+	}
+	problems = append(problems, doc.Params(op)...)
+
 	c := &catalog.Command{
-		OperationID: str(op["operationId"]),
-		Method:      strings.ToUpper(method),
-		HTTPPath:    p,
-		Summary:     str(op["summary"]),
-		Description: str(op["description"]),
-		Scopes:      strings_(op["x-meshy-scopes"]),
+		Path:            path,
+		OperationID:     op.ID,
+		Method:          op.Method,
+		HTTPPath:        op.Path,
+		Summary:         op.Summary,
+		Description:     op.Description,
+		Scopes:          op.Scopes,
+		Pagination:      op.Pagination,
+		Stream:          op.Stream,
+		BodyDescription: op.BodyDescription,
+		Response:        op.Response,
 	}
-	if pg, ok := op["x-meshy-pagination"]; ok {
-		c.Pagination = &catalog.Pagination{}
-		if err := roundTrip(pg, c.Pagination); err != nil {
-			fail("x-meshy-pagination: %v", err)
+	for _, p := range op.Params {
+		param := catalog.Param{Name: flagFor(p), Field: p.Name, In: p.In, Required: p.Required, Description: p.Description, Schema: p.Schema}
+		if p.In == catalog.InPath {
+			c.Args = append(c.Args, param)
+		} else {
+			c.Params = append(c.Params, param)
 		}
 	}
-	if st, ok := op["x-meshy-stream"]; ok {
-		c.Stream = &catalog.Stream{}
-		if err := roundTrip(st, c.Stream); err != nil {
-			fail("x-meshy-stream: %v", err)
-		}
-	}
-
-	resp, err := s.response(op)
-	if err != nil {
-		fail("%v", err)
-		return nil, problems
-	}
-	c.Response = resp
-
-	path, err := cmdpath.For(cmdpath.Operation{Method: method, Path: p, Singleton: resp.Kind == catalog.ResponseObject})
-	if err != nil {
-		fail("%v", err)
-		return nil, problems
-	}
-	c.Path = path
-
-	// parameters: path-level ones first, an operation-level one with the
-	// same name and location replaces it
-	declared := map[string]map[string]any{}
-	var order []string
-	for _, list := range []any{item["parameters"], op["parameters"]} {
-		ps, _ := list.([]any)
-		for _, raw := range ps {
-			prm, err := s.resolve(raw)
-			if err != nil {
-				fail("parameter: %v", err)
-				continue
-			}
-			key := str(prm["in"]) + " " + str(prm["name"])
-			if _, dup := declared[key]; !dup {
-				order = append(order, key)
-			}
-			declared[key] = prm
-		}
-	}
-
-	for _, m := range pathParam.FindAllStringSubmatch(p, -1) {
-		prm, ok := declared["path "+m[1]]
-		if !ok {
-			fail("path parameter {%s} is not declared", m[1])
-			continue
-		}
-		param, err := s.param(prm, m[1], catalog.InPath)
-		if err != nil {
-			fail("%v", err)
-			continue
-		}
-		param.Required = true
-		c.Args = append(c.Args, param)
-	}
-	for _, key := range order {
-		prm := declared[key]
-		in, field := str(prm["in"]), str(prm["name"])
-		var name string
-		switch in {
-		case catalog.InPath:
-			if !strings.Contains(p, "{"+field+"}") {
-				fail("path parameter %s is not in the path", field)
-			}
-			continue
-		case catalog.InQuery:
-			name = kebab(field)
-		case catalog.InHeader:
-			name = kebab(strings.TrimPrefix(strings.ToLower(field), "x-meshy-"))
-		default:
-			fail("parameter %s is in %q, which the CLI does not send", field, in)
-			continue
-		}
-		param, err := s.param(prm, name, in)
-		if err != nil {
-			fail("%v", err)
-			continue
-		}
-		c.Params = append(c.Params, param)
-	}
-
-	body, desc, err := s.body(op)
-	if err != nil {
-		fail("%v", err)
-	}
-	c.BodyDescription = desc
-	c.Params = append(c.Params, body...)
 
 	slices.SortFunc(c.Params, func(a, b catalog.Param) int { return strings.Compare(a.Name, b.Name) })
 	for i, prm := range c.Params {
@@ -245,159 +169,17 @@ func (s *spec) command(p, method string, item, op map[string]any) (*catalog.Comm
 	return c, nil
 }
 
-// param builds a path, query or header parameter.
-func (s *spec) param(prm map[string]any, name, in string) (catalog.Param, error) {
-	field := str(prm["name"])
-	sch, err := s.inline(prm["schema"])
-	if err != nil {
-		return catalog.Param{}, fmt.Errorf("parameter %s: %w", field, err)
+// flagFor is the flag name of a parameter, or the argument name of a path
+// parameter: its wire name in kebab case, a header's without its leading
+// "X-Meshy-".
+func flagFor(p spec.Param) string {
+	switch p.In {
+	case catalog.InPath:
+		return p.Name
+	case catalog.InHeader:
+		return kebab(strings.TrimPrefix(strings.ToLower(p.Name), "x-meshy-"))
 	}
-	schema, _ := sch.(map[string]any)
-	if schema == nil {
-		return catalog.Param{}, fmt.Errorf("parameter %s has no schema", field)
-	}
-	desc := str(prm["description"])
-	if desc == "" {
-		desc = str(schema["description"])
-	}
-	delete(schema, "description")
-	if d, _ := prm["deprecated"].(bool); d {
-		schema["deprecated"] = true
-	}
-	required, _ := prm["required"].(bool)
-	return catalog.Param{Name: name, Field: field, In: in, Required: required, Description: desc, Schema: schema}, nil
-}
-
-// body turns the request body's top-level properties into parameters.
-func (s *spec) body(op map[string]any) ([]catalog.Param, string, error) {
-	if op["requestBody"] == nil {
-		return nil, "", nil
-	}
-	rb, err := s.resolve(op["requestBody"])
-	if err != nil {
-		return nil, "", fmt.Errorf("requestBody: %w", err)
-	}
-	content, _ := rb["content"].(map[string]any)
-	for _, mt := range sortedKeys(content) {
-		if mt != "application/json" {
-			return nil, "", fmt.Errorf("request body %s: only application/json is supported", mt)
-		}
-	}
-	media, _ := content["application/json"].(map[string]any)
-	if media == nil {
-		return nil, "", fmt.Errorf("requestBody has no application/json content")
-	}
-	root, err := s.resolve(media["schema"])
-	if err != nil {
-		return nil, "", fmt.Errorf("request body: %w", err)
-	}
-	for _, k := range []string{"allOf", "oneOf", "anyOf"} {
-		if _, ok := root[k]; ok {
-			return nil, "", fmt.Errorf("request body uses %s; only a plain object maps to flags", k)
-		}
-	}
-	if t := root["type"]; t != "object" {
-		return nil, "", fmt.Errorf("request body is %v, not an object", t)
-	}
-	required := strings_(root["required"])
-	props, _ := root["properties"].(map[string]any)
-	for _, r := range required {
-		if _, ok := props[r]; !ok {
-			return nil, "", fmt.Errorf("request body requires %s, which it does not define", r)
-		}
-	}
-	var out []catalog.Param
-	for _, field := range sortedKeys(props) {
-		sch, err := s.inline(props[field])
-		if err != nil {
-			return nil, "", fmt.Errorf("body field %s: %w", field, err)
-		}
-		schema, _ := sch.(map[string]any)
-		if schema == nil {
-			return nil, "", fmt.Errorf("body field %s has no schema", field)
-		}
-		desc := str(schema["description"])
-		delete(schema, "description")
-		out = append(out, catalog.Param{
-			Name:        kebab(field),
-			Field:       field,
-			In:          catalog.InBody,
-			Required:    slices.Contains(required, field),
-			Description: desc,
-			Schema:      schema,
-		})
-	}
-	return out, str(root["description"]), nil
-}
-
-// response describes the operation's success response: the lowest 2xx.
-func (s *spec) response(op map[string]any) (catalog.Response, error) {
-	responses, _ := op["responses"].(map[string]any)
-	for _, code := range sortedKeys(responses) {
-		status, err := strconv.Atoi(code)
-		if err != nil || status < 200 || status > 299 {
-			continue
-		}
-		r, err := s.resolve(responses[code])
-		if err != nil {
-			return catalog.Response{}, fmt.Errorf("response %s: %w", code, err)
-		}
-		out := catalog.Response{Status: status}
-		content, _ := r["content"].(map[string]any)
-		switch {
-		case len(content) == 0:
-			out.Kind = catalog.ResponseEmpty
-		case content["text/event-stream"] != nil:
-			out.Kind = catalog.ResponseStream
-		case content["application/json"] != nil:
-			media, _ := content["application/json"].(map[string]any)
-			sch, err := s.resolve(media["schema"])
-			if err != nil {
-				return catalog.Response{}, fmt.Errorf("response %s: %w", code, err)
-			}
-			out.Kind = catalog.ResponseObject
-			out.Schema = refName(media["schema"])
-			if sch["type"] == "array" {
-				out.Kind = catalog.ResponseList
-				if n := refName(sch["items"]); n != "" {
-					out.Schema = n + "[]"
-				}
-			} else if props, ok := sch["properties"].(map[string]any); ok && op["x-meshy-pagination"] != nil {
-				if data, err := s.resolve(props["data"]); err == nil && data["type"] == "array" {
-					out.Kind = catalog.ResponseList
-				}
-			}
-		default:
-			return catalog.Response{}, fmt.Errorf("response %s: no JSON or event-stream content", code)
-		}
-		return out, nil
-	}
-	return catalog.Response{}, fmt.Errorf("no 2xx response")
+	return kebab(p.Name)
 }
 
 func kebab(s string) string { return strings.ReplaceAll(s, "_", "-") }
-
-func str(v any) string { s, _ := v.(string); return s }
-
-func strings_(v any) []string {
-	xs, _ := v.([]any)
-	var out []string
-	for _, x := range xs {
-		if s, ok := x.(string); ok {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-// roundTrip decodes a generic JSON value into a typed struct, refusing
-// fields the struct does not know.
-func roundTrip(v any, into any) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	return dec.Decode(into)
-}

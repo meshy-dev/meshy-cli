@@ -39,6 +39,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meshy-dev/meshy-cli/apiv2/spec"
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/catalog/build"
 	"github.com/meshy-dev/meshy-cli/internal/proxy"
@@ -58,8 +59,9 @@ const (
 	// Pinned is CatalogEnv's one value.
 	Pinned = "embedded"
 
-	// MaxSize is the largest spec accepted, about thirty times today's.
-	MaxSize = 8 << 20
+	// MaxSize is the largest spec accepted, about thirty times today's: the
+	// largest spec.Parse reads.
+	MaxSize = spec.MaxSize
 	// TTL is how old a cached spec may get before a run refreshes it in the
 	// background.
 	TTL = 6 * time.Hour
