@@ -1,0 +1,41 @@
+name: public-text
+
+# This repository is public. The text a pull request adds, and its title and
+# description, which become the commit message on main, must not point into
+# the private tools behind it: issue-tracker keys, paths in someone's home
+# directory, links into chat, tracker or document workspaces.
+# cmd/check-public-text says what it looks for and how a line that must keep
+# such a word says so.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+# A new push or edit makes the previous run irrelevant.
+concurrency:
+  group: public-text-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The merge commit and its parents: HEAD^1 is the base branch it was
+      # made on, so HEAD^1..HEAD is what the pull request adds.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: New text points to nothing private
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: go run ./cmd/check-public-text HEAD^1 HEAD
