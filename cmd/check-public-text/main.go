@@ -28,6 +28,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // allowMarker on a line lets it keep whatever it names.
@@ -130,9 +132,14 @@ func check(where string, line int, text string) []finding {
 }
 
 // sentenceEnd reports whether text that follows a match starts where a
-// sentence may end: nothing, white space, or a closing quote or bracket.
+// sentence may end: nothing, white space, or a closing quote or bracket, in
+// any script (a no-break space, ”, 」 as much as a space, ", )).
 func sentenceEnd(after string) bool {
-	return after == "" || strings.ContainsAny(after[:1], " \t\r\n\"'`)]}>")
+	if after == "" {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(after)
+	return unicode.IsSpace(r) || unicode.In(r, unicode.Pe, unicode.Pf) || strings.ContainsRune("\"'`>", r)
 }
 
 // added reads a diff made with --unified=0 and returns the findings in
