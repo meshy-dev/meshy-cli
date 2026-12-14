@@ -183,6 +183,17 @@ func TestSetBody(t *testing.T) {
 	if err := v.SetBody("flat.x", 1); err == nil || !strings.Contains(err.Error(), "flat is not a JSON object") {
 		t.Fatalf("err = %v", err)
 	}
+	// The zero Values takes a field too.
+	var zero Values
+	if err := zero.SetBody("options.prompt", "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := zero.SetBody("prompt", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if want := (obj{"options": obj{"prompt": "a"}, "prompt": "b"}); !reflect.DeepEqual(zero.Body, want) {
+		t.Fatalf("zero Values: body %v, want %v", zero.Body, want)
+	}
 }
 
 func TestCall(t *testing.T) {

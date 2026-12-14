@@ -56,7 +56,8 @@ type Response struct {
 	Body   []byte
 }
 
-// SendError is a request that got no response.
+// SendError is a request that got no response, or a 2xx response whose
+// body broke off or passed the limit.
 type SendError struct {
 	// Sent is true once the whole request may have been written: from then
 	// on the server may have acted on it. False means it cannot have, which
@@ -157,9 +158,10 @@ func (c *Client) log() *slog.Logger {
 }
 
 // Do sends a call once with token as its bearer credential. A response of
-// any status comes back as a *Response. A request that got none fails with
-// a *SendError, which wraps ctx's error when ctx ended; a call whose URL
-// cannot be made fails with that error, nothing sent.
+// any status comes back as a *Response. A request that got none, or a 2xx
+// whose body could not be read whole, fails with a *SendError, which wraps
+// ctx's error when ctx ended; a call whose URL cannot be made fails with
+// that error, nothing sent.
 func (c *Client) Do(ctx context.Context, token string, call Call) (*Response, error) {
 	target, err := c.URL(call)
 	if err != nil {

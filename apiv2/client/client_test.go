@@ -317,9 +317,11 @@ func TestDoTimeout(t *testing.T) {
 		}
 	})
 	defer close(release)
+	// Whether the request was written by then depends on how fast the
+	// connection is; TestDoBrokenResponse covers Sent.
 	_, err := (&Client{Transport: http.DefaultTransport, BaseURL: s.URL, Timeout: 50 * time.Millisecond}).Do(t.Context(), "k", Call{Method: "GET", Path: "/v2/x"})
 	var se *SendError
-	if !errors.As(err, &se) || !se.Sent || !strings.HasPrefix(err.Error(), "no response within 50ms: ") {
+	if !errors.As(err, &se) || !strings.HasPrefix(err.Error(), "no response within 50ms: ") {
 		t.Fatalf("err %v", err)
 	}
 }
