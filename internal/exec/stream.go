@@ -66,7 +66,7 @@ func (x *Executor) open(ctx context.Context, cred credential.Credential, c Call)
 	if x.OnSend != nil {
 		x.OnSend()
 	}
-	resp, err := x.httpClient().Do(req)
+	resp, err := x.api().HTTPClient().Do(req)
 	if err != nil {
 		x.Log.Debug("http", "method", c.Method, "url", target, "error", err)
 		if ctx.Err() != nil {

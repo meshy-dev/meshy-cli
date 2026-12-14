@@ -14,12 +14,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/meshy-dev/meshy-cli/apiv2/client"
+	"github.com/meshy-dev/meshy-cli/apiv2/request"
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/credential"
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -45,7 +45,7 @@ type Executor struct {
 	// (send, and the stream of tasks stream).
 	OnSend func()
 
-	client *http.Client
+	apiClient *client.Client
 	// renewed maps the secret of a credential the API rejected with a 401
 	// to the credential that replaced it (Do).
 	mu      sync.Mutex
@@ -237,83 +237,17 @@ func (x *Executor) decode(c *catalog.Command, call Call, cred credential.Credent
 	return json.RawMessage(resp.Body), nil
 }
 
-// BuildCall turns a validated request into the call that sends it.
+// BuildCall turns a validated request into the call that sends it, with
+// apiv2/request.Call.
 func BuildCall(c *catalog.Command, req catalog.Request) (Call, error) {
-	call := Call{Method: c.Method, Path: c.HTTPPath, Query: url.Values{}, Header: http.Header{}}
-	for _, a := range c.Args {
-		v := req.Path[a.Field]
-		if v == "." || v == ".." {
-			return Call{}, output.Errorf(output.CodeUsage, "%s: <%s> cannot be %q", c.Name(), a.Name, v)
-		}
-		call.Path = strings.ReplaceAll(call.Path, "{"+a.Field+"}", url.PathEscape(v))
+	call, err := request.Call(c.Method, c.HTTPPath, c.SpecParams(), req)
+	if pe, ok := errors.AsType[*request.PathError](err); ok {
+		return Call{}, output.Errorf(output.CodeUsage, "%s: <%s> cannot be %q", c.Name(), pe.Param.Name, pe.Value)
 	}
-	hasBody := false
-	for i := range c.Params {
-		p := &c.Params[i]
-		switch p.In {
-		case catalog.InBody:
-			hasBody = true
-		case catalog.InQuery:
-			if v, ok := req.Query[p.Field]; ok {
-				for _, s := range queryValues(v) {
-					call.Query.Add(p.Field, s)
-				}
-			}
-		case catalog.InHeader:
-			if v, ok := req.Header[p.Field]; ok && v != nil {
-				call.Header.Set(p.Field, scalarText(v))
-			}
-		}
-	}
-	if hasBody {
-		body := req.Body
-		if body == nil {
-			body = map[string]any{}
-		}
-		b, err := json.Marshal(body)
-		if err != nil {
-			return Call{}, output.Errorf(output.CodeUsage, "%s: the request body cannot be encoded: %v", c.Name(), err)
-		}
-		call.Body = b
+	if err != nil {
+		return Call{}, output.Errorf(output.CodeUsage, "%s: the request body cannot be encoded: %v", c.Name(), err)
 	}
 	return call, nil
-}
-
-// queryValues are the query strings of one parameter: one per element of a
-// list, JSON for an object.
-func queryValues(v any) []string {
-	switch x := v.(type) {
-	case nil:
-		return nil
-	case []any:
-		out := make([]string, 0, len(x))
-		for _, e := range x {
-			out = append(out, scalarText(e))
-		}
-		return out
-	}
-	return []string{scalarText(v)}
-}
-
-// scalarText is how a value is written in a query string or header.
-func scalarText(v any) string {
-	switch x := v.(type) {
-	case string:
-		return x
-	case json.Number:
-		return x.String()
-	case bool:
-		return strconv.FormatBool(x)
-	case float64:
-		return strconv.FormatFloat(x, 'f', -1, 64)
-	case int:
-		return strconv.Itoa(x)
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return fmt.Sprint(v)
-	}
-	return string(b)
 }
 
 func planOf(call Call, target string) Plan {

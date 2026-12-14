@@ -12,6 +12,16 @@ OpenAPI reference instead of hand-written types. The meshy CLI is built on it.
   published reference must pass (`Lint`). `InputSchema` turns an
   operation's parameters into one JSON Schema (2020-12) object, for a tool
   definition or a form.
+- `request` checks the values of a call against an operation's parameters
+  (required, types, at most one of a group) and warns about a value outside
+  a known set, which is still sent. `Call` builds the HTTP request: the path
+  with its parameters escaped, the query, the headers and the JSON body.
+- `client` sends a call over the `http.RoundTripper` it is given and reads
+  the answer: a body cap, redirects answered rather than followed, whether
+  a request that got no response was written whole, and retries of a call
+  that is safe to repeat after a 429, a 5xx or no response. `ParseError`
+  reads the v2 error body; `ClassifyCreate` says whether a create made a
+  task, was refused, was never sent, or may have made one.
 
 It depends on the Go standard library only.
 

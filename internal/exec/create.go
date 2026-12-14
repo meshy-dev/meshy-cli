@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"strings"
 
+	"github.com/meshy-dev/meshy-cli/apiv2/client"
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/credential"
 	"github.com/meshy-dev/meshy-cli/internal/operations"
@@ -28,16 +28,8 @@ type CreateResult struct {
 	Submission operations.Submission `json:"submission"`
 }
 
-// createdTask is the part of a create response the CLI reads.
-type createdTask struct {
-	ID string `json:"id"`
-	// Result is the task id too. Text to 3D sends it alongside id, and on
-	// its own in a 202 that predates the v2 task object.
-	Result string `json:"result"`
-}
-
 // create sends a POST exactly once: it journals the request, sends it, and
-// records what came back. The POST is never sent again, by this run or by
+// records what came back, as apiv2/client.ClassifyCreate reads it. The POST is never sent again, by this run or by
 // a later run with the same --operation-id, except as Do sends any call
 // again once after a 401 with a login another process refreshed meanwhile:
 // the API refuses a 401 before it creates anything. When the outcome cannot be
@@ -169,30 +161,24 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 		return definite(operations.NotSubmitted, 0, e)
 	}
 	resp, err := x.Do(ctx, cred, call)
-	if err != nil {
-		if se, ok := errors.AsType[*SendError](err); ok && !se.Sent {
-			return nil, nil, notSent(err)
-		}
-		return nil, nil, unknownState(err.Error(), nil, err)
-	}
-
-	switch {
-	case resp.Status >= 400 && resp.Status < 500:
+	out := client.ClassifyCreate(resp, err)
+	switch out.Outcome {
+	case client.NotSent:
+		return nil, nil, notSent(err)
+	case client.Rejected:
 		return nil, nil, definite(operations.Rejected, resp.Status, x.ResponseError(call, resp, cred, SpecRoute))
-	case resp.Status < 200 || resp.Status > 299:
-		return nil, nil, unknownState(fmt.Sprintf("HTTP %d", resp.Status), resp, nil)
-	}
-	var task createdTask
-	err = json.Unmarshal(resp.Body, &task)
-	taskID := strings.TrimSpace(task.ID)
-	if taskID == "" {
-		taskID = strings.TrimSpace(task.Result)
-	}
-	if err != nil || taskID == "" {
-		return nil, nil, unknownState(fmt.Sprintf("the %d response holds no task id: %s", resp.Status, clip(string(resp.Body), 200)), &Response{Status: resp.Status}, err)
+	case client.Unknown:
+		switch {
+		case resp == nil:
+			return nil, nil, unknownState(out.Reason, nil, err)
+		case resp.Status >= 200 && resp.Status <= 299:
+			// A 2xx without a task id: its body is no error to report.
+			return nil, nil, unknownState(out.Reason, &Response{Status: resp.Status}, out.Err)
+		}
+		return nil, nil, unknownState(out.Reason, resp, nil)
 	}
 
-	requestID := resp.Header.Get("X-Request-Id")
+	taskID, requestID := out.TaskID, out.RequestID
 	sub := operations.Submission{State: operations.Accepted, OperationID: id, TaskID: &taskID, RequestID: optional(requestID)}
 	if _, err := store.Update(id, operations.Patch{State: operations.Accepted, TaskID: taskID, RequestID: requestID, HTTPStatus: resp.Status}); err != nil {
 		// The server has the task; its id must survive. A local write
