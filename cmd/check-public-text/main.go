@@ -70,9 +70,9 @@ var rules = []rule{
 		// A home directory, alone (HOME=/Users/name) or with a path after
 		// it. A Windows profile in any case, with \, / or a JSON-escaped \\
 		// between the parts; its user name may hold spaces when a separator
-		// follows it, and ends at a space, quote, comma or bracket when none
-		// does.
-		re: regexp.MustCompile(`(?:/Users|/home)/([A-Za-z0-9._-]+)/?|(?i:\b[a-z]:(?:\\{1,2}|/)users(?:\\{1,2}|/))(?:([^\\/:*?"<>|\r\n]+)[\\/]|([^\\/:*?"<>|\s\x60',;()\[\]{}]+))|/var/folders/[A-Za-z0-9_+-]+/`),
+		// follows it, and ends at white space, a quote, comma or bracket, in
+		// any script, when none does.
+		re: regexp.MustCompile(`(?:/Users|/home)/([A-Za-z0-9._-]+)/?|(?i:\b[a-z]:(?:\\{1,2}|/)users(?:\\{1,2}|/))(?:([^\\/:*?"<>|\r\n]+)[\\/]|([^\\/:*?"<>|\s\p{Z}\p{Pe}\p{Pf}\x60',;()\[\]{}]+))|/var/folders/[A-Za-z0-9_+-]+/`),
 		allowed: func(m []string, after string) bool {
 			name := m[1] + m[2] + m[3]
 			// A period that ends a sentence is not part of the user name;

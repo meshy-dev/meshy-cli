@@ -52,6 +52,7 @@ func TestCheck(t *testing.T) {
 		{"Set HOME to /home/alice.", []string{"home-path /home/alice."}},
 		{"(see /home/runner.) and `/home/u.`", nil},
 		{"“Set HOME to /home/runner.” 「/home/u.」 /home/user.\u00a0then", nil},
+		{"“Set USERPROFILE to C:\\Users\\u.” 「C:\\Users\\runner.」 C:\\Users\\user.\u00a0then", nil},
 		// A period with more of the path after it belongs to the name.
 		{"/home/u./work", []string{"home-path /home/u./"}},
 		{"/home/user.李/work", []string{"home-path /home/user."}},
