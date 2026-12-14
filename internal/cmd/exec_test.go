@@ -492,6 +492,26 @@ func TestAPIPassthrough(t *testing.T) {
 	}
 }
 
+// A POST the API refused made nothing; one a proxy may have passed on
+// before answering 408 or 499 may have created a task.
+func TestAPIPostOutcomeByStatus(t *testing.T) {
+	for status, want := range map[int]struct {
+		code    int
+		errCode string
+	}{
+		400:                       {4, "validation"},
+		404:                       {5, "not_found"},
+		http.StatusRequestTimeout: {10, "submission_unknown"},
+		499:                       {10, "submission_unknown"},
+	} {
+		a := newAPI(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) })
+		r := runEnv(t, a.env(t), "api", "POST", "/v2/remesh", "--data", "{}", "--format", "json")
+		if r.code != want.code || len(a.requests()) != 1 || r.envelope(t)["error"].(map[string]any)["code"] != want.errCode {
+			t.Errorf("POST answered %d: exit %d after %d requests, want %d (%s)\n%s", status, r.code, len(a.requests()), want.code, want.errCode, r.stdout)
+		}
+	}
+}
+
 func TestAPIUsage(t *testing.T) {
 	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) { t.Error("request sent") })
 	env := a.env(t)

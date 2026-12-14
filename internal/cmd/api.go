@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/meshy-dev/meshy-cli/apiv2/client"
 	"github.com/meshy-dev/meshy-cli/internal/credential"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
 	"github.com/meshy-dev/meshy-cli/internal/output"
@@ -87,7 +88,9 @@ func runAPI(ctx context.Context, inv *Invocation, method, path, data string, has
 		return nil, nil, exec.Failure(call, err)
 	}
 	if resp.Status < 200 || resp.Status > 299 {
-		if method == "POST" && (resp.Status < 400 || resp.Status > 499) {
+		// A POST may have created something unless the API refused it,
+		// which a create's outcome says (a 408 or 499 does not).
+		if method == "POST" && client.ClassifyCreate(resp, nil).Outcome != client.Rejected {
 			e := unknownPost(inv, call, cred, nil, resp.Status)
 			e.Details = exec.ResponseError(call, resp, cred, exec.TypedRoute).Details
 			return nil, nil, e

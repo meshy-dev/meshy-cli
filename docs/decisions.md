@@ -2597,3 +2597,21 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   is sent again, or what an answer means changes in `apiv2` with a test
   there; `internal/exec` and `internal/catalog` only put it in the CLI's
   words.
+
+## D-113 A create answered 408 or 499 has an unknown outcome
+
+- A create answered with a 4xx counted as refused, and the journal
+  recorded it as rejected: the API made no task. A 408 (Request
+  Timeout) or a 499 (the status some proxies give a request whose client
+  went away) does not say that: a proxy in front of the API may answer it
+  after passing the request on, and the API may have made the task. A
+  create answered with either is now `submission_unknown` (exit 10), as a
+  5xx is, and the journal records it as unknown. `meshy api POST` reads its
+  answers the same way.
+- What changes for a script: a create or `meshy api POST` answered 408 or
+  499 exits 10 (`submission_unknown`, `error.recovery.action: reconcile`)
+  instead of 1 (`server`). The rule is in `apiv2/client.ClassifyCreate`,
+  which other clients of the API share.
+- Reviewer check: a status a create may get from something other than the
+  API is unknown, not rejected; a test in `apiv2/client` names each status
+  that is.

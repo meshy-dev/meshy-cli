@@ -239,7 +239,7 @@ local files) come with a release.
 `create` sends one request and returns the task the API accepted, at once.
 `--wait` waits for it to reach `SUCCEEDED`, `FAILED` or `CANCELED`, and `-o`
 then saves its files. A create is not sent again when its outcome is unknown
-(a lost response, a 5xx, Ctrl-C while it was in flight): the command says so
+(a lost response, a 5xx, a 408 or 499, Ctrl-C while it was in flight): the command says so
 (`submission_unknown`, exit 10, or `interrupted`, exit 130) and how to find out
 whether the task exists. The one request sent twice is one the API refused
 with `401` before acting on it, right after another process refreshed the

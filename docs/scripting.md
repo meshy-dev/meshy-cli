@@ -118,7 +118,9 @@ when there is one; `error.hint` says the same for a person.
 - **It is not sent again when its outcome is unknown.** Before it goes out,
   the create is recorded in a local journal (`<MESHY_CONFIG_DIR>/operations/`,
   or `<DSH_MESHY_STATE_DIR>/operations/` when a host app sets it; no key
-  material), and a create it cannot record sends nothing. A lost response, a 5xx or a malformed success is
+  material), and a create it cannot record sends nothing. A lost response, a
+  5xx, a 408 or 499 (which a proxy in front of the API may answer after
+  passing the request on) or a malformed success is
   `submission_unknown` (exit 10): the server may have created the task, so the
   CLI does not send it again and does not suggest running it again. The one
   request it does send twice is one the API refused with `401` before acting
