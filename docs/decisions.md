@@ -2586,11 +2586,11 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   around it; a library that fell back to `http.DefaultTransport` would be
   such a path.
 - A request that got no response counts as never sent only when the
-  transport says it wrote nothing: an `*http.Transport` does, through
-  httptrace, and so does a transport that calls the trace hooks. Any other
-  transport may have handed the request on (to a handler in the same
-  process, say), so the request counts as sent, and a create whose answer
-  was lost is unknown rather than safe to send again.
+  transport is an `*http.Transport`, which says through httptrace whether it
+  wrote the request. Any other transport may have handed the request on (to
+  a handler in the same process, say), and a trace hook it calls may come
+  from a request of its own, so the request counts as sent, and a create
+  whose answer was lost is unknown rather than safe to send again.
 - What a run does is unchanged: the same requests, checks, retries,
   warnings, errors and envelopes.
 - Reviewer check: a rule about which values a call may carry, when a call
