@@ -27,6 +27,8 @@ type gate struct {
 	host  *fileHost
 	asked []string
 	err   error
+	// refuse answers an ask for this format with err; "" refuses every ask.
+	refuse string
 }
 
 func (g *gate) link(_ context.Context, format, animation string) (string, error) {
@@ -35,7 +37,7 @@ func (g *gate) link(_ context.Context, format, animation string) (string, error)
 		ask += " " + animation
 	}
 	g.asked = append(g.asked, ask)
-	if g.err != nil {
+	if g.err != nil && (g.refuse == "" || g.refuse == format) {
 		return "", g.err
 	}
 	return g.host.srv.URL + "/o/file." + format, nil
@@ -192,9 +194,15 @@ func TestDownloadStopsWhenTheLinkIsRefused(t *testing.T) {
 		"a texture is not handed out":            {nil, Request{Output: "out", Keys: []string{"texture_urls.0.base_color"}}, true, 0},
 		"a format the operation has no name for": {nil, Request{Output: "m.ply"}, true, 0},
 		"a format of another kind of file":       {nil, Request{Output: "out", Keys: []string{"rigged_character_glb_url"}}, true, 0},
+		// The first link was given; the refusal of the second still stops
+		// the download before anything is fetched.
+		"the second link refused": {refusal, Request{Output: "out", Keys: []string{"model_urls.glb", "model_urls.fbx"}}, false, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := &gate{host: h, err: c.err}
+			if name == "the second link refused" {
+				g.refuse = "fbx"
+			}
 			root := t.TempDir()
 			r := c.r
 			r.Task, r.Output, r.Link, r.Rerun, r.Client = h.task(withheldModel), filepath.Join(root, r.Output), g.link, rerun, refusingClient(t)
@@ -232,6 +240,29 @@ func TestDownloadChecksPathsBeforeAskingForALink(t *testing.T) {
 	}
 }
 
+// A directory that cannot be made, because it or a path above it is a file,
+// is refused before a link is asked for.
+func TestDownloadAsksForNoLinkIntoAFile(t *testing.T) {
+	h := gateHost(t)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "taken"), []byte("a file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, out := range []string{"taken", filepath.Join("taken", "out"), filepath.Join("taken", "deep", "m.glb")} {
+		g := &gate{host: h}
+		d, _, err := Download(t.Context(), Request{Task: h.task(withheldModel), Output: filepath.Join(root, out), Link: g.link, Client: refusingClient(t)})
+		if d != nil || codeOf(err) != output.CodeLocalIO || len(g.asked) != 0 {
+			t.Errorf("-o %s: Download = %v, %v, asked %q; want a path error and no link asked for", out, d, err, g.asked)
+		}
+	}
+	// The armature of a clip is a file the operation cannot be asked for.
+	g := &gate{host: h}
+	_, _, err := Download(t.Context(), Request{Task: h.task(withheldRig), Output: filepath.Join(root, "out"), Keys: []string{"basic_animations.walking_armature_glb_url"}, Link: g.link, Client: refusingClient(t)})
+	if !errors.Is(err, ErrLinksWithheld) || len(g.asked) != 0 {
+		t.Errorf("an armature: %v, asked %q; want the error of links left out and no ask", err, g.asked)
+	}
+}
+
 // Without Request.Link, and for a task that came with its links, nothing is
 // asked for.
 func TestDownloadAsksForNoLinkItHas(t *testing.T) {
@@ -255,8 +286,9 @@ func TestWithheldFields(t *testing.T) {
 		model bool
 		keys  []string
 	}{
-		"a model":      {withheldModel, true, nil},
-		"a rig":        {withheldRig, false, []string{"basic_animations.running_glb_url", "basic_animations.walking_armature_glb_url", "basic_animations.walking_fbx_url", "basic_animations.walking_glb_url", "rigged_character_fbx_url", "rigged_character_glb_url"}},
+		"a model": {withheldModel, true, nil},
+		// The armature alone is a file the operation cannot be asked for.
+		"a rig":        {withheldRig, false, []string{"basic_animations.running_glb_url", "basic_animations.walking_fbx_url", "basic_animations.walking_glb_url", "rigged_character_fbx_url", "rigged_character_glb_url"}},
 		"animation":    {withheldAnimation, false, []string{"animation_fbx_url", "animation_glb_url"}},
 		"a motion":     {`{"output":{"motion_url":null,"motion_format":"fbx"}}`, false, nil},
 		"images":       {`{"output":{"image_urls":[]}}`, false, nil},

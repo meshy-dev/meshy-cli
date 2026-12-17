@@ -150,8 +150,9 @@ func TestDownloadOperationRefusals(t *testing.T) {
 			if r.code != c.wantExit || errObj["code"] != string(c.wantCode) || !strings.Contains(hint, c.hint) {
 				t.Errorf("exit %d, error %v; want exit %d, code %s, a hint with %q", r.code, errObj, c.wantExit, c.wantCode, c.hint)
 			}
-			if name == "the plan" && (errObj["recovery"] != nil || !strings.Contains(hint, "credits do not lift that")) {
-				t.Errorf("a refusal for the plan offers %v, hint %q; want no recovery, and no top-up", errObj["recovery"], hint)
+			details, _ := errObj["details"].(map[string]any)
+			if name == "the plan" && (errObj["recovery"] != nil || !strings.Contains(hint, "credits do not lift that") || details["code"] != "plan_upgrade_required") {
+				t.Errorf("a refusal for the plan offers %v, hint %q, details %v; want no recovery, no top-up, and the API's code", errObj["recovery"], hint, details)
 			}
 			// Sent once, also when the API was out: a link it issued counts.
 			if got := asks(a); len(got) != 1 {

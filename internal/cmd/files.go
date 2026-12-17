@@ -128,7 +128,9 @@ func (s saveFiles) link(x *exec.Executor, id, rerun string) func(ctx context.Con
 		case code == "plan_upgrade_required":
 			e.Code, e.Recovery = output.CodeCredit, nil
 			e.Hint = fmt.Sprintf("Task %s SUCCEEDED and stays in the account, but the account's plan does not download this file: credits do not lift that (plans: https://www.meshy.ai/pricing). "+
-				"Its preview still saves with -o <name>.png. Once the plan allows, save its files with: %s", id, rerun)
+				"Once the plan allows, save its files with: %s", id, rerun)
+		case code == "task_in_progress":
+			e.Hint = fmt.Sprintf("The API is still finishing the files of task %s: run the same command again in a moment: %s", id, rerun)
 		case code == "parameter_invalid_value":
 			e.Hint = fmt.Sprintf("Task %s does not download as .%s. A model downloads as glb, fbx, obj, usdz, stl, 3mf or blend, a rigged character or an animation as glb or fbx; "+
 				"name the format with -o <name>.<format>.", id, format)

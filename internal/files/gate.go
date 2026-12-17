@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -22,6 +25,18 @@ var ErrNoGate = errors.New("the API's download operation does not serve this tas
 // Which of them a task downloads as is the API's to say.
 var gateFormats = []string{"glb", "fbx", "obj", "usdz", "stl", "3mf", "blend"}
 
+// gateKeys are the rig and animation fields the download operation hands
+// out: the rigged character, its walking and running clips, and an
+// animation, each as GLB or FBX. The operation has no way to ask for the
+// other files such a task lists (an armature alone, a clip at another frame
+// rate), so those are never asked for.
+var gateKeys = []string{
+	"rigged_character_glb_url", "rigged_character_fbx_url",
+	"basic_animations.walking_glb_url", "basic_animations.walking_fbx_url",
+	"basic_animations.running_glb_url", "basic_animations.running_fbx_url",
+	"animation_glb_url", "animation_fbx_url",
+}
+
 // zipFormats are the formats whose file is itself a ZIP archive.
 var zipFormats = map[string]bool{"usdz": true, "3mf": true}
 
@@ -33,8 +48,7 @@ func bundled(format string, head []byte) bool {
 
 // withheldFields are the files a task's output names without a link that
 // the download operation hands out: the model, in a format to ask for, when
-// the output has a model_urls, and the rig and animation files it lists
-// with no link, by key.
+// the output has a model_urls, and the gateKeys it lists with no link.
 type withheldFields struct {
 	model bool
 	keys  []string
@@ -70,9 +84,8 @@ func withheldFieldsOf(task json.RawMessage) withheldFields {
 			if json.Unmarshal(fields[k], &link) == nil && link != "" {
 				continue
 			}
-			a := classify(here, "", "")
-			if (a.Kind == KindRig || a.Kind == KindAnimation) && (a.Format == "glb" || a.Format == "fbx") {
-				f.keys = append(f.keys, a.Key)
+			if key := strings.Join(here, "."); slices.Contains(gateKeys, key) {
+				f.keys = append(f.keys, key)
 			}
 		}
 	}
@@ -142,6 +155,26 @@ func (r Request) asked(taskID string) ([]Asset, *output.Warning) {
 		taskID, out[0].Name)}
 }
 
+// creatable refuses a directory that cannot be made because it, or the
+// nearest path above it that exists, is not a directory.
+func creatable(dir string) error {
+	for cur := dir; ; {
+		info, err := os.Stat(cur)
+		if err == nil && !info.IsDir() {
+			return &output.Error{
+				Code:     output.CodeLocalIO,
+				Message:  fmt.Sprintf("cannot create %s: %s is not a directory (nothing was downloaded)", dir, cur),
+				Recovery: &output.Recovery{Action: "choose_path"},
+			}
+		}
+		parent := filepath.Dir(cur)
+		if err == nil || parent == cur || (!errors.Is(err, fs.ErrNotExist) && !isNotDir(err)) {
+			return nil
+		}
+		cur = parent
+	}
+}
+
 // askOf is what the download operation is asked for a: its format, and the
 // clip when a is a walking or running animation of a rigged character.
 func askOf(a Asset) (format, animation string) {
@@ -157,6 +190,14 @@ func askOf(a Asset) (format, animation string) {
 // anything is fetched or written. A task the operation does not serve is
 // refused as one whose links were left out.
 func (r Request) link(ctx context.Context, p *plan, taskID string, previews bool) error {
+	if !slices.ContainsFunc(p.jobs, func(j job) bool { return j.asset.gated }) {
+		return nil
+	}
+	// A link asked for counts as a download, so a directory that cannot be
+	// made is refused first.
+	if err := creatable(p.dir); err != nil {
+		return err
+	}
 	for i := range p.jobs {
 		a := &p.jobs[i].asset
 		if !a.gated {
