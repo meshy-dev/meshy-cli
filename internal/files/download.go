@@ -266,15 +266,19 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 // or no file) most likely asked for a file left out, and a directory would
 // hold the previews alone. A path it refuses stays a path error; for a
 // directory, a taken one comes before the withheld error, since the save
-// that error suggests would stop at it.
+// that error suggests would stop at it. A directory download that has a
+// file to ask the API for (Request.asked) goes on.
 func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, error) {
 	p, warnings, err := r.layout(taskID, assets)
-	withheld := linksWithheld(r.Task, assets)
+	// Whether the links were left out goes by the links that came, not by
+	// the files a link is yet to be asked for (Request.asked).
+	came := slices.DeleteFunc(slices.Clone(assets), func(a Asset) bool { return a.gated })
+	withheld := linksWithheld(r.Task, came)
 	var e *output.Error
 	missed := errors.As(err, &e) && e.Code == output.CodeUsage ||
 		err == nil && (len(r.Keys) > 0 || p.single) && len(p.jobs) == 0
 	if withheld && missed {
-		return nil, nil, withheldError(taskID, len(assets) > 0, r.Rerun)
+		return nil, nil, withheldError(taskID, len(came) > 0, r.Rerun)
 	}
 	if err != nil {
 		return nil, warnings, err
@@ -303,8 +307,9 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 			Recovery: &output.Recovery{Action: "choose_path"},
 		}
 	}
-	if withheld && len(r.Keys) == 0 && !p.single {
-		return nil, nil, withheldError(taskID, len(assets) > 0, r.Rerun)
+	asking := slices.ContainsFunc(p.jobs, func(j job) bool { return j.asset.gated })
+	if withheld && len(r.Keys) == 0 && !p.single && !asking {
+		return nil, nil, withheldError(taskID, len(came) > 0, r.Rerun)
 	}
 	return p, warnings, nil
 }

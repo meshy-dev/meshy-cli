@@ -255,11 +255,34 @@ func TestDownloadAsksForNoLinkIntoAFile(t *testing.T) {
 			t.Errorf("-o %s: Download = %v, %v, asked %q; want a path error and no link asked for", out, d, err, g.asked)
 		}
 	}
-	// The armature of a clip is a file the operation cannot be asked for.
-	g := &gate{host: h}
-	_, _, err := Download(t.Context(), Request{Task: h.task(withheldRig), Output: filepath.Join(root, "out"), Keys: []string{"basic_animations.walking_armature_glb_url"}, Link: g.link, Client: refusingClient(t)})
-	if !errors.Is(err, ErrLinksWithheld) || len(g.asked) != 0 {
-		t.Errorf("an armature: %v, asked %q; want the error of links left out and no ask", err, g.asked)
+}
+
+// A file the operation cannot be asked for (the armature of a clip, a clip
+// at another frame rate) keeps the error of links left out, alone or named
+// with a file that can be asked for, in either order: nothing is asked.
+func TestDownloadRefusesAFileThatCannotBeAskedFor(t *testing.T) {
+	h := gateHost(t)
+	const armature, walking = "basic_animations.walking_armature_glb_url", "basic_animations.walking_glb_url"
+	for name, c := range map[string]struct {
+		task string
+		keys []string
+	}{
+		"alone":                        {withheldRig, []string{armature}},
+		"after a file that can be":     {withheldRig, []string{walking, armature}},
+		"before a file that can be":    {withheldRig, []string{armature, walking}},
+		"an animation at another rate": {withheldAnimation, []string{"animation_fbx_url", "processed_animation_fps_fbx_url"}},
+		"a texture with the model":     {withheldModel, []string{"model_urls.glb", "texture_urls.0.base_color"}},
+	} {
+		g := &gate{host: h}
+		root := t.TempDir()
+		d, _, err := Download(t.Context(), Request{Task: h.task(c.task), Output: filepath.Join(root, "out"), Keys: c.keys, Link: g.link, Client: refusingClient(t), Rerun: "again"})
+		e, _ := errors.AsType[*output.Error](err)
+		if d != nil || !errors.Is(err, ErrLinksWithheld) || e == nil || e.Code != output.CodeServer || len(g.asked) != 0 {
+			t.Errorf("%s: Download = %v, %v, asked %q; want the error of links left out and no ask", name, d, err, g.asked)
+		}
+		if entries, _ := os.ReadDir(root); len(entries) > 0 {
+			t.Errorf("%s: wrote %v", name, entries)
+		}
 	}
 }
 
