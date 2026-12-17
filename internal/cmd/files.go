@@ -25,7 +25,7 @@ import (
 // parameter takes the name.
 const flagOutput = "output"
 
-const outputUsage = "save the task's files once it SUCCEEDED: in this directory, with a meta.json sidecar, or, for a path ending in an extension (car.glb), the one file of that format; run one download at a time into a directory, and leave it and --workspace in place while it runs; saving fails, with nothing saved, when the API sent no link to the task's files, unless the path names one it did link, such as a .png for the preview"
+const outputUsage = "save the task's files once it SUCCEEDED: in this directory, with a meta.json sidecar, or, for a path ending in an extension (car.glb), the one file of that format; run one download at a time into a directory, and leave it and --workspace in place while it runs; when the API sent no link to the task's files, a login asks it for the model's (the GLB, or the format the path names), and saving fails, with nothing saved, when that is refused or the credential is an API key, unless the path names a file the API did link, such as a .png for the preview"
 
 // assetClient fetches task files; nil is a client without any credential.
 // Tests replace it.
@@ -68,11 +68,73 @@ func (s saveFiles) run(ctx context.Context, inv *Invocation, x *exec.Executor, t
 		Client:    assetClient,
 		Getenv:    inv.Getenv,
 		Assets:    s.source().assets,
+		Link:      s.link(x, id, rerun),
 	})
 	if errors.Is(err, files.ErrLinksWithheld) {
 		withheldFrom(inv, x, id, rerun, output.Classify(err))
 	}
 	return d, warnings, err
+}
+
+// link is files.Request.Link for task id, which x read: it asks the API's
+// download operation (POST /v2/tasks/{id}/download) for the link of a file
+// the task object came without. Some tasks' files are handed out only that
+// way, each download checked against the account's plan as the Meshy
+// website checks it: a task made in a Meshy connector, for one. The
+// operation takes an OAuth login alone, so link is nil for an API key, for
+// a login held to permissions without downloadScope (withheldFrom says to
+// sign in again), and for tasks that are not the v2 API's.
+//
+// The call is sent once: a link the API issued counts as a download whether
+// or not the answer arrived. An API without the operation, or a task it
+// does not serve, is files.ErrNoGate. A refusal for the plan is a credit
+// error whose hint keeps the task: it SUCCEEDED, and rerun saves its files
+// once the plan allows.
+func (s saveFiles) link(x *exec.Executor, id, rerun string) func(ctx context.Context, format, animation string) (string, error) {
+	cred, ok := x.AnsweredBy()
+	if !ok || s.source() != &v2Tasks || cred.Kind != credential.OAuth || auth.LacksScope(cred.Secret, downloadScope) {
+		return nil
+	}
+	return func(ctx context.Context, format, animation string) (string, error) {
+		// no_zip asks for the model file alone where it is one.
+		ask := map[string]any{"format": format, "no_zip": true}
+		if animation != "" {
+			ask["animation"] = animation
+		}
+		body, err := json.Marshal(ask)
+		if err != nil {
+			return "", err
+		}
+		call := exec.Call{Method: http.MethodPost, Path: v2Tasks.path(id) + "/download", Body: body}
+		resp, err := x.Do(ctx, cred, call)
+		if err != nil {
+			return "", exec.Failure(call, err)
+		}
+		if resp.Status >= 200 && resp.Status <= 299 {
+			var d struct {
+				URL string `json:"url"`
+			}
+			if json.Unmarshal(resp.Body, &d) != nil || d.URL == "" {
+				return "", &output.Error{Code: output.CodeProtocol, Message: fmt.Sprintf("%s %s returned no link to the file", call.Method, call.Path)}
+			}
+			return d.URL, nil
+		}
+		e := x.ResponseError(call, resp, cred, exec.SpecRoute)
+		details, _ := e.Details.(map[string]any)
+		code, _ := details["code"].(string)
+		switch {
+		case resp.Status == http.StatusNotFound, code == "input_task_unsupported":
+			return "", files.ErrNoGate
+		case code == "plan_upgrade_required":
+			e.Code, e.Recovery = output.CodeCredit, nil
+			e.Hint = fmt.Sprintf("Task %s SUCCEEDED and stays in the account, but the account's plan does not download this file: credits do not lift that (plans: https://www.meshy.ai/pricing). "+
+				"Its preview still saves with -o <name>.png. Once the plan allows, save its files with: %s", id, rerun)
+		case code == "parameter_invalid_value":
+			e.Hint = fmt.Sprintf("Task %s does not download as .%s. A model downloads as glb, fbx, obj, usdz, stl, 3mf or blend, a rigged character or an animation as glb or fbx; "+
+				"name the format with -o <name>.<format>.", id, format)
+		}
+		return "", e
+	}
 }
 
 // downloadScope is the permission the API gives a task's file links to
@@ -317,10 +379,18 @@ func newDownloadCommand() *cobra.Command {
 		"(a check's verdict) saves only the sidecar. With --workspace,\n"+
 		"every file must be inside it. Files are fetched from the links in the task, without any Meshy\n"+
 		"credential.\n\n"+
+		"Some tasks come without links to their files (one made in a Meshy connector, for example): the\n"+
+		"API hands those out one at a time, each counted as a download on the account's plan, as one from\n"+
+		"the Meshy website is. A login asks for the link of each file it saves: -o <dir> saves the GLB\n"+
+		"with the preview, -o <name>.<format> or --asset model_urls.<format> another format, and of a\n"+
+		"rigged character --asset basic_animations.walking_glb_url a clip. --list and --all know only\n"+
+		"the files that came with links, so --all saves the GLB too. A format the API sends as a ZIP of\n"+
+		"the model and the files it needs is saved as <name>.<format>.zip. An API key cannot ask.\n\n"+
 		"Exit codes: 0 when every file was saved; 1 when the task FAILED or was CANCELED, or SUCCEEDED but\n"+
-		"the API sent no link to its files (at most to its previews), which saves nothing (a preview that\n"+
-		"--asset or a file path names is still saved); 3 when that is\n"+
-		"because the login the task was read with lacks the permission to download files (sign in again); 8\n"+
+		"the API sent no link to its files (at most to its previews) and gave none when asked, which saves\n"+
+		"nothing (a preview that --asset or a file path names is still saved); 3 when that is\n"+
+		"because the login the task was read with lacks the permission to download files (sign in again); 9\n"+
+		"when the account's plan does not download the file (error.details.code plan_upgrade_required); 8\n"+
 		"when it has not finished yet; 11 when a path is refused; and the file host's class when a transfer fails\n"+
 		"(7 network, 5 not found, 4 a link that expired). The files saved before a failure stay. The\n"+
 		"error's recovery is the same download again when that would work; when a file is in the way, or\n"+

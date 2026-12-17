@@ -81,6 +81,13 @@ type Request struct {
 	Getenv func(string) string
 	// Assets lists the task's files; nil is Assets, for a v2 task.
 	Assets func(task json.RawMessage) ([]Asset, error)
+	// Link asks the API's download operation for the link of a file of a
+	// task whose object came without its file links (linksWithheld): the
+	// model in format, or, with animation set (walking or running), that
+	// clip of a rigged character. It returns ErrNoGate when the operation
+	// does not serve the task. nil refuses such a task's files, as a
+	// credential the operation does not take must.
+	Link func(ctx context.Context, format, animation string) (string, error)
 }
 
 // sidecar is the file a download writes beside the files: the task as the
@@ -145,9 +152,26 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 	if err != nil {
 		return nil, nil, err
 	}
+	// previews says whether any link came with the task.
+	previews := len(assets) > 0
+	var onRequest *output.Warning
+	if r.Link != nil && linksWithheld(r.Task, assets) {
+		// The files asked for come first, where a task that came with its
+		// links lists its model.
+		asked, w := r.asked(task.ID)
+		assets, onRequest = append(asked, assets...), w
+	}
 	p, warnings, err := r.plan(task.ID, assets)
 	if err != nil {
 		return nil, warnings, err
+	}
+	if onRequest != nil {
+		warnings = append(warnings, *onRequest)
+	}
+	// Every path is settled; the links the task came without are asked for
+	// before anything is fetched or written.
+	if err := r.link(ctx, p, task.ID, previews); err != nil {
+		return nil, nil, err
 	}
 	if err := os.MkdirAll(p.dir, 0o755); err != nil {
 		return nil, warnings, pathError("create", p.dir, err)
@@ -614,12 +638,28 @@ func (p *plan) save(ctx context.Context, client *http.Client, j job) (*File, []o
 	if isHTML(got.contentType, head) {
 		return failed, nil, output.Errorf(output.CodeValidation, "the server sent a web page, not the file (the link may have expired)")
 	}
-	if j.asset.Format == "glb" && !bytes.HasPrefix(head, []byte("glTF")) {
-		return failed, nil, output.Errorf(output.CodeValidation, "the server sent a file that is not a GLB (it does not start with glTF)")
-	}
-
 	var warnings []output.Warning
 	target := j.target
+	zipped := j.asset.gated && bundled(j.asset.Format, head)
+	if j.asset.Format == "glb" && !zipped && !bytes.HasPrefix(head, []byte("glTF")) {
+		return failed, nil, output.Errorf(output.CodeValidation, "the server sent a file that is not a GLB (it does not start with glTF)")
+	}
+	if zipped {
+		// The download operation sends some formats as a ZIP of the model
+		// and the files it needs: saved as what it is.
+		target += ".zip"
+		failed.Path = target
+		warnings = append(warnings, output.Warning{Code: "saved_as_zip", Message: fmt.Sprintf(
+			"%s: the server sent a ZIP of the .%s model and the files it needs, so it is saved as %s", j.asset.Key, j.asset.Format, filepath.Base(target))})
+		if _, err := within(target, p.root, "the file"); err != nil {
+			// The same download would stop at the same path again.
+			if e, ok := errors.AsType[*output.Error](err); ok && e.Recovery == nil {
+				e.Recovery = &output.Recovery{Action: "choose_path"}
+			}
+			return failed, warnings, err
+		}
+	}
+
 	if imageLike(j.asset) {
 		actual, want := imageExt(got.contentType, head), extOf(target)
 		switch {

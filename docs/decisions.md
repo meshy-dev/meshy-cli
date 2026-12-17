@@ -2615,3 +2615,34 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 - Reviewer check: a status a create may get from something other than the
   API is unknown, not rejected; a test in `apiv2/client` names each status
   that is.
+
+## D-114 A login asks the API for the links a task came without
+
+- Some tasks come without links to their files: the API hands those out
+  only through its download operation (`POST /v2/tasks/{id}/download`), one
+  format per call, each counted as a download on the account's plan as one
+  from the Meshy website is. `-o` and `meshy download` refused such a task
+  with the error of links left out. A run whose credential is an OAuth login
+  that may download files now asks the operation for the link of each file
+  it saves, and fetches it as it fetches any other.
+- The task object does not say which formats it downloads as, so the CLI
+  asks for what the request names: `--asset model_urls.<format>` (or a rig or
+  animation field the task lists without a link), the format of a file path,
+  and otherwise the GLB, with the previews that came linked. `--all` gets
+  the GLB too and warns (`formats_on_request`); `--list` is unchanged. The
+  operation is asked with `no_zip`, and a format it still sends as a ZIP of
+  the model and the files it needs is saved as `<name>.<format>.zip`
+  (`saved_as_zip`), never under the name of a format it is not.
+- Every link is asked for after the paths are checked and before anything is
+  fetched or written, once: a link the API issued counts whether or not the
+  answer arrived, so the call is not sent again. A refusal for the plan is
+  `credit` (exit 9, `error.details.code: plan_upgrade_required`) with no
+  top-up recovery; a 404 or `input_task_unsupported` (an API without the
+  operation, a task it does not serve) falls back to the error of links
+  left out. An API key, a login without the download permission and Creative
+  Lab tasks never ask.
+- The operation is not in the API reference the commands are built from
+  (D-103); the CLI calls it by path, and takes a 404 for its absence.
+- Reviewer check: the tests name what is asked for each request shape, that
+  nothing is written when a link is refused, that an API key never asks, and
+  that a path in the way is refused before a link is asked for.
