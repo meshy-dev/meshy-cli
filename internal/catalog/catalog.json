@@ -1,7 +1,7 @@
 {
   "spec": {
-    "version": "v0.387.0+5e67ff104",
-    "sha256": "ebddbd355f817bad804292ecad48e4423cd9468121ea2d219420a38fe9a5df6f"
+    "version": "v0.387.0+802df2fd6",
+    "sha256": "9fe029f892b7b633fb18cb753c8e95027eb4be1d4cd12fe7c9bfba522a9557d1"
   },
   "scopes": [
     "account:balance:read",
@@ -331,7 +331,7 @@
           "name": "ai-model",
           "field": "ai_model",
           "in": "body",
-          "description": "Pick the model from what the user is making. See the \"Choose by project\" table at https://docs.meshy.ai/api/v2/models.md. For a game asset, a character to rig, or a face-count budget, send `meshy-t2.5` (or `meshy-t2`) with `target_polycount`.\n\nThe model to use. It's the only model setting on v2.\n\n- `latest` (Meshy 7.5), `meshy-7.5`, `meshy-7.1`, `meshy-6-lite`.\n- `meshy-6`: deprecated, retires on January 28, 2027. Send `meshy-7.5` instead.\n- `meshy-standard-latest`: works like `latest`.\n- `meshy-t2.5` and `meshy-t2`: Smart Topology, a clean triangle mesh at the face count\n  you set with `target_polycount`. `meshy-t2.5` has sharper detail for game assets.\n- `meshy-t3-preview`: Meshy T3 Preview, a Smart Topology model that makes a quad mesh by\n  default, or triangles with `topology: triangle`. Not on Multi-Image to 3D.\n- `meshy-smart-topology-latest`: Meshy T2.5. Its results can change when a new model\n  takes its place; send `meshy-t2.5` for results that don't.",
+          "description": "Pick the model from what the user is making. See the \"Choose by project\" table at https://docs.meshy.ai/api/v2/models.md. For a game asset, a character to rig, or a face-count budget, send `meshy-t2.5` (or `meshy-t2`) with `target_polycount`.\n\nThe model to use. It's the only model setting on v2.\n\n- `latest` (Meshy 7.5), `meshy-7.5`, `meshy-7.1`, `meshy-6-lite`.\n- `meshy-6`: deprecated, retires on January 28, 2027. Send `meshy-7.5` instead.\n- `meshy-standard-latest`: works like `latest`.\n- `meshy-t2.5` and `meshy-t2`: Smart Topology, a clean triangle mesh at the face count\n  you set with `target_polycount`. `meshy-t2.5` has sharper detail for game assets.\n- `meshy-t3-preview`: Meshy T3 Preview, a Smart Topology model that makes a quad mesh by\n  default, or triangles with `topology: triangle`. Not on Multi-Image to 3D.\n- `meshy-smart-topology-latest`: Meshy T3 Preview. Its results can change when a new model\n  takes its place; send `meshy-t3-preview` for results that don't.",
           "schema": {
             "default": "latest",
             "enum": [
@@ -618,7 +618,7 @@
           "name": "target-polycount",
           "field": "target_polycount",
           "in": "body",
-          "description": "For a game asset at a set face count, use a Smart Topology model (`meshy-t2.5` or `meshy-t2`) instead of a remesh of a standard model. Target face count. With a remesh: 100 to 300,000, default 30,000. With `meshy-t2.5` or `meshy-smart-topology-latest`: 100 to 30,000, default 15,000. With `meshy-t2`: 100 to 15,000, default 4,000. With `meshy-t3-preview`: 100 to 15,000 quads, default 7,500, with `topology: quad`; 100 to 30,000, default 15,000, with `topology: triangle`. A value out of the model's range returns `400`.",
+          "description": "For a game asset at a set face count, use a Smart Topology model (`meshy-t2.5` or `meshy-t2`) instead of a remesh of a standard model. Target face count. With a remesh: 100 to 300,000, default 30,000. With `meshy-t2.5`: 100 to 30,000, default 15,000. With `meshy-t2`: 100 to 15,000, default 4,000. With `meshy-t3-preview` or `meshy-smart-topology-latest`: 100 to 15,000 quads, default 7,500, with `topology: quad`; 100 to 30,000, default 15,000, with `topology: triangle`. A value out of the model's range returns `400`.",
           "schema": {
             "maximum": 300000,
             "minimum": 100,
@@ -698,7 +698,7 @@
           "name": "topology",
           "field": "topology",
           "in": "body",
-          "description": "Mesh topology of the remeshed model, or of the `meshy-t3-preview` mesh. Defaults to `quad` with `meshy-t3-preview` and `triangle` with every other model. `meshy-t2.5`, `meshy-t2` and `meshy-smart-topology-latest` make triangles only, so `quad` with them returns `400`. A quad mesh with `texture_model` `meshy-n1` also returns `400`.",
+          "description": "Mesh topology of the remeshed model, or of the `meshy-t3-preview` mesh. Defaults to `quad` with `meshy-t3-preview` or `meshy-smart-topology-latest`, and `triangle` with every other model. `meshy-t2.5` and `meshy-t2` make triangles only, so `quad` with them returns `400`. A quad mesh with `texture_model` `meshy-n1` also returns `400`.",
           "schema": {
             "enum": [
               "triangle",
@@ -3048,7 +3048,7 @@
           "name": "ai-model",
           "field": "ai_model",
           "in": "body",
-          "description": "Pick the model from what the user is making. See the \"Choose by project\" table at https://docs.meshy.ai/api/v2/models.md. For a game asset, a character to rig, or a face-count budget, send `meshy-t2.5` (or `meshy-t2`) with `target_polycount`.\n\nThe model to use:\n\n- `latest` (Meshy 7.5), `meshy-7.5`, `meshy-7.1`, `meshy-6-lite`.\n- `meshy-6`: deprecated, retires on January 28, 2027. Send `meshy-7.5` instead.\n- `meshy-standard-latest`: works like `latest`.\n- `meshy-t2.5` and `meshy-t2`: Smart Topology, a clean triangle mesh at the face count\n  you set with `target_polycount`. `meshy-t2.5` has sharper detail for game assets.\n- `meshy-t3-preview`: Meshy T3 Preview, a Smart Topology model that makes a quad mesh by\n  default, or triangles with `topology: triangle`.\n- `meshy-smart-topology-latest`: Meshy T2.5. Its results can change when a new model\n  takes its place; send `meshy-t2.5` for results that don't.\n\nThe `latest` default applies to one-call and preview tasks. On a refine, leave it out\nto texture with the model that matches the preview; a Smart Topology preview is then\ntextured with Meshy 7.\n\nOn a refine, `ai_model` picks the texture model only, because the mesh comes from the\npreview. It takes `meshy-7`, `latest` (the newest texture model, now Meshy 7),\n`meshy-6` (deprecated, retires on January 28, 2027; send `meshy-7` instead),\n`meshy-6-lite` and `meshy-n1`. `meshy-7.5` and `meshy-7.1` are also\naccepted, and texture with Meshy 7. Meshy ignores `texture_model` on a refine.\n\nA `meshy-t2`, `meshy-t2.5` or triangle `meshy-t3-preview` preview has no Meshy 6 Lite\ntexturing: a refine of one with `meshy-6-lite` textures with Meshy 6, so with\n`enable_pbr: true` it also returns an emission map. A `meshy-6-lite` refine of a Meshy 6,\nMeshy 6 Lite or Meshy 7 preview returns none, and neither does a refine of a Smart\nTopology preview that doesn't set `ai_model`.\n\nA refine of a `meshy-t3-preview` quad preview keeps its quads in OBJ and FBX. Leave\n`ai_model` out or send `meshy-7`. `meshy-6`, `meshy-6-lite` and `meshy-n1` would drop\nthe quads, so they return `400` (`input_task_unsupported`).\n\nA refine also takes `meshy-n1`, which this list leaves out because a one-call or\npreview task with it returns `400`. It makes a 2K base color texture from\n`texture_image_url`, or from the reference image a `meshy-7.5`, `meshy-7.1` or `latest` preview\nstores. Any other preview returns `400` unless you send `texture_image_url`. With `meshy-n1`, `texture_prompt`, `enable_pbr: true`,\n`remove_lighting: true`, `texture_resolution` `4k` or `8k`, a quad preview (a `meshy-t3-preview`\nquad mesh, or one remeshed to quads), and a preview of more than 7,999,999 triangles return `400`.\n\nA one-call task with `meshy-7` returns `400`: send `meshy-7.1`.",
+          "description": "Pick the model from what the user is making. See the \"Choose by project\" table at https://docs.meshy.ai/api/v2/models.md. For a game asset, a character to rig, or a face-count budget, send `meshy-t2.5` (or `meshy-t2`) with `target_polycount`.\n\nThe model to use:\n\n- `latest` (Meshy 7.5), `meshy-7.5`, `meshy-7.1`, `meshy-6-lite`.\n- `meshy-6`: deprecated, retires on January 28, 2027. Send `meshy-7.5` instead.\n- `meshy-standard-latest`: works like `latest`.\n- `meshy-t2.5` and `meshy-t2`: Smart Topology, a clean triangle mesh at the face count\n  you set with `target_polycount`. `meshy-t2.5` has sharper detail for game assets.\n- `meshy-t3-preview`: Meshy T3 Preview, a Smart Topology model that makes a quad mesh by\n  default, or triangles with `topology: triangle`.\n- `meshy-smart-topology-latest`: Meshy T3 Preview. Its results can change when a new model\n  takes its place; send `meshy-t3-preview` for results that don't.\n\nThe `latest` default applies to one-call and preview tasks. On a refine, leave it out\nto texture with the model that matches the preview; a Smart Topology preview is then\ntextured with Meshy 7.\n\nOn a refine, `ai_model` picks the texture model only, because the mesh comes from the\npreview. It takes `meshy-7`, `latest` (the newest texture model, now Meshy 7),\n`meshy-6` (deprecated, retires on January 28, 2027; send `meshy-7` instead),\n`meshy-6-lite` and `meshy-n1`. `meshy-7.5` and `meshy-7.1` are also\naccepted, and texture with Meshy 7. Meshy ignores `texture_model` on a refine.\n\nA `meshy-t2`, `meshy-t2.5` or triangle `meshy-t3-preview` preview has no Meshy 6 Lite\ntexturing: a refine of one with `meshy-6-lite` textures with Meshy 6, so with\n`enable_pbr: true` it also returns an emission map. A `meshy-6-lite` refine of a Meshy 6,\nMeshy 6 Lite or Meshy 7 preview returns none, and neither does a refine of a Smart\nTopology preview that doesn't set `ai_model`.\n\nA refine of a `meshy-t3-preview` quad preview keeps its quads in OBJ and FBX. Leave\n`ai_model` out or send `meshy-7`. `meshy-6`, `meshy-6-lite` and `meshy-n1` would drop\nthe quads, so they return `400` (`input_task_unsupported`).\n\nA refine also takes `meshy-n1`, which this list leaves out because a one-call or\npreview task with it returns `400`. It makes a 2K base color texture from\n`texture_image_url`, or from the reference image a `meshy-7.5`, `meshy-7.1` or `latest` preview\nstores. Any other preview returns `400` unless you send `texture_image_url`. With `meshy-n1`, `texture_prompt`, `enable_pbr: true`,\n`remove_lighting: true`, `texture_resolution` `4k` or `8k`, a quad preview (a `meshy-t3-preview`\nquad mesh, or one remeshed to quads), and a preview of more than 7,999,999 triangles return `400`.\n\nA one-call task with `meshy-7` returns `400`: send `meshy-7.1`.",
           "schema": {
             "default": "latest",
             "enum": [
@@ -3192,7 +3192,7 @@
           "name": "model-type",
           "field": "model_type",
           "in": "body",
-          "description": "Leave it out: `ai_model` picks the model. Still accepted for backward compatibility:\n`standard`, or `smart-topology` with a Smart Topology `ai_model`. With\n`smart-topology` and no `ai_model`, the model `meshy-smart-topology-latest` points to\n(Meshy T2.5) is used. `standard` with a Smart Topology `ai_model`, or `smart-topology`\nwith any other `ai_model`, returns `400`. One-call and preview tasks only.",
+          "description": "Leave it out: `ai_model` picks the model. Still accepted for backward compatibility:\n`standard`, or `smart-topology` with a Smart Topology `ai_model`. With\n`smart-topology` and no `ai_model`, the model `meshy-smart-topology-latest` points to\n(Meshy T3 Preview) is used. `standard` with a Smart Topology `ai_model`, or `smart-topology`\nwith any other `ai_model`, returns `400`. One-call and preview tasks only.",
           "schema": {
             "deprecated": true,
             "enum": [
@@ -3328,7 +3328,7 @@
           "name": "target-polycount",
           "field": "target_polycount",
           "in": "body",
-          "description": "For a game asset at a set face count, use a Smart Topology model (`meshy-t2.5` or `meshy-t2`) instead of a remesh of a standard model.\n\nTarget face count. With a remesh: 100 to 300,000, default 30,000. With `meshy-t2.5` or\n`meshy-smart-topology-latest`: 100 to 30,000, default 15,000. With `meshy-t2`: 100 to\n15,000, default 4,000. With `meshy-t3-preview`: 100 to 15,000 quads, default 7,500,\nwith `topology: quad`; 100 to 30,000, default 15,000, with `topology: triangle`. A\nvalue out of the model's range returns `400`. One-call and preview tasks only.",
+          "description": "For a game asset at a set face count, use a Smart Topology model (`meshy-t2.5` or `meshy-t2`) instead of a remesh of a standard model.\n\nTarget face count. With a remesh: 100 to 300,000, default 30,000. With `meshy-t2.5`:\n100 to 30,000, default 15,000. With `meshy-t2`: 100 to\n15,000, default 4,000. With `meshy-t3-preview` or `meshy-smart-topology-latest`: 100 to 15,000 quads, default 7,500,\nwith `topology: quad`; 100 to 30,000, default 15,000, with `topology: triangle`. A\nvalue out of the model's range returns `400`. One-call and preview tasks only.",
           "schema": {
             "maximum": 300000,
             "minimum": 100,
@@ -3408,7 +3408,7 @@
           "name": "topology",
           "field": "topology",
           "in": "body",
-          "description": "The faces of the remeshed model, or of the `meshy-t3-preview` mesh: `triangle` or\n`quad`. Defaults to `quad` with `meshy-t3-preview` and `triangle` with every other\nmodel. A standard model ignores it without a remesh. `meshy-t2.5`, `meshy-t2` and\n`meshy-smart-topology-latest` make triangles only, so `quad` with them returns `400`.\nA quad mesh with `texture_model` `meshy-n1` also returns `400`. One-call and preview\ntasks only.",
+          "description": "The faces of the remeshed model, or of the `meshy-t3-preview` mesh: `triangle` or\n`quad`. Defaults to `quad` with `meshy-t3-preview` or `meshy-smart-topology-latest`, and\n`triangle` with every other model. A standard model ignores it without a remesh.\n`meshy-t2.5` and `meshy-t2` make triangles only, so `quad` with them returns `400`.\nA quad mesh with `texture_model` `meshy-n1` also returns `400`. One-call and preview\ntasks only.",
           "schema": {
             "enum": [
               "triangle",
