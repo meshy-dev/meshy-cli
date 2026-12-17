@@ -2626,15 +2626,19 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   that may download files now asks the operation for the link of each file
   it saves, and fetches it as it fetches any other.
 - The task object does not say which formats it downloads as, so the CLI
-  asks for what the request names: `--asset model_urls.<format>` (or a rig or
-  animation field the task lists without a link), the format of a file path,
-  and otherwise the GLB, with the previews that came linked. `--all` gets
+  asks for what the request names: `--asset model_urls.<format>` (or the
+  rigged character, its walking or running clip, or an animation, as GLB or
+  FBX), the format of a file path, and otherwise the GLB, with the previews
+  that came linked. The operation cannot be asked for the other files a rig
+  or an animation lists (an armature alone, a clip at another frame rate):
+  those keep the error of links left out. `--all` gets
   the GLB too and warns (`formats_on_request`); `--list` is unchanged. The
   operation is asked with `no_zip`, and a format it still sends as a ZIP of
   the model and the files it needs is saved as `<name>.<format>.zip`
   (`saved_as_zip`), never under the name of a format it is not.
-- Every link is asked for after the paths are checked and before anything is
-  fetched or written, once: a link the API issued counts whether or not the
+- Every link is asked for after the paths are checked, the output directory
+  among them (one that is a file, or below one, is refused first), and before
+  anything is fetched or written, once: a link the API issued counts whether or not the
   answer arrived, so the call is not sent again. A refusal for the plan is
   `credit` (exit 9, `error.details.code: plan_upgrade_required`) with no
   top-up recovery; a 404 or `input_task_unsupported` (an API without the

@@ -132,6 +132,8 @@ func TestDownloadOperationRefusals(t *testing.T) {
 			output.CodeServer, output.ExitGeneric, "save the files of task " + fileTaskID + " with: meshy download "},
 		"moderation": {http.StatusForbidden, `{"type":"forbidden","code":"moderation_blocked","message":"This content can't be downloaded"}`,
 			output.CodeServer, output.ExitGeneric, ""},
+		"files not ready yet": {http.StatusConflict, `{"type":"conflict","code":"task_in_progress","message":"The task has not finished"}`,
+			output.CodeConflict, output.ExitConflict, "run the same command again in a moment: meshy download " + fileTaskID + " -o "},
 		"an outage": {http.StatusServiceUnavailable, `{"type":"api_error","code":"service_unavailable","message":"try again shortly"}`,
 			output.CodeServer, output.ExitGeneric, ""},
 	} {
