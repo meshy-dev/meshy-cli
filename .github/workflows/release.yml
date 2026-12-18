@@ -179,6 +179,32 @@ jobs:
             fi
           done
 
+  # The GitHub release can proceed while the mirror catches up. Rerun
+  # this job alone if the published packages have not propagated yet.
+  mirror:
+    needs: [plan, npm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify published packages on npm and npmmirror
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          if ! go run ./cmd/check-npm-mirror -version "$VERSION"; then
+            echo "::error::npm publication succeeded. Do not republish. Wait for sync and rerun only the mirror job."
+            echo "To verify from this release commit, run go run ./cmd/check-npm-mirror -version $VERSION"
+            exit 1
+          fi
+
   github:
     needs: [plan, npm]
     runs-on: ubuntu-latest

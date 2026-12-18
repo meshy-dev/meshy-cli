@@ -45,6 +45,20 @@ each platform, one npm package per platform, and the release archives with
 `checksums.txt`. The version comes from `package.json`, whose
 `optionalDependencies` must name every platform package at that same version.
 
+After npm publication, the `mirror` job in `release.yml` checks `meshy-cli`,
+`@meshy-ai/cli` and all platform pins on npm and npmmirror while the GitHub
+release proceeds independently. It reads full metadata, including the
+publication times pnpm can require even for other platforms, and downloads
+and hashes both registries' tarballs without installing them. It uses the
+exact release version even for prereleases and reruns.
+
+The check retries outstanding packages for up to ten minutes. If it fails,
+npm publication has already succeeded. Check the reported package and
+version, allow time for propagation and rerun only the `mirror` job. To
+verify locally from the release commit, substitute the exact version in
+`go run ./cmd/check-npm-mirror -version VERSION`. This command only reads
+the registries. Do not republish to fix mirror lag.
+
 ## Layout
 
 ```
