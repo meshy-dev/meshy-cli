@@ -73,6 +73,11 @@ func TestDownloadRefusesWithheldLinks(t *testing.T) {
 		"without previews": {`{"id":"t1","output":{"animation_glb_url":null}}`,
 			"the API sent no link to the files of task t1 (nothing was downloaded)",
 			append(slices.Clone(refused), Request{Output: "out", Keys: []string{"thumbnail_url"}}, Request{Output: "p.png"})},
+		// Previews alone, named into one file: no file is there to ask for,
+		// so the error stays the one of links left out.
+		"two previews into one file": {`{"id":"t1","output":{"model_urls":{},"thumbnail_url":"https://f.test/p.png","alpha_thumbnail_url":"https://f.test/a.png"}}`,
+			"the API sent no link to the files of task t1, only to its previews (nothing was downloaded)",
+			[]Request{{Output: "p.png", Keys: []string{"thumbnail_url", "alpha_thumbnail_url"}}}},
 	} {
 		for _, r := range c.requests {
 			root := t.TempDir()

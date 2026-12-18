@@ -288,6 +288,33 @@ func TestDownloadRefusesAFileThatCannotBeAskedFor(t *testing.T) {
 
 // Without Request.Link, and for a task that came with its links, nothing is
 // asked for.
+// A file that can be asked for, named with a path it cannot be saved at,
+// is a usage error as it is for a task that came with its links: the links
+// left out are not why the command fails.
+func TestDownloadKeepsTheUsageErrorOfAFileThatCanBeAskedFor(t *testing.T) {
+	h := gateHost(t)
+	for name, c := range map[string]struct {
+		task, file string
+		keys       []string
+		want       string
+	}{
+		"a path of another format": {withheldAnimation, "hero.glb", []string{"animation_fbx_url"}, "give a path ending in .fbx, or a directory"},
+		"two files into one file":  {withheldRig, "hero.glb", []string{"rigged_character_glb_url", "basic_animations.walking_glb_url"}, "give a directory to -o"},
+		"a preview and the model":  {withheldModel, "hero.glb", []string{"thumbnail_url", "model_urls.glb"}, "give a directory to -o"},
+	} {
+		g := &gate{host: h}
+		root := t.TempDir()
+		d, _, err := Download(t.Context(), Request{Task: h.task(c.task), Output: filepath.Join(root, c.file), Keys: c.keys, Link: g.link, Client: refusingClient(t), Rerun: "again"})
+		e, _ := errors.AsType[*output.Error](err)
+		if d != nil || errors.Is(err, ErrLinksWithheld) || e == nil || e.Code != output.CodeUsage || !strings.Contains(e.Message, c.want) || len(g.asked) != 0 {
+			t.Errorf("%s: Download = %v, %v, asked %q; want a usage error with %q and no ask", name, d, err, g.asked, c.want)
+		}
+		if entries, _ := os.ReadDir(root); len(entries) > 0 {
+			t.Errorf("%s: wrote %v", name, entries)
+		}
+	}
+}
+
 func TestDownloadAsksForNoLinkItHas(t *testing.T) {
 	h := gateHost(t)
 	g := &gate{host: h}

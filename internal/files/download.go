@@ -264,7 +264,9 @@ func Download(ctx context.Context, r Request) (*Downloads, []output.Warning, err
 // links that came, such as its preview. It refuses the rest with the
 // withheld error: an explicit selection that found nothing (a usage error,
 // or no file) most likely asked for a file left out, and a directory would
-// hold the previews alone. A path it refuses stays a path error; for a
+// hold the previews alone. A usage error about files that were all found,
+// one of them still to be asked for, stays a usage error. A path it refuses
+// stays a path error; for a
 // directory, a taken one comes before the withheld error, since the save
 // that error suggests would stop at it. A directory download that has a
 // file to ask the API for (Request.asked) goes on.
@@ -274,8 +276,12 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 	// the files a link is yet to be asked for (Request.asked).
 	came := slices.DeleteFunc(slices.Clone(assets), func(a Asset) bool { return a.gated })
 	withheld := linksWithheld(r.Task, came)
+	// Every file --asset names was found, one of them still to be asked for:
+	// a usage error is then about where the files go (a path of another
+	// format, several files into one file), and stays what it is.
+	misplaced := len(r.Keys) > 0 && named(r.Keys, assets) && !named(r.Keys, came)
 	var e *output.Error
-	missed := errors.As(err, &e) && e.Code == output.CodeUsage ||
+	missed := errors.As(err, &e) && e.Code == output.CodeUsage && !misplaced ||
 		err == nil && (len(r.Keys) > 0 || p.single) && len(p.jobs) == 0
 	if withheld && missed {
 		return nil, nil, withheldError(taskID, len(came) > 0, r.Rerun)
@@ -312,6 +318,13 @@ func (r Request) plan(taskID string, assets []Asset) (*plan, []output.Warning, e
 		return nil, nil, withheldError(taskID, len(came) > 0, r.Rerun)
 	}
 	return p, warnings, nil
+}
+
+// named reports whether every key is the key of one of the assets.
+func named(keys []string, assets []Asset) bool {
+	return !slices.ContainsFunc(keys, func(k string) bool {
+		return !slices.ContainsFunc(assets, func(a Asset) bool { return a.Key == k })
+	})
 }
 
 // layout picks the files and their paths, and keeps every path inside the
