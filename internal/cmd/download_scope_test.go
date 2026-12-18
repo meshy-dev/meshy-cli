@@ -48,7 +48,8 @@ func accessToken(t *testing.T, restricted bool, scope string) string {
 // anyBearerTaskAPI answers GET /v2/tasks/{id} with *task, and a create
 // of text-to-3d with that task's id, to any bearer token, recording which
 // one each request carried. onGet, when set, runs before a GET of the task
-// is answered.
+// is answered. It has no download operation (POST /v2/tasks/{id}/download),
+// as an API older than the operation: gateAPI has one.
 func anyBearerTaskAPI(t *testing.T, task *string, seen *[]string, onGet func()) *api {
 	return newAPI(t, func(w http.ResponseWriter, r *http.Request) {
 		*seen = append(*seen, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
@@ -61,6 +62,9 @@ func anyBearerTaskAPI(t *testing.T, task *string, seen *[]string, onGet func()) 
 		case r.Method == http.MethodPost && r.URL.Path == "/openapi/v2/text-to-3d":
 			w.WriteHeader(http.StatusAccepted)
 			io.WriteString(w, `{"id":"`+fileTaskID+`","status":"PENDING"}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/openapi/v2/tasks/"+fileTaskID+"/download":
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"type":"not_found","code":"route_not_found","message":"no such route"}`)
 		default:
 			w.WriteHeader(http.StatusTeapot)
 		}
@@ -176,6 +180,17 @@ func TestDownloadOfATaskWhoseLinksWereLeftOut(t *testing.T) {
 			// The task was read with the run's credential; no file was fetched.
 			if len(seen) == 0 || !strings.HasSuffix(seen[0], " "+bearer) {
 				t.Errorf("the API saw %q, want %q", seen, bearer)
+			}
+			// Only a login that may download files asks the download
+			// operation for a link, which this API does not have.
+			asks := 0
+			for _, s := range seen {
+				if strings.HasPrefix(s, "POST ") {
+					asks++
+				}
+			}
+			if mayAsk := c.token != "" && c.wantCode != output.CodeAuth; (asks > 0) != mayAsk {
+				t.Errorf("the download operation was asked %d times; a credential that may ask: %v", asks, mayAsk)
 			}
 			if got := h.credentialsSeen(); len(got) > 0 {
 				t.Errorf("the file host saw %q", got)
