@@ -2640,8 +2640,9 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   is fetched or written. What is checked first: every path stays inside the
   workspace, no file is replaced that an earlier download of the task did
   not save, and no file stands where the output directory goes, or above
-  it. What only writing shows fails after the link was issued, with nothing
-  replaced: a directory where a file goes, a broken link above the output
+  it. What only writing shows fails after the link was issued, and the path
+  in the way is left as it is (files the run saved before it stay saved): a
+  directory where a file goes, a broken link above the output
   directory, a directory that cannot be written, and the name of a ZIP,
   which the file itself decides. Checking every such state first was not
   chosen: the list has no end, and the write refuses each of them anyway.
