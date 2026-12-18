@@ -86,7 +86,9 @@ func (s saveFiles) run(ctx context.Context, inv *Invocation, x *exec.Executor, t
 // sign in again), and for tasks that are not the v2 API's.
 //
 // The call is sent once: a link the API issued counts as a download whether
-// or not the answer arrived. An API without the operation, or a task it
+// or not the answer arrived. Executor.Do's one exception stays: a 401, which
+// the API answers before it issues anything, is sent again when another
+// process refreshed the login. An API without the operation, or a task it
 // does not serve, is files.ErrNoGate. A refusal for the plan is a credit
 // error whose hint keeps the task: it SUCCEEDED, and rerun saves its files
 // once the plan allows.

@@ -2636,10 +2636,21 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   operation is asked with `no_zip`, and a format it still sends as a ZIP of
   the model and the files it needs is saved as `<name>.<format>.zip`
   (`saved_as_zip`), never under the name of a format it is not.
-- Every link is asked for after the paths are checked, the output directory
-  among them (one that is a file, or below one, is refused first), and before
-  anything is fetched or written, once: a link the API issued counts whether or not the
-  answer arrived, so the call is not sent again. A refusal for the plan is
+- Every link is asked for after the paths are checked and before anything
+  is fetched or written. What is checked first: every path stays inside the
+  workspace, no file is replaced that an earlier download of the task did
+  not save, and no file stands where the output directory goes, or above
+  it. What only writing shows fails after the link was issued, with nothing
+  replaced: a directory where a file goes, a broken link above the output
+  directory, a directory that cannot be written, and the name of a ZIP,
+  which the file itself decides. Checking every such state first was not
+  chosen: the list has no end, and the write refuses each of them anyway.
+- A link is asked for once: one the API issued counts whether or not the
+  answer arrived, so the call is not sent again after a failure. The one
+  exception is the one every call has (`exec.Executor.Do`): a 401 answered
+  while another process refreshed the login is sent again once with the new
+  token. The API authenticates a request before it acts on it, so the
+  refused call issued no link. A refusal for the plan is
   `credit` (exit 9, `error.details.code: plan_upgrade_required`) with no
   top-up recovery; a 404 or `input_task_unsupported` (an API without the
   operation, a task it does not serve) falls back to the error of links
