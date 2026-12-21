@@ -1,7 +1,7 @@
 {
   "spec": {
-    "version": "v0.387.0+802df2fd6",
-    "sha256": "9fe029f892b7b633fb18cb753c8e95027eb4be1d4cd12fe7c9bfba522a9557d1"
+    "version": "v0.403.0+bddef7cf3",
+    "sha256": "4beda46ff5fea47369828dc7308518ece2aa91646ff01c968e1ba1f7082a8ea3"
   },
   "scopes": [
     "account:balance:read",
@@ -118,7 +118,7 @@
           "field": "rig_task_id",
           "in": "body",
           "required": true,
-          "description": "A `SUCCEEDED` Rigging task of yours. An unknown rig returns 404 (code `input_task_not_found`); a rig that hasn't succeeded returns 400 (code `input_task_not_ready`), and another task type returns 400 (code `input_task_unsupported`).",
+          "description": "A `SUCCEEDED` Rigging task of yours. An unknown rig returns 404 (code `input_task_not_found`); a rig that hasn't succeeded returns 400 (code `input_task_not_ready`), and another task type returns 400 (code `input_task_unsupported`). When the rig's FBX files kept a quad mesh's quads, the animation's FBX files keep them too; with `action_ids`, the FBX file holds triangles.",
           "schema": {
             "format": "uuid",
             "type": "string"
@@ -331,7 +331,7 @@
           "name": "ai-model",
           "field": "ai_model",
           "in": "body",
-          "description": "Pick the model from what the user is making. See the \"Choose by project\" table at https://docs.meshy.ai/api/v2/models.md. For a game asset, a character to rig, or a face-count budget, send `meshy-t2.5` (or `meshy-t2`) with `target_polycount`.\n\nThe model to use. It's the only model setting on v2.\n\n- `latest` (Meshy 7.5), `meshy-7.5`, `meshy-7.1`, `meshy-6-lite`.\n- `meshy-6`: deprecated, retires on January 28, 2027. Send `meshy-7.5` instead.\n- `meshy-standard-latest`: works like `latest`.\n- `meshy-t2.5` and `meshy-t2`: Smart Topology, a clean triangle mesh at the face count\n  you set with `target_polycount`. `meshy-t2.5` has sharper detail for game assets.\n- `meshy-t3-preview`: Meshy T3 Preview, a Smart Topology model that makes a quad mesh by\n  default, or triangles with `topology: triangle`. Not on Multi-Image to 3D.\n- `meshy-smart-topology-latest`: Meshy T3 Preview. Its results can change when a new model\n  takes its place; send `meshy-t3-preview` for results that don't.",
+          "description": "Pick the model from what the user is making. See the \"Choose by project\" table at https://docs.meshy.ai/api/v2/models.md. For a low-poly game asset or prop, or a face-count budget, send `meshy-smart-topology-latest` with `target_polycount` and `topology: triangle`. For a game character to rig and animate, send `meshy-t2.5` with `target_polycount`.\n\nThe model to use. It's the only model setting on v2.\n\n- `latest` (Meshy 7.5), `meshy-7.5`, `meshy-7.1`, `meshy-6-lite`.\n- `meshy-6`: deprecated, retires on January 28, 2027. Send `meshy-7.5` instead.\n- `meshy-standard-latest`: works like `latest`.\n- `meshy-t2.5` and `meshy-t2`: Smart Topology, a clean triangle mesh at the face count\n  you set with `target_polycount`. `meshy-t2.5` has sharper detail, and suits a character\n  to rig: Rigging with `include_fingers: true` returns `400` for a quad mesh.\n- `meshy-t3-preview`: Meshy T3 Preview, a Smart Topology model that makes a quad mesh by\n  default, or triangles with `topology: triangle`. Not on Multi-Image to 3D.\n- `meshy-smart-topology-latest`: the default Smart Topology model, now Meshy T3 Preview.\n  It makes quads by default, and `target_polycount` then counts quads; send\n  `topology: triangle` for triangles. Its results can change when a new model\n  takes its place; send `meshy-t3-preview` for results that don't.",
           "schema": {
             "default": "latest",
             "enum": [
@@ -618,7 +618,7 @@
           "name": "target-polycount",
           "field": "target_polycount",
           "in": "body",
-          "description": "For a game asset at a set face count, use a Smart Topology model (`meshy-t2.5` or `meshy-t2`) instead of a remesh of a standard model. Target face count. With a remesh: 100 to 300,000, default 30,000. With `meshy-t2.5`: 100 to 30,000, default 15,000. With `meshy-t2`: 100 to 15,000, default 4,000. With `meshy-t3-preview` or `meshy-smart-topology-latest`: 100 to 15,000 quads, default 7,500, with `topology: quad`; 100 to 30,000, default 15,000, with `topology: triangle`. A value out of the model's range returns `400`.",
+          "description": "For a game asset at a set face count, use a Smart Topology model (`meshy-smart-topology-latest`, or `meshy-t2.5` for a character to rig) instead of a remesh of a standard model. Target face count. With a remesh: 100 to 300,000, default 30,000. With `meshy-t2.5`: 100 to 30,000, default 15,000. With `meshy-t2`: 100 to 15,000, default 4,000. With `meshy-t3-preview` or `meshy-smart-topology-latest`: 100 to 15,000 quads, default 7,500, with `topology: quad`; 100 to 30,000, default 15,000, with `topology: triangle`. A value out of the model's range returns `400`.",
           "schema": {
             "maximum": 300000,
             "minimum": 100,
@@ -641,7 +641,7 @@
           "name": "texture-model",
           "field": "texture_model",
           "in": "body",
-          "description": "The model that textures the 3D model, in the same task. Required unless `should_texture` is `false`: a textured request without it returns `400` (`parameter_missing`). Every `ai_model` takes each value, except `meshy-n1` on a `meshy-t3-preview` quad mesh. `meshy-7` makes PBR maps and textures up to 8K. `meshy-n1` makes a 2K base color texture from reference images only: `texture_prompt`, `enable_pbr: true`, `4k` or `8k`, and a `quad` remesh or `meshy-t3-preview` quad mesh return `400` with it, and a generated model over 7,999,999 triangles fails the task. `meshy-6-lite` makes a 2K texture: `4k` and `8k` return `400` with it.",
+          "description": "The model that textures the 3D model, in the same task. Required unless `should_texture` is `false`: a textured request without it returns `400` (`parameter_missing`). Every `ai_model` takes each value. `meshy-7` makes PBR maps and textures up to 8K. `meshy-n1` makes a 2K base color texture from reference images only: `texture_prompt`, `enable_pbr: true`, `4k` or `8k`, and a `quad` remesh return `400` with it, it keeps the quads of a `meshy-t3-preview` quad mesh, and a generated model over 7,999,999 triangles fails the task. `meshy-6-lite` makes a 2K texture: `4k` and `8k` return `400` with it.",
           "schema": {
             "enum": [
               "meshy-7",
@@ -698,7 +698,7 @@
           "name": "topology",
           "field": "topology",
           "in": "body",
-          "description": "Mesh topology of the remeshed model, or of the `meshy-t3-preview` mesh. Defaults to `quad` with `meshy-t3-preview` or `meshy-smart-topology-latest`, and `triangle` with every other model. `meshy-t2.5` and `meshy-t2` make triangles only, so `quad` with them returns `400`. A quad mesh with `texture_model` `meshy-n1` also returns `400`.",
+          "description": "Mesh topology of the remeshed model, or of the `meshy-t3-preview` mesh. Defaults to `quad` with `meshy-t3-preview` or `meshy-smart-topology-latest`, and `triangle` with every other model. `meshy-t2.5` and `meshy-t2` make triangles only, so `quad` with them returns `400`. A `quad` remesh with `texture_model` `meshy-n1` also returns `400`.",
           "schema": {
             "enum": [
               "triangle",
@@ -746,13 +746,14 @@
           "field": "ai_model",
           "in": "body",
           "required": true,
-          "description": "The image model. `nano-banana-2-1` costs 4 credits per request. `nano-banana-pro` needs a Pro plan or higher (`402` otherwise). `gpt-image-2` is OpenAI GPT Image 2; `gpt-image-2-5-flare` and `gpt-image-2-5-sunburst` are OpenAI GPT Image 2.5; `gpt-image-2-6-flare` and `gpt-image-2-6-sunburst` are OpenAI GPT Image 2.6. Names are case-sensitive; any other value returns `400`.",
+          "description": "The image model. `nano-banana-2-1` and `nano-banana-3` cost 4 credits per request. `nano-banana-pro` needs a Pro plan or higher (`402` otherwise). `gpt-image-2` is OpenAI GPT Image 2; `gpt-image-2-5-flare` and `gpt-image-2-5-sunburst` are OpenAI GPT Image 2.5; `gpt-image-2-6-flare` and `gpt-image-2-6-sunburst` are OpenAI GPT Image 2.6. Names are case-sensitive; any other value returns `400`.",
           "schema": {
             "enum": [
               "nano-banana",
               "nano-banana-2",
               "nano-banana-2-lite",
               "nano-banana-2-1",
+              "nano-banana-3",
               "nano-banana-pro",
               "gpt-image-2",
               "gpt-image-2-5-flare",
@@ -2204,7 +2205,7 @@
           "name": "input-task-id",
           "field": "input_task_id",
           "in": "body",
-          "description": "A `SUCCEEDED` task of yours, created with the API, that produced a 3D model, such as Text to 3D, Image to 3D, Retexture or another Remesh. Remesh reads the task's GLB. Required unless `model_url` is sent. You can also send the `id` of a low-poly model, from `output.low_poly` on an Image to 3D, Multi-Image to 3D, or Text to 3D task. A task made with Meshy T3 Preview (Image to 3D, or a Text to 3D preview, refine or one-call task), or a Retexture task that kept its quads, returns `400` (`input_task_unsupported`).",
+          "description": "A `SUCCEEDED` task of yours, created with the API, that produced a 3D model, such as Text to 3D, Image to 3D, Retexture or another Remesh. Remesh reads the task's GLB. Required unless `model_url` is sent. You can also send the `id` of a low-poly model, from `output.low_poly` on an Image to 3D, Multi-Image to 3D, or Text to 3D task. A task made with Meshy T3 Preview (Image to 3D, or a Text to 3D preview, refine or one-call task), or a Retexture task that kept the quads of a Meshy T3 Preview model or of a `model_url` file, returns `400` (`input_task_unsupported`). A Retexture task of a mesh remeshed to quads can be remeshed again.",
           "schema": {
             "format": "uuid",
             "type": "string"
@@ -2454,7 +2455,7 @@
           "name": "input-task-id",
           "field": "input_task_id",
           "in": "body",
-          "description": "A `SUCCEEDED` task you created with the API that produced a 3D model, such as Text to 3D, Image to 3D, Remesh, or another Retexture. Its GLB is the model to texture. An ID that doesn't match a task of yours returns `404`. Required unless you send `model_url`. For a Meshy T3 Preview quad mesh, `meshy-n1` returns `400` (`input_task_unsupported`), and the other texture models keep the quads in OBJ and FBX files. You can also send the `id` of a low-poly model, from `output.low_poly` on an Image to 3D, Multi-Image to 3D, or Text to 3D task. Meshy keeps its UV layout and normal map, whatever `uv_mode` says. It generates PBR maps whatever `enable_pbr` says, except with `meshy-n1`, which makes a base color texture only.",
+          "description": "A `SUCCEEDED` task you created with the API that produced a 3D model, such as Text to 3D, Image to 3D, Remesh, or another Retexture. Its GLB is the model to texture. An ID that doesn't match a task of yours returns `404`. Required unless you send `model_url`. For a quad mesh, from Meshy T3 Preview or a remesh to quads, every texture model keeps the quads in OBJ and FBX files. You can also send the `id` of a low-poly model, from `output.low_poly` on an Image to 3D, Multi-Image to 3D, or Text to 3D task. Meshy keeps its UV layout and normal map, whatever `uv_mode` says. It generates PBR maps whatever `enable_pbr` says, except with `meshy-n1`, which makes a base color texture only.",
           "schema": {
             "format": "uuid",
             "type": "string"
@@ -2474,7 +2475,7 @@
           "name": "model-url",
           "field": "model_url",
           "in": "body",
-          "description": "The model to texture, as a public http(s) URL or a data URI. Supported formats: `.glb`, `.gltf`, `.obj`, `.fbx`, and `.stl`, up to 400 MB from a URL or 100 MB as a `data:` URI. A data URI must hold a GLB or glTF file (`data:model/gltf-binary;base64,...`). A GLB, glTF, FBX, or OBJ file over 100 MB can have at most 10,000,000 faces. Faces are counted as triangles (a quad counts as 2), and a mesh drawn more than once counts once per copy. An FBX file must be binary FBX 7.1 or newer at any size. An ASCII FBX file over 100 MB returns `400`, and a smaller one makes the task fail with `invalid_input`. Over 100 MB, a GLB or glTF file must not use Draco compression. The result keeps the file's size, but not its position: it comes back as one centered mesh, without rigs or animations. Required unless you send `input_task_id`.",
+          "description": "The model to texture, as a public http(s) URL or a data URI. Supported formats: `.glb`, `.gltf`, `.obj`, `.fbx`, and `.stl`, up to 400 MB from a URL or 100 MB as a `data:` URI. A data URI must hold a GLB or glTF file (`data:model/gltf-binary;base64,...`). A GLB, glTF, FBX, or OBJ file over 100 MB can have at most 10,000,000 faces. Faces are counted as triangles (a quad counts as 2), and a mesh drawn more than once counts once per copy. An FBX file must be binary FBX 7.1 or newer at any size. An ASCII FBX file over 100 MB returns `400`, and a smaller one makes the task fail with `invalid_input`. Over 100 MB, a GLB or glTF file must not use Draco compression. The result keeps the file's size, but not its position: it comes back as one centered mesh, without rigs or animations. With `meshy-n1` and a `uv_mode` of `auto` (the default) or `preserve`, the FBX in the result keeps the faces and UVs of an FBX file, such as its quads. Required unless you send `input_task_id`.",
           "schema": {
             "type": "string"
           }
@@ -2735,7 +2736,7 @@
           "name": "include-fingers",
           "field": "include_fingers",
           "in": "body",
-          "description": "Whether to add finger bones to the character's hands. A quadruped rig or a quad-topology input task (other than a Convert task, or a Resize task without `auto_size`, which is rigged as triangles) returns 400.",
+          "description": "Whether to add finger bones to the character's hands. A quadruped rig or a quad-topology input task returns 400. A Convert task, a Resize task without `auto_size`, and a Retexture or `meshy-6-lite` refine task made from a mesh remeshed to quads are rigged as triangles instead.",
           "schema": {
             "default": false,
             "type": "boolean"
@@ -2745,7 +2746,7 @@
           "name": "input-task-id",
           "field": "input_task_id",
           "in": "body",
-          "description": "A `SUCCEEDED` task of yours, created with the API, that produced a 3D model, such as Text to 3D, Image to 3D, Remesh, Retexture, Convert or Resize. A task that isn't yours or doesn't exist returns 400 (code `input_task_not_found`). A task that hasn't succeeded returns 400 (code `input_task_not_ready`). One with no 3D model of its own, such as Text to Image, Analyze Printability or Rigging Check, or a Multi-Color Print task or a Convert or Resize task made from one, returns 404 (code `input_task_unsupported`), as does one whose files were deleted (code `input_task_expired`). A Convert task, or a Resize task without `auto_size`, is rigged from its model's GLB file, as a `model_url` file is. The model can have at most 380,000 triangles (a quad counts as 2); if it has more, run Remesh with a `target_polycount` of 300,000 or less (150,000 or less with quad `topology`) first. A biped rig of a Meshy T3 Preview quad mesh keeps the quads in its FBX files with every `skeleton_template`, the default `mixamo` included; a Convert or Resize task made from a quad mesh, such as Meshy T3 Preview or a quad `topology` Remesh, is rigged as triangles. Required unless `model_url` is sent. You can also send the `id` of a low-poly model, from `output.low_poly` on an Image to 3D, Multi-Image to 3D, or Text to 3D task.",
+          "description": "A `SUCCEEDED` task of yours, created with the API, that produced a 3D model, such as Text to 3D, Image to 3D, Remesh, Retexture, Convert or Resize. A task that isn't yours or doesn't exist returns 400 (code `input_task_not_found`). A task that hasn't succeeded returns 400 (code `input_task_not_ready`). One with no 3D model of its own, such as Text to Image, Analyze Printability or Rigging Check, or a Multi-Color Print task or a Convert or Resize task made from one, returns 404 (code `input_task_unsupported`), as does one whose files were deleted (code `input_task_expired`). A Convert task, or a Resize task without `auto_size`, is rigged from its model's GLB file, as a `model_url` file is. The model can have at most 380,000 triangles (a quad counts as 2); if it has more, run Remesh with a `target_polycount` of 300,000 or less (150,000 or less with quad `topology`) first. A biped rig of a quad mesh keeps the quads in its FBX files with every `skeleton_template`, the default `mixamo` included. That covers a Meshy T3 Preview model, a mesh remeshed to quads, and a Retexture task that kept their quads. If Meshy can't rig a mesh remeshed to quads with its quads, it rigs the mesh as triangles in the same task. A quadruped rig, and a Convert or Resize task made from a quad mesh, such as Meshy T3 Preview or a quad `topology` Remesh, are rigged as triangles. Required unless `model_url` is sent. You can also send the `id` of a low-poly model, from `output.low_poly` on an Image to 3D, Multi-Image to 3D, or Text to 3D task.",
           "schema": {
             "format": "uuid",
             "type": "string"
@@ -3048,7 +3049,7 @@
           "name": "ai-model",
           "field": "ai_model",
           "in": "body",
-          "description": "Pick the model from what the user is making. See the \"Choose by project\" table at https://docs.meshy.ai/api/v2/models.md. For a game asset, a character to rig, or a face-count budget, send `meshy-t2.5` (or `meshy-t2`) with `target_polycount`.\n\nThe model to use:\n\n- `latest` (Meshy 7.5), `meshy-7.5`, `meshy-7.1`, `meshy-6-lite`.\n- `meshy-6`: deprecated, retires on January 28, 2027. Send `meshy-7.5` instead.\n- `meshy-standard-latest`: works like `latest`.\n- `meshy-t2.5` and `meshy-t2`: Smart Topology, a clean triangle mesh at the face count\n  you set with `target_polycount`. `meshy-t2.5` has sharper detail for game assets.\n- `meshy-t3-preview`: Meshy T3 Preview, a Smart Topology model that makes a quad mesh by\n  default, or triangles with `topology: triangle`.\n- `meshy-smart-topology-latest`: Meshy T3 Preview. Its results can change when a new model\n  takes its place; send `meshy-t3-preview` for results that don't.\n\nThe `latest` default applies to one-call and preview tasks. On a refine, leave it out\nto texture with the model that matches the preview; a Smart Topology preview is then\ntextured with Meshy 7.\n\nOn a refine, `ai_model` picks the texture model only, because the mesh comes from the\npreview. It takes `meshy-7`, `latest` (the newest texture model, now Meshy 7),\n`meshy-6` (deprecated, retires on January 28, 2027; send `meshy-7` instead),\n`meshy-6-lite` and `meshy-n1`. `meshy-7.5` and `meshy-7.1` are also\naccepted, and texture with Meshy 7. Meshy ignores `texture_model` on a refine.\n\nA `meshy-t2`, `meshy-t2.5` or triangle `meshy-t3-preview` preview has no Meshy 6 Lite\ntexturing: a refine of one with `meshy-6-lite` textures with Meshy 6, so with\n`enable_pbr: true` it also returns an emission map. A `meshy-6-lite` refine of a Meshy 6,\nMeshy 6 Lite or Meshy 7 preview returns none, and neither does a refine of a Smart\nTopology preview that doesn't set `ai_model`.\n\nA refine of a `meshy-t3-preview` quad preview keeps its quads in OBJ and FBX. Leave\n`ai_model` out or send `meshy-7`. `meshy-6`, `meshy-6-lite` and `meshy-n1` would drop\nthe quads, so they return `400` (`input_task_unsupported`).\n\nA refine also takes `meshy-n1`, which this list leaves out because a one-call or\npreview task with it returns `400`. It makes a 2K base color texture from\n`texture_image_url`, or from the reference image a `meshy-7.5`, `meshy-7.1` or `latest` preview\nstores. Any other preview returns `400` unless you send `texture_image_url`. With `meshy-n1`, `texture_prompt`, `enable_pbr: true`,\n`remove_lighting: true`, `texture_resolution` `4k` or `8k`, a quad preview (a `meshy-t3-preview`\nquad mesh, or one remeshed to quads), and a preview of more than 7,999,999 triangles return `400`.\n\nA one-call task with `meshy-7` returns `400`: send `meshy-7.1`.",
+          "description": "Pick the model from what the user is making. See the \"Choose by project\" table at https://docs.meshy.ai/api/v2/models.md. For a low-poly game asset or prop, or a face-count budget, send `meshy-smart-topology-latest` with `target_polycount` and `topology: triangle`. For a game character to rig and animate, send `meshy-t2.5` with `target_polycount`.\n\nThe model to use:\n\n- `latest` (Meshy 7.5), `meshy-7.5`, `meshy-7.1`, `meshy-6-lite`.\n- `meshy-6`: deprecated, retires on January 28, 2027. Send `meshy-7.5` instead.\n- `meshy-standard-latest`: works like `latest`.\n- `meshy-t2.5` and `meshy-t2`: Smart Topology, a clean triangle mesh at the face count\n  you set with `target_polycount`. `meshy-t2.5` has sharper detail, and suits a character\n  to rig: Rigging with `include_fingers: true` returns `400` for a quad mesh.\n- `meshy-t3-preview`: Meshy T3 Preview, a Smart Topology model that makes a quad mesh by\n  default, or triangles with `topology: triangle`.\n- `meshy-smart-topology-latest`: the default Smart Topology model, now Meshy T3 Preview.\n  It makes quads by default, and `target_polycount` then counts quads; send\n  `topology: triangle` for triangles. Its results can change when a new model\n  takes its place; send `meshy-t3-preview` for results that don't.\n\nThe `latest` default applies to one-call and preview tasks. On a refine, leave it out\nto texture with the model that matches the preview; a Smart Topology preview is then\ntextured with Meshy 7.\n\nOn a refine, `ai_model` picks the texture model only, because the mesh comes from the\npreview. It takes `meshy-7`, `latest` (the newest texture model, now Meshy 7),\n`meshy-6` (deprecated, retires on January 28, 2027; send `meshy-7` instead),\n`meshy-6-lite` and `meshy-n1`. `meshy-7.5` and `meshy-7.1` are also\naccepted, and texture with Meshy 7. Meshy ignores `texture_model` on a refine.\n\nA `meshy-t2`, `meshy-t2.5` or triangle `meshy-t3-preview` preview has no Meshy 6 Lite\ntexturing: a refine of one with `meshy-6-lite` textures with Meshy 6, so with\n`enable_pbr: true` it also returns an emission map. A `meshy-6-lite` refine of a Meshy 6,\nMeshy 6 Lite or Meshy 7 preview returns none, and neither does a refine of a Smart\nTopology preview that doesn't set `ai_model`.\n\nA refine of a `meshy-t3-preview` quad preview keeps its quads in OBJ and FBX. Leave\n`ai_model` out or send `meshy-7` or `meshy-n1`. `meshy-6` and `meshy-6-lite` would drop\nthe quads, so they return `400` (`input_task_unsupported`). A refine of a preview\nremeshed to quads keeps its quads in OBJ and FBX with `meshy-7` or `meshy-6-lite`.\n\nA refine also takes `meshy-n1`, which this list leaves out because a one-call or\npreview task with it returns `400`. It makes a 2K base color texture from\n`texture_image_url`, or from the reference image a `meshy-7.5`, `meshy-7.1` or `latest` preview\nstores. Any other preview returns `400` unless you send `texture_image_url`. With `meshy-n1`, `texture_prompt`, `enable_pbr: true`,\n`remove_lighting: true`, `texture_resolution` `4k` or `8k`, a preview remeshed to quads,\nand a preview of more than 7,999,999 triangles return `400`.\n\nA one-call task with `meshy-7` returns `400`: send `meshy-7.1`.",
           "schema": {
             "default": "latest",
             "enum": [
@@ -3328,7 +3329,7 @@
           "name": "target-polycount",
           "field": "target_polycount",
           "in": "body",
-          "description": "For a game asset at a set face count, use a Smart Topology model (`meshy-t2.5` or `meshy-t2`) instead of a remesh of a standard model.\n\nTarget face count. With a remesh: 100 to 300,000, default 30,000. With `meshy-t2.5`:\n100 to 30,000, default 15,000. With `meshy-t2`: 100 to\n15,000, default 4,000. With `meshy-t3-preview` or `meshy-smart-topology-latest`: 100 to 15,000 quads, default 7,500,\nwith `topology: quad`; 100 to 30,000, default 15,000, with `topology: triangle`. A\nvalue out of the model's range returns `400`. One-call and preview tasks only.",
+          "description": "For a game asset at a set face count, use a Smart Topology model (`meshy-smart-topology-latest`, or `meshy-t2.5` for a character to rig) instead of a remesh of a standard model.\n\nTarget face count. With a remesh: 100 to 300,000, default 30,000. With `meshy-t2.5`:\n100 to 30,000, default 15,000. With `meshy-t2`: 100 to\n15,000, default 4,000. With `meshy-t3-preview` or `meshy-smart-topology-latest`: 100 to 15,000 quads, default 7,500,\nwith `topology: quad`; 100 to 30,000, default 15,000, with `topology: triangle`. A\nvalue out of the model's range returns `400`. One-call and preview tasks only.",
           "schema": {
             "maximum": 300000,
             "minimum": 100,
@@ -3351,7 +3352,7 @@
           "name": "texture-model",
           "field": "texture_model",
           "in": "body",
-          "description": "The texture model of a one-call task. Required unless `should_texture` is `false`, and\nignored with `mode` (a refine picks its texture model with `ai_model`). Every `ai_model`\ntakes each value, except `meshy-n1` on a `meshy-t3-preview` quad mesh. `meshy-7` makes\nPBR maps and textures up to 8K. `meshy-n1` makes a 2K base color texture from reference\nimages only: `texture_prompt`, `enable_pbr: true`, `4k` or `8k`, and a quad mesh (a\n`quad` remesh or a `meshy-t3-preview` quad mesh) return `400` with it, and with `meshy-6` or\n`meshy-6-lite` it needs `texture_image_url`. `meshy-6-lite` makes a 2K texture: `4k`\nand `8k` return `400` with it.",
+          "description": "The texture model of a one-call task. Required unless `should_texture` is `false`, and\nignored with `mode` (a refine picks its texture model with `ai_model`). Every `ai_model`\ntakes each value. `meshy-7` makes\nPBR maps and textures up to 8K. `meshy-n1` makes a 2K base color texture from reference\nimages only: `texture_prompt`, `enable_pbr: true`, `4k` or `8k`, and a `quad` remesh\nreturn `400` with it, and it keeps the quads of a `meshy-t3-preview` quad mesh, and with `meshy-6` or\n`meshy-6-lite` it needs `texture_image_url`. `meshy-6-lite` makes a 2K texture: `4k`\nand `8k` return `400` with it.",
           "schema": {
             "enum": [
               "meshy-7",
@@ -3408,7 +3409,7 @@
           "name": "topology",
           "field": "topology",
           "in": "body",
-          "description": "The faces of the remeshed model, or of the `meshy-t3-preview` mesh: `triangle` or\n`quad`. Defaults to `quad` with `meshy-t3-preview` or `meshy-smart-topology-latest`, and\n`triangle` with every other model. A standard model ignores it without a remesh.\n`meshy-t2.5` and `meshy-t2` make triangles only, so `quad` with them returns `400`.\nA quad mesh with `texture_model` `meshy-n1` also returns `400`. One-call and preview\ntasks only.",
+          "description": "The faces of the remeshed model, or of the `meshy-t3-preview` mesh: `triangle` or\n`quad`. Defaults to `quad` with `meshy-t3-preview` or `meshy-smart-topology-latest`, and\n`triangle` with every other model. A standard model ignores it without a remesh.\n`meshy-t2.5` and `meshy-t2` make triangles only, so `quad` with them returns `400`.\nA `quad` remesh with `texture_model` `meshy-n1` also returns `400`. One-call and preview\ntasks only.",
           "schema": {
             "enum": [
               "triangle",
@@ -3452,13 +3453,14 @@
           "field": "ai_model",
           "in": "body",
           "required": true,
-          "description": "The image model. `nano-banana-2-1` costs 4 credits per request. `nano-banana-pro` needs a Pro plan or higher (`402` otherwise). `gpt-image-2` is OpenAI GPT Image 2; `gpt-image-2-5-flare` and `gpt-image-2-5-sunburst` are OpenAI GPT Image 2.5; `gpt-image-2-6-flare` and `gpt-image-2-6-sunburst` are OpenAI GPT Image 2.6. Names are case-sensitive; any other value returns `400`.",
+          "description": "The image model. `nano-banana-2-1` and `nano-banana-3` cost 4 credits per request. `nano-banana-pro` needs a Pro plan or higher (`402` otherwise). `gpt-image-2` is OpenAI GPT Image 2; `gpt-image-2-5-flare` and `gpt-image-2-5-sunburst` are OpenAI GPT Image 2.5; `gpt-image-2-6-flare` and `gpt-image-2-6-sunburst` are OpenAI GPT Image 2.6. Names are case-sensitive; any other value returns `400`.",
           "schema": {
             "enum": [
               "nano-banana",
               "nano-banana-2",
               "nano-banana-2-lite",
               "nano-banana-2-1",
+              "nano-banana-3",
               "nano-banana-pro",
               "gpt-image-2",
               "gpt-image-2-5-flare",
