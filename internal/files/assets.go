@@ -42,6 +42,10 @@ type Asset struct {
 	// the textures the MTL names.
 	Needs []string `json:"needs"`
 	URL   string   `json:"-"`
+	// gated marks a file whose link the task object came without and the
+	// API's download operation hands out (Request.Link); its URL is empty
+	// until that link is asked for.
+	gated bool
 }
 
 // Skip is an asset a download left on the server, and why.
