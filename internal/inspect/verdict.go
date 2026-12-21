@@ -5,6 +5,8 @@
 // model that was never measured never passes. Only a finite, non-negative
 // integer that the task actually carries is a known count; everything else
 // is unknown, which the command turns into exit 13 rather than a pass.
+// The limit counts triangles, and a count that may be of quads passes only
+// when twice it is still within the limit.
 // Strings are never parsed into numbers: a "1234" the server never meant as
 // a count must not become one here.
 //
@@ -36,8 +38,8 @@ const (
 
 // Verdict is the gate's answer. The field order is the envelope's.
 type Verdict struct {
-	// FaceCount is the measured value when known, nil for unknown (never a
-	// substituted 0).
+	// FaceCount is the count read or measured, nil when there is none
+	// (never a substituted 0).
 	FaceCount *float64 `json:"face_count"`
 	Limit     int64    `json:"limit"`
 	// Comparison is always "lte": the count passes when <= Limit.
@@ -45,7 +47,18 @@ type Verdict struct {
 	Verdict    string `json:"verdict"`
 	// Reason says why the verdict is fail or unknown; nil for pass.
 	Reason *string `json:"reason"`
+	// FaceCountUnit is what an output.face_count counts: UnitTriangles, or
+	// UnitQuadsOrTriangles when the task does not say its mesh is made of
+	// triangles. It is left out for every other source, whose count is
+	// triangles (--model) or was never labelled (a top-level face_count).
+	FaceCountUnit string `json:"face_count_unit,omitempty"`
 }
+
+// The units of an output.face_count.
+const (
+	UnitTriangles        = "triangles"
+	UnitQuadsOrTriangles = "quads_or_triangles"
+)
 
 // Value is a JSON value as a task carries it, with Present false when the
 // key is absent (JavaScript's undefined, which differs from null).
@@ -134,17 +147,66 @@ func Status(task map[string]any) *string {
 	return nil
 }
 
-// JudgeTask judges a task's top-level face_count against limit; nothing is
-// derived from other fields. A task that has not finished and carries no
-// count is unknown because it is still running, and the reason says so
-// rather than implying the count will never come.
+// JudgeTask judges a task's face count against limit. A top-level
+// face_count (saved tasks and fixtures written before API v2) is judged as
+// it is. A task without one is judged by output.face_count, where API v2
+// reports the delivered model's count (judgeOutputCount). Nothing is derived
+// from other fields. A task that has not finished and carries no count is
+// unknown because it is still running, and the reason says so rather than
+// implying the count will never come.
 func JudgeTask(task map[string]any, limit int64) Verdict {
 	v, present := task["face_count"]
+	if !present {
+		if out, ok := task["output"].(map[string]any); ok {
+			if ov, ok := out["face_count"]; ok {
+				v, present = ov, true
+				if ov != nil {
+					return judgeOutputCount(ov, trianglesOnly(task), limit)
+				}
+			}
+		}
+	}
 	verdict := JudgeCount(Value{Present: present, V: v}, limit)
 	status := Status(task)
 	if verdict.Verdict == Unknown && (!present || v == nil) && status != nil && !terminal[*status] {
 		reason := "task is " + *status + "; no face count yet"
 		verdict.Reason = &reason
+	}
+	return verdict
+}
+
+// trianglesOnly says whether the task's request asked for a triangle mesh.
+// API v2 counts quads in the face_count of a quad mesh, and the task's
+// output does not say which it delivered; only the request echo
+// (input.topology) can. The echo leaves out defaults, and the default
+// depends on the model, so a request that does not name "triangle" is not
+// taken as one.
+func trianglesOnly(task map[string]any) bool {
+	in, _ := task["input"].(map[string]any)
+	topology, _ := in["topology"].(string)
+	return topology == "triangle"
+}
+
+// judgeOutputCount judges an output.face_count. The limit is a number of
+// triangles, as --model counts them. A count of triangles is judged as it
+// is. A count that may be of quads is n faces of one or two triangles each,
+// so between n and 2n triangles: more than limit fails, 2n within limit
+// passes, and anything between is unknown.
+func judgeOutputCount(raw any, triangles bool, limit int64) Verdict {
+	verdict := JudgeCount(Value{Present: true, V: raw}, limit)
+	if verdict.FaceCount == nil {
+		return verdict
+	}
+	if triangles {
+		verdict.FaceCountUnit = UnitTriangles
+		return verdict
+	}
+	verdict.FaceCountUnit = UnitQuadsOrTriangles
+	n := *verdict.FaceCount
+	if verdict.Verdict == Pass && 2*n > float64(limit) {
+		reason := "face_count " + js.FormatNumber(n) + " may count quads (the task does not say its mesh is triangles): " +
+			js.FormatNumber(n) + " to " + js.FormatNumber(2*n) + " triangles against the limit " + strconv.FormatInt(limit, 10)
+		verdict.Verdict, verdict.Reason = Unknown, &reason
 	}
 	return verdict
 }

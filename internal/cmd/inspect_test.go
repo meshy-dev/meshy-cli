@@ -183,13 +183,38 @@ func TestInspectFacesTaskID(t *testing.T) {
 		t.Errorf("a file was written outside the workspace: %v", err)
 	}
 
-	// The API does not report face_count: unknown, with a hint to measure.
+	// A task without a count: unknown, with a hint to measure.
 	task = `{"id":"` + fileTaskID + `","status":"SUCCEEDED"}`
 	r = runEnv(t, env, "inspect", "faces", "--task-id", fileTaskID, "--max-faces", "40000", "--format", "json")
 	e = decodeEnvelope(t, r.stdout)
 	if r.code != 13 || field(e, "error.code") != "check_unknown" || field(e, "result.reason") != "face_count missing" ||
 		!strings.Contains(field(e, "error.hint").(string), "meshy inspect faces --model <file.glb> --max-faces 40000") {
 		t.Errorf("unknown: exit %d\n%s", r.code, r.stdout)
+	}
+
+	// API v2 reports the count under output. A triangle mesh is judged as it
+	// is, and the result says what the count counts.
+	task = `{"id":"` + fileTaskID + `","status":"SUCCEEDED","input":{"topology":"triangle"},"output":{"face_count":7999}}`
+	r = runEnv(t, env, "inspect", "faces", "--task-id", fileTaskID, "--max-faces", "8000", "--format", "json")
+	e = decodeEnvelope(t, r.stdout)
+	if r.code != 0 || field(e, "result.verdict") != "pass" || field(e, "result.face_count") != 7999.0 ||
+		field(e, "result.face_count_unit") != "triangles" {
+		t.Errorf("output count: exit %d\n%s", r.code, r.stdout)
+	}
+
+	// A count that may be of quads, within the limit only as quads: unknown,
+	// with the count kept and a hint to count the triangles.
+	task = `{"id":"` + fileTaskID + `","status":"SUCCEEDED","output":{"face_count":7999}}`
+	r = runEnv(t, env, "inspect", "faces", "--task-id", fileTaskID, "--max-faces", "8000", "--format", "json")
+	e = decodeEnvelope(t, r.stdout)
+	if r.code != 13 || field(e, "result.verdict") != "unknown" || field(e, "result.face_count") != 7999.0 ||
+		field(e, "result.face_count_unit") != "quads_or_triangles" ||
+		!strings.HasPrefix(field(e, "error.hint").(string), "the task's face_count may count quads; ") {
+		t.Errorf("quads: exit %d\n%s", r.code, r.stdout)
+	}
+	r = runEnv(t, env, "inspect", "faces", "--task-id", fileTaskID, "--max-faces", "16000", "--format", "json")
+	if e := decodeEnvelope(t, r.stdout); r.code != 0 || field(e, "result.verdict") != "pass" {
+		t.Errorf("quads within the limit: exit %d\n%s", r.code, r.stdout)
 	}
 
 	for _, body := range []string{`not json`, `[1,2]`} {
