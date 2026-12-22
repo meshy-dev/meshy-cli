@@ -2732,8 +2732,16 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   app's login, in the host app. To an API key it has no recovery: until the
   site answers API keys at userinfo it refuses every one, valid or not, so
   the message says either may be the cause and the hint checks the key
-  with the free `balance get`. Other statuses take their codes as API
-  responses do.
+  with the free `balance get`. A 403 is `server` (exit 1), as from the API
+  (D-102), with a hint for the two refusals of an API key the site names:
+  a key restricted to some permissions (`scope_not_granted`), which the site
+  honors on the v2 API alone, is told that whoami takes a key with full
+  access; a key sent from an address outside its IP allowlist
+  (`ip_not_authorized`), that the address is not on that list. Without the
+  hint either reads as a broken site. Another 403 has no hint, and
+  `error.details.oauth_error` carries the site's code in every case. Other
+  statuses take their codes as API responses do: 404 `not_found`, 429
+  `rate_limit` and a 5xx `server`.
 - Not in `auth status`: it reads only, with no network call (D-088), and a
   host app runs it with `--show-token` whenever its login may have changed;
   a request there would add a delay and new failures to every such read.
@@ -2747,6 +2755,11 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   raw-request command a second, unchecked way there.
 - Reviewer check: the tests cover a login with every claim, refreshed first;
   an API key with `sub` and `plan` alone, from the endpoint the metadata
-  names and from the usual path without metadata; no plan in JSON and in
-  `pretty`; a 401 to a login and to an API key; a 401 sent again with a
-  token refreshed meanwhile; the timeout; and the China site.
+  names and from the usual path without metadata; a key from
+  `--api-key-file`; no plan in JSON and in `pretty`; a 401 to a login, to a
+  host app's login and to an API key; a 403 to a restricted key, to an
+  address outside the allowlist and another 403; a 404, a 429 and a 503; a
+  redirect, not followed; a metadata request with no answer, which stops
+  the run; a 401 sent again with a token refreshed meanwhile; the timeout;
+  the China site; and that no key or token is printed, in JSON, in
+  `pretty` or with `--debug`.

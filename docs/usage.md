@@ -70,7 +70,9 @@ with no network call, and its `account` is what the site said at login.
 the credential a command would use (refreshing a login that is due): the
 account id (`sub`), a login's `name` and `email`, and the account's `plan` once
 the site reports it. An API key gets the account id and plan alone. A line the
-site does not send is left out (`null` in JSON). It spends no credits.
+site does not send is left out (`null` in JSON). It spends no credits. A key
+restricted to some permissions, or used from an address outside its IP
+allowlist, is refused (exit 1) with a hint saying which.
 
 **Profiles:** `auth login --profile work` stores a second login and makes it
 the active one; `--profile <name>` picks one for a single command;
