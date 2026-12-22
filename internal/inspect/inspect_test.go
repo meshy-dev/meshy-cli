@@ -186,10 +186,10 @@ func TestDownloadRemeshSuggestion(t *testing.T) {
 		limit int64
 		steps string
 	}{
-		{"0193ab-cd", 5000, "meshy download 0193ab-cd -o model.glb; then: meshy remesh create --model-url model.glb --target-polycount 5000"},
-		{"0193ab-cd", 400000, "meshy download 0193ab-cd -o model.glb; then: meshy remesh create --model-url model.glb --target-polycount 300000"},
-		{"a;rm", 50, "meshy download <task-id> -o model.glb; then: meshy remesh create --model-url model.glb --target-polycount 100"},
-		{"", 5000, "meshy download <task-id> -o model.glb; then: meshy remesh create --model-url model.glb --target-polycount 5000"},
+		{"0193ab-cd", 5000, "meshy download 0193ab-cd -o model.glb (for a task without a GLB, make one instead, also billable: meshy convert create --input-task-id 0193ab-cd --target-formats glb --wait -o model.glb); then: meshy remesh create --model-url model.glb --target-polycount 5000"},
+		{"0193ab-cd", 400000, "meshy download 0193ab-cd -o model.glb (for a task without a GLB, make one instead, also billable: meshy convert create --input-task-id 0193ab-cd --target-formats glb --wait -o model.glb); then: meshy remesh create --model-url model.glb --target-polycount 300000"},
+		{"a;rm", 50, "meshy download <task-id> -o model.glb (for a task without a GLB, make one instead, also billable: meshy convert create --input-task-id <task-id> --target-formats glb --wait -o model.glb); then: meshy remesh create --model-url model.glb --target-polycount 100"},
+		{"", 5000, "meshy download <task-id> -o model.glb (for a task without a GLB, make one instead, also billable: meshy convert create --input-task-id <task-id> --target-formats glb --wait -o model.glb); then: meshy remesh create --model-url model.glb --target-polycount 5000"},
 	} {
 		s := DownloadRemeshSuggestion(c.task, c.limit)
 		if s.Executed || s.Command != nil || !strings.HasSuffix(s.Description, ": "+c.steps) {

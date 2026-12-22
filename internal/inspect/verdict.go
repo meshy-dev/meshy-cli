@@ -263,8 +263,9 @@ func remeshTarget(limit int64) string {
 // DownloadRemeshSuggestion describes the remesh for a task judged by its
 // output.face_count: download the model, then remesh the file. Remesh
 // refuses some of these tasks by id (Meshy T3 Preview's, refines of its
-// previews among them), and a task does not always say which it is; it
-// takes the file of any of them.
+// previews among them), and a task does not always say which it is. A
+// local file has to be a GLB, which a task makes only when its formats
+// include it; convert makes one from the task.
 func DownloadRemeshSuggestion(taskID string, limit int64) Suggestion {
 	target := remeshTarget(limit)
 	if !safeToken(taskID) {
@@ -273,7 +274,8 @@ func DownloadRemeshSuggestion(taskID string, limit int64) Suggestion {
 	return Suggestion{
 		Description: "Reduce the polycount with a remesh task targeting " + target +
 			" faces (billable; not executed by inspect — run it yourself). Download the model first, since remesh does not take every task by id: " +
-			"meshy download " + taskID + " -o model.glb; then: meshy remesh create --model-url model.glb --target-polycount " + target,
+			"meshy download " + taskID + " -o model.glb (for a task without a GLB, make one instead, also billable: meshy convert create --input-task-id " +
+			taskID + " --target-formats glb --wait -o model.glb); then: meshy remesh create --model-url model.glb --target-polycount " + target,
 	}
 }
 

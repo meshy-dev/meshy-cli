@@ -221,9 +221,11 @@ func TestInspectFacesTaskID(t *testing.T) {
 	// Preview's), so the suggestion goes through the downloaded file.
 	r = runEnv(t, env, "inspect", "faces", "--task-id", fileTaskID, "--max-faces", "5000", "--format", "json")
 	e = decodeEnvelope(t, r.stdout)
-	if r.code != 12 || field(e, "result.verdict") != "fail" || field(e, "result.suggestion.command") != nil ||
+	if r.code != 12 || field(e, "result.verdict") != "fail" ||
+		!strings.Contains(compact(t, r.stdout), `"command":null,"executed":false`) || // null, not left out
+		!strings.Contains(field(e, "result.suggestion.description").(string), "meshy download "+fileTaskID+" -o model.glb") ||
 		!strings.HasSuffix(field(e, "result.suggestion.description").(string),
-			"meshy download "+fileTaskID+" -o model.glb; then: meshy remesh create --model-url model.glb --target-polycount 5000") {
+			"; then: meshy remesh create --model-url model.glb --target-polycount 5000") {
 		t.Errorf("output count over the limit: exit %d\n%s", r.code, r.stdout)
 	}
 
