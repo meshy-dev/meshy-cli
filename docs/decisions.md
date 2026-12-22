@@ -2699,5 +2699,5 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   their results stay as 0.8.8 printed them. An `unknown` of this kind keeps
   the count in `face_count`.
 - Reviewer check: the tests cover each source of the count, both units, each
-  type whose topology counts, a refine that names triangles, the three bounds, and that a missing or malformed `output.face_count` stays
-  unknown.
+  type whose topology counts, a refine that names triangles, the three
+  bounds, and that a missing or malformed `output.face_count` stays unknown.
