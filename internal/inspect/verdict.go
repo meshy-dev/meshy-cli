@@ -1,5 +1,6 @@
 // Package inspect is the face-count gate behind meshy inspect faces, ported
-// from meshy-cli 0.8.8 so the same input gives the same verdict.
+// from meshy-cli 0.8.8: a local model and a task's top-level face_count get
+// the verdict 0.8.8 gives them. 0.8.8 did not read output.face_count.
 //
 // Nothing here fabricates a number: a missing face_count is never 0, and a
 // model that was never measured never passes. Only a finite, non-negative
@@ -10,8 +11,8 @@
 // Strings are never parsed into numbers: a "1234" the server never meant as
 // a count must not become one here.
 //
-// The gate answers exactly one question, whether face_count <= the caller's
-// limit. It knows nothing about rigging eligibility (mesh shape, textures,
+// The gate answers exactly one question, whether the model is within the
+// caller's limit of triangles. It knows nothing about rigging eligibility (mesh shape, textures,
 // proportions), so nothing in this package says "rig-ready". When it fails
 // it can describe a remesh that would help; it never runs one.
 //
@@ -42,7 +43,8 @@ type Verdict struct {
 	// (never a substituted 0).
 	FaceCount *float64 `json:"face_count"`
 	Limit     int64    `json:"limit"`
-	// Comparison is always "lte": the count passes when <= Limit.
+	// Comparison is always "lte": the model passes when its triangles are
+	// <= Limit (see FaceCountUnit for a count that may be of quads).
 	Comparison string `json:"comparison"`
 	Verdict    string `json:"verdict"`
 	// Reason says why the verdict is fail or unknown; nil for pass.
