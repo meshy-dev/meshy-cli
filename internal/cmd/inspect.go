@@ -92,8 +92,11 @@ func newInspectFacesCommand() *cobra.Command {
 		Use:   "faces",
 		Short: "Face-count gate: pass, fail or unknown against --max-faces",
 		Long: "Face-count gate: pass (exit 0) | fail (exit 12) | unknown (exit 13). Answers only whether the face\n" +
-			"count <= --max-faces; a missing or malformed count is unknown, never 0. The API does not report\n" +
-			"face_count, so measure a downloaded model with --model. Never downloads a model or submits a remesh.\n\n" +
+			"count <= --max-faces; a missing or malformed count is unknown, never 0. --max-faces counts triangles.\n" +
+			"A task's count is its output.face_count, which counts quads on a quad mesh. Unless the task's own\n" +
+			"request made a triangle mesh, that count passes only when twice it is within the limit, and is\n" +
+			"unknown between the two; then measure the downloaded model with --model. Never downloads a model or\n" +
+			"submits a remesh.\n\n" +
 			"Choose one source: --model <file> (a local .glb or .gltf; no network, no credential), --task-json\n" +
 			"<file> (a saved task, download meta.json or CLI envelope; no network, no credential), or --task-id\n" +
 			"<id> (read once from the API).",
@@ -172,13 +175,22 @@ func newInspectFacesCommand() *cobra.Command {
 			return nil, nil, &output.Error{
 				Code:    output.CodeCheckUnknown,
 				Message: "face count unknown: " + *r.Reason,
-				Hint:    "the API does not report face_count; download the model and measure it: meshy inspect faces --model <file.glb> --max-faces " + strconv.FormatInt(limit, 10),
+				Hint:    unknownHint(r.Verdict) + "download the model and count its triangles: meshy inspect faces --model <file.glb> --max-faces " + strconv.FormatInt(limit, 10),
 				Result:  r,
 			}
 		}
 		return r, nil, nil
 	})
 	return cmd
+}
+
+// unknownHint says why measuring the model would answer what the task's
+// count did not.
+func unknownHint(v inspect.Verdict) string {
+	if v.FaceCountUnit == inspect.UnitQuadsOrTriangles {
+		return "the task's face_count may count quads; "
+	}
+	return "the task carries no usable face count; "
 }
 
 // judgeTask fills r from a task: its verdict, id and status. fallbackID is

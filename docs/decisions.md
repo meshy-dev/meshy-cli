@@ -84,6 +84,8 @@ D-097 and D-098 are the entries below.
 
 ## D-009 `face_count` is unknown unless the server sends it
 
+*Partly superseded by D-115: API v2 sends the count as `output.face_count`. A missing count is still never 0.*
+
 - The API's task responses do not include `face_count`. `inspect faces --resource … --task-id …` therefore usually yields
   `verdict: unknown`, exit 13. The legacy `check-faces` defaulted a missing value to 0
   and printed a passing line for a model it never measured; that is not reproduced.
@@ -1315,6 +1317,8 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   `endpoint-contracts.json` mirror are deleted.
 
 ## D-083 Image generators texture by default; `inspect faces` measures a local model
+
+*Partly superseded by D-115: the public task response has `output.face_count`, and the task sources judge it.*
 
 - meshyd defaults `should_texture` to true on image-to-3d and multi-image-to-3d
   (v1 and v2). The CLI's draft-first `should_texture: false` default was a
@@ -2662,3 +2666,38 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 - Reviewer check: the tests name what is asked for each request shape, that
   nothing is written when a link is refused, that an API key never asks, and
   that a path in the way is refused before a link is asked for.
+
+## D-115 `inspect faces` judges a task by `output.face_count`
+
+- API v2 task responses report the delivered model's count as
+  `output.face_count` (text-to-3d, image-to-3d, multi-image-to-3d). The task
+  sources (`--task-id`, `--task-json`) read only a top-level `face_count`,
+  which these responses never carry, so they answered `unknown` (exit 13)
+  for every such task. A top-level count, as saved tasks and fixtures carry,
+  is still read first and judged as before; a task without one is judged by
+  `output.face_count`. `output.low_poly.face_count` belongs to the low-poly
+  model and is not read. A missing, null or malformed count is unknown,
+  never 0 (D-009).
+- The count is of quads on a quad mesh and of triangles on a triangle mesh.
+  `--max-faces` is a number of triangles, as `--model` counts them and as
+  the rigging limit is set. The output does not say which mesh it is. The
+  request echo (`input`) does when it names `topology`, but it leaves out
+  defaults, and the default depends on the model, so only an echoed
+  `"topology": "triangle"` makes the count triangles, and only on the types
+  whose own request shapes the mesh: text-to-3d, its preview, image-to-3d
+  and multi-image-to-3d. A refine keeps its preview's mesh, whatever
+  topology its request names, and its preview is not looked up.
+- Any other count is n faces of one or two triangles each, so between n and
+  2n triangles. n over the limit fails, 2n within it passes, and anything
+  between is `unknown` with a hint to count the downloaded model's
+  triangles with `--model`. Two other ways were not chosen: judging n as
+  triangles would pass a quad mesh up to twice the limit, and answering
+  `unknown` for every count that may be of quads would turn the clear cases
+  away too.
+- A result judged from `output.face_count` carries `face_count_unit`:
+  `triangles` or `quads_or_triangles`. The other sources leave it out, so
+  their results stay as 0.8.8 printed them. An `unknown` of this kind keeps
+  the count in `face_count`.
+- Reviewer check: the tests cover each source of the count, both units, each
+  type whose topology counts, a refine that names triangles, the three
+  bounds, and that a missing or malformed `output.face_count` stays unknown.

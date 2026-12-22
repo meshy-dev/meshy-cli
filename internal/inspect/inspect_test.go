@@ -111,6 +111,62 @@ func TestJudgeTaskStillRunning(t *testing.T) {
 	}
 }
 
+func TestJudgeTaskOutputCount(t *testing.T) {
+	const tri = `"type":"image-to-3d","input":{"topology":"triangle"},`
+	cases := []struct {
+		task    string
+		verdict string
+		reason  string
+		count   string
+		unit    string
+	}{
+		// API v2 reports the count under output; a triangle mesh is judged as it is.
+		{`{"status":"SUCCEEDED",` + tri + `"output":{"face_count":100}}`, Pass, "", "100", UnitTriangles},
+		{`{"status":"SUCCEEDED",` + tri + `"output":{"face_count":101}}`, Fail, "face_count 101 exceeds the limit 100 by 1", "101", UnitTriangles},
+		{`{"status":"SUCCEEDED","type":"multi-image-to-3d","input":{"topology":"triangle"},"output":{"face_count":100}}`, Pass, "", "100", UnitTriangles},
+		{`{"status":"SUCCEEDED","type":"text-to-3d","input":{"topology":"triangle"},"output":{"face_count":100}}`, Pass, "", "100", UnitTriangles},
+		{`{"status":"SUCCEEDED","type":"text-to-3d-preview","input":{"topology":"triangle"},"output":{"face_count":100}}`, Pass, "", "100", UnitTriangles},
+		// A refine keeps its preview's mesh, which may be quads whatever its
+		// own request says; a task that does not say its type is no surer.
+		{`{"status":"SUCCEEDED","type":"text-to-3d-refine","input":{"mode":"refine","topology":"triangle"},"output":{"face_count":100}}`, Unknown,
+			"face_count 100 may count quads (the task does not say its mesh is triangles): 100 to 200 triangles against the limit 100", "100", UnitQuadsOrTriangles},
+		{`{"status":"SUCCEEDED","input":{"topology":"triangle"},"output":{"face_count":100}}`, Unknown,
+			"face_count 100 may count quads (the task does not say its mesh is triangles): 100 to 200 triangles against the limit 100", "100", UnitQuadsOrTriangles},
+		// Without "triangle" in the request the count may be of quads: n to 2n triangles.
+		{`{"status":"SUCCEEDED","output":{"face_count":50}}`, Pass, "", "50", UnitQuadsOrTriangles},
+		{`{"status":"SUCCEEDED","input":{"topology":"quad"},"output":{"face_count":50}}`, Pass, "", "50", UnitQuadsOrTriangles},
+		{`{"status":"SUCCEEDED","input":{"topology":"quad"},"output":{"face_count":51}}`, Unknown,
+			"face_count 51 may count quads (the task does not say its mesh is triangles): 51 to 102 triangles against the limit 100", "51", UnitQuadsOrTriangles},
+		{`{"status":"SUCCEEDED","input":null,"output":{"face_count":100}}`, Unknown,
+			"face_count 100 may count quads (the task does not say its mesh is triangles): 100 to 200 triangles against the limit 100", "100", UnitQuadsOrTriangles},
+		{`{"status":"SUCCEEDED","type":"image-to-3d","input":{"topology":"TRIANGLE"},"output":{"face_count":101}}`, Fail, "face_count 101 exceeds the limit 100 by 1", "101", UnitQuadsOrTriangles},
+		// A missing or malformed count is still unknown, never 0, with no unit.
+		{`{"status":"SUCCEEDED","output":{}}`, Unknown, "face_count missing", "null", ""},
+		{`{"status":"SUCCEEDED","output":null}`, Unknown, "face_count missing", "null", ""},
+		{`{"status":"SUCCEEDED","output":{"face_count":null}}`, Unknown, "face_count is null", "null", ""},
+		{`{"status":"SUCCEEDED",` + tri + `"output":{"face_count":"100"}}`, Unknown, `face_count is a string, not a number ("100" is not parsed)`, "null", ""},
+		{`{"status":"IN_PROGRESS","output":null}`, Unknown, "task is IN_PROGRESS; no face count yet", "null", ""},
+		{`{"status":"IN_PROGRESS","output":{"face_count":null}}`, Unknown, "task is IN_PROGRESS; no face count yet", "null", ""},
+		// The low-poly model's count is not the model's.
+		{`{"status":"SUCCEEDED","output":{"low_poly":{"face_count":10}}}`, Unknown, "face_count missing", "null", ""},
+		// A top-level count is judged as before, ahead of output.
+		{`{"status":"SUCCEEDED","face_count":100,"output":{"face_count":101}}`, Pass, "", "100", ""},
+		{`{"status":"SUCCEEDED","face_count":null,"output":{"face_count":1}}`, Unknown, "face_count is null", "null", ""},
+	}
+	for _, c := range cases {
+		got := JudgeTask(decode(t, c.task).(map[string]any), 100)
+		reason := ""
+		if got.Reason != nil {
+			reason = *got.Reason
+		}
+		count, _ := json.Marshal(got.FaceCount)
+		if got.Verdict != c.verdict || reason != c.reason || string(count) != c.count || got.FaceCountUnit != c.unit {
+			t.Errorf("%s:\ngot  %s %q count %s unit %q\nwant %s %q count %s unit %q",
+				c.task, got.Verdict, reason, count, got.FaceCountUnit, c.verdict, c.reason, c.count, c.unit)
+		}
+	}
+}
+
 func TestParseMaxFaces(t *testing.T) {
 	for raw, want := range map[string]int64{"1": 1, "300000": 300000, " 40000 ": 40000, "\uFEFF7\n": 7, "007": 7, "9007199254740991": MaxSafeInteger} {
 		if got, ok := ParseMaxFaces(raw); !ok || got != want {
