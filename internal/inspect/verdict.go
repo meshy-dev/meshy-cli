@@ -12,9 +12,10 @@
 // a count must not become one here.
 //
 // The gate answers exactly one question, whether the model is within the
-// caller's limit of triangles. It knows nothing about rigging eligibility (mesh shape, textures,
-// proportions), so nothing in this package says "rig-ready". When it fails
-// it can describe a remesh that would help; it never runs one.
+// caller's limit of triangles. It knows nothing about rigging eligibility
+// (mesh shape, textures, proportions), so nothing in this package says
+// "rig-ready". When it fails it can describe a remesh that would help; it
+// never runs one.
 //
 // Values come from JSON decoded with json.Decoder.UseNumber, and are judged
 // as JavaScript would judge them after JSON.parse: a json.Number is a
