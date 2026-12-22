@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"math"
 	"strconv"
+	"strings"
 	"unicode/utf16"
 
 	"github.com/meshy-dev/meshy-cli/internal/js"
@@ -266,16 +267,19 @@ func remeshTarget(limit int64) string {
 // previews among them), and a task does not always say which it is. A
 // local file has to be a GLB or a glTF; a task offers its GLB only when its
 // formats include it, and convert makes one from the task when they do not.
+// The file is named after the task: under one name for all, a second task's
+// download would be refused and the remesh would take the first one's model.
 func DownloadRemeshSuggestion(taskID string, limit int64) Suggestion {
 	target := remeshTarget(limit)
-	if !safeToken(taskID) {
+	if !safeToken(taskID) || strings.ContainsAny(taskID, "/:") { // it names a file too
 		taskID = "<task-id>"
 	}
+	file := taskID + ".glb"
 	return Suggestion{
 		Description: "Reduce the polycount with a remesh task targeting " + target +
 			" faces (billable; not executed by inspect — run it yourself). Download the model first, since remesh does not take every task by id: " +
-			"meshy download " + taskID + " -o model.glb (for a task without a GLB, make one instead, also billable: meshy convert create --input-task-id " +
-			taskID + " --target-formats glb --wait -o model.glb); then: meshy remesh create --model-url model.glb --target-polycount " + target,
+			"meshy download " + taskID + " -o " + file + " (for a task without a GLB, make one instead, also billable: meshy convert create --input-task-id " +
+			taskID + " --target-formats glb --wait -o " + file + "); then: meshy remesh create --model-url " + file + " --target-polycount " + target,
 	}
 }
 

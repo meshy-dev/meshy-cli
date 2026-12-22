@@ -2702,10 +2702,12 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   file (`--model-url`), not to remesh the task by id: remesh answers a Meshy
   T3 Preview task with 400 `input_task_unsupported`, and the task does not
   always say it is one (the model may be a default the echo leaves out, or
-  its preview's). A local file has to be a GLB or a glTF, so for a task whose
-  formats left the GLB out the suggestion names `convert create`, which takes
-  the task by id, in place of the download. That takes two commands, so the
-  suggestion's `command` is null and its `description` names them. The
+  its preview's). A local file has to be a GLB or a glTF, so for a task
+  whose formats left the GLB out the suggestion names `convert create`,
+  which takes the task by id, in place of the download. That takes two
+  commands, so the suggestion's `command` is null and its `description`
+  names them. The file is named after the task, so that following it for
+  several tasks in one directory does not remesh another task's model. The
   suggestions for `--model` and for a top-level count are unchanged.
 - Reviewer check: the tests cover each source of the count, both units, each
   type whose topology counts, a refine that names triangles, the three
