@@ -264,8 +264,8 @@ func remeshTarget(limit int64) string {
 // output.face_count: download the model, then remesh the file. Remesh
 // refuses some of these tasks by id (Meshy T3 Preview's, refines of its
 // previews among them), and a task does not always say which it is. A
-// local file has to be a GLB, which a task makes only when its formats
-// include it; convert makes one from the task.
+// local file has to be a GLB or a glTF; a task offers its GLB only when its
+// formats include it, and convert makes one from the task when they do not.
 func DownloadRemeshSuggestion(taskID string, limit int64) Suggestion {
 	target := remeshTarget(limit)
 	if !safeToken(taskID) {
