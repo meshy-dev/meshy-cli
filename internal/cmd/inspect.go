@@ -214,6 +214,10 @@ func suggestionFor(r *facesResult, isModel bool, modelPath string, limit int64) 
 	if r.TaskID != nil {
 		id = *r.TaskID
 	}
+	if r.FaceCountUnit != "" { // judged by output.face_count
+		s := inspect.DownloadRemeshSuggestion(id, limit)
+		return &s
+	}
 	s := inspect.RemeshSuggestion(modelPath, isModel, id, limit)
 	return &s
 }

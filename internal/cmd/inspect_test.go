@@ -217,6 +217,18 @@ func TestInspectFacesTaskID(t *testing.T) {
 		t.Errorf("quads within the limit: exit %d\n%s", r.code, r.stdout)
 	}
 
+	// Over the limit: remesh refuses some of these tasks by id (Meshy T3
+	// Preview's), so the suggestion goes through the downloaded file.
+	r = runEnv(t, env, "inspect", "faces", "--task-id", fileTaskID, "--max-faces", "5000", "--format", "json")
+	e = decodeEnvelope(t, r.stdout)
+	if r.code != 12 || field(e, "result.verdict") != "fail" ||
+		!strings.Contains(compact(t, r.stdout), `"command":null,"executed":false`) || // null, not left out
+		!strings.Contains(field(e, "result.suggestion.description").(string), "meshy download "+fileTaskID+" -o "+fileTaskID+".glb") ||
+		!strings.HasSuffix(field(e, "result.suggestion.description").(string),
+			"; then: meshy remesh create --model-url "+fileTaskID+".glb --target-polycount 5000") {
+		t.Errorf("output count over the limit: exit %d\n%s", r.code, r.stdout)
+	}
+
 	for _, body := range []string{`not json`, `[1,2]`} {
 		task = body
 		r = runEnv(t, env, "inspect", "faces", "--task-id", fileTaskID, "--max-faces", "40000", "--format", "json")
