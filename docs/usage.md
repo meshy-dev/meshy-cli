@@ -382,6 +382,15 @@ meshy slicer open --slicer orca-slicer --file ./model.stl
 meshy operations list                                # the local journal of creates
 ```
 
+`inspect faces` also judges a task, by its `output.face_count`: `--task-id`
+reads it from the API (a credential and one request), `--task-json` from a
+saved file. `--max-faces` counts triangles, and a quad mesh's count is of
+quads, each two triangles. The result's `face_count_unit` is `triangles` when
+the request named `"topology": "triangle"`, and `quads_or_triangles`
+otherwise; then the count passes only when twice it is within the limit, and
+is unknown when only the count itself is. Measure the downloaded GLB with
+`--model` for an exact answer.
+
 `inspect model` reads `.glb`, `.gltf`, `.obj` and `.stl` (not FBX) and
 reports the numbers a delivery is checked against: the bounding box in
 metres with +Y up for glTF (OBJ and STL define no unit or up axis), the

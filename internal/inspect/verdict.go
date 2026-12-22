@@ -150,10 +150,10 @@ func Status(task map[string]any) *string {
 // JudgeTask judges a task's face count against limit. A top-level
 // face_count (saved tasks and fixtures written before API v2) is judged as
 // it is. A task without one is judged by output.face_count, where API v2
-// reports the delivered model's count (judgeOutputCount). Nothing is derived
-// from other fields. A task that has not finished and carries no count is
-// unknown because it is still running, and the reason says so rather than
-// implying the count will never come.
+// reports the delivered model's count (judgeOutputCount); the request echo
+// only says what that count counts. A task that has not finished and carries
+// no count is unknown because it is still running, and the reason says so
+// rather than implying the count will never come.
 func JudgeTask(task map[string]any, limit int64) Verdict {
 	v, present := task["face_count"]
 	if !present {
