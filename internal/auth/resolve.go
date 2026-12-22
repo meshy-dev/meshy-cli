@@ -115,6 +115,9 @@ type Resolver struct {
 	// nil is a client that follows no redirect and goes through the proxy
 	// Getenv names.
 	HTTPClient *http.Client
+	// UserInfoTimeout bounds a userinfo request (GetUserInfo); 0 is
+	// userInfoTimeout. Tests shorten it.
+	UserInfoTimeout time.Duration
 	// Now and Sleep replace the clock when set (tests).
 	Now   func() time.Time
 	Sleep func(context.Context, time.Duration) error

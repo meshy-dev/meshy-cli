@@ -85,6 +85,9 @@ before reading them.
   `body`), the request that would have gone out. `make --dry-run` adds `estimated_credits`.
 - `meshy auth status`: `authenticated`, `source`, `kind`, `account`, `profile`, `base_url`,
   `profiles`, `active_profile` ([auth.md](auth.md)).
+- `meshy auth whoami`: what the site says now of the credential in use: `sub` (the account id),
+  `name`, `email`, `plan`, each `null` when the site did not send it (an API key gets `sub` and
+  `plan` alone), with `kind`, `profile`, `region` and `base_url`.
 
 `meshy schema COMMAND --format json` describes the request and the response of every API
 command; read it rather than guessing a field.

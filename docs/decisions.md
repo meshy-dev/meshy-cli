@@ -2701,3 +2701,52 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 - Reviewer check: the tests cover each source of the count, both units, each
   type whose topology counts, a refine that names triangles, the three
   bounds, and that a missing or malformed `output.face_count` stays unknown.
+
+## D-116 `meshy auth whoami` asks the site whose the credential is, and the account's plan
+
+- People, agents and host apps ask which account a credential acts for and
+  on which plan, and want the answer as of now: a plan changes when the
+  account upgrades. The site answers at its OpenID Connect userinfo
+  endpoint: `sub` (the account id) to any token granted `openid`, `name`
+  and the account's `plan` with `profile`, `email` with `email`, and to an
+  API key (GET only, once the site answers API keys there) `sub` and `plan`
+  alone. A login asks for all three scopes (D-088), so a login made before
+  the site reported plans gets the plan without signing in again.
+- `auth whoami` sends the credential a command would use (`MESHY_API_KEY`,
+  `--api-key-file`, a host app's, then the stored profile, refreshed when
+  due) to the `userinfo_endpoint` the site's OAuth metadata names, which
+  discovery holds to the API's origin, else to `/openapi/oauth/userinfo` on
+  that origin: every API request of the run goes there anyway. A metadata
+  request that got no answer stops it, since the next one would go to the
+  same origin. The request has the 10 seconds a login's read of the same
+  endpoint has. A 401 to an OAuth login is sent again once with the token
+  another process refreshed meanwhile, as every API request is (D-089).
+- The result carries `sub`, `name`, `email` and `plan` as the site sent
+  them, `null` for one it did not send (or sent as `null` or `""`), with
+  `kind`, `profile`, `region` (`global`, `cn`, or `null` on another API
+  base) and `base_url`. `pretty` shows the four claims and leaves out a line
+  the site did not send: before the site reports plans a person sees no
+  plan, and nothing fails.
+- A 401 is `auth` (exit 3), as from the API. To a login, its recovery signs
+  that profile in again on its own site (`Resolver.Relogin`); to a host
+  app's login, in the host app. To an API key it has no recovery: until the
+  site answers API keys at userinfo it refuses every one, valid or not, so
+  the message says either may be the cause and the hint checks the key
+  with the free `balance get`. Other statuses take their codes as API
+  responses do.
+- Not in `auth status`: it reads only, with no network call (D-088), and a
+  host app runs it with `--show-token` whenever its login may have changed;
+  a request there would add a delay and new failures to every such read.
+  Its `account` stays what the login stored, shown and never relied on.
+  `whoami` does not write it back either: it reads.
+- Not through `meshy api GET /oauth/userinfo`: `meshy api` sends a path of
+  the v2 API reference under the v2 base, and its executor knows only that
+  base and Creative Lab's beside it. The userinfo endpoint belongs to the
+  authorization server, whose endpoints the CLI takes from the metadata, as
+  sign-in, refresh and logout do; opening `meshy api` to it would make the
+  raw-request command a second, unchecked way there.
+- Reviewer check: the tests cover a login with every claim, refreshed first;
+  an API key with `sub` and `plan` alone, from the endpoint the metadata
+  names and from the usual path without metadata; no plan in JSON and in
+  `pretty`; a 401 to a login and to an API key; a 401 sent again with a
+  token refreshed meanwhile; the timeout; and the China site.

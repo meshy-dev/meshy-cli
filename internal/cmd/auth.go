@@ -98,7 +98,7 @@ var configureResolver = func(*auth.Resolver) {}
 func newAuthCommand() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "auth",
-		Short: "Manage stored credentials (login, status, logout)",
+		Short: "Manage stored credentials (login, status, logout), and ask whose they are (whoami)",
 		Long: "Manage the logins stored in the credentials file (~/.config/meshy/credentials.v2.json,\n" +
 			"credentials.v2.dev.json for a non-production MESHY_BASE_URL_V2 or --base-url-v2). The 0.8 releases\n" +
 			"read and write the same file, so a login made by either works for both. To use one\n" +
@@ -106,7 +106,7 @@ func newAuthCommand() *cobra.Command {
 			"it on every command, and 0.8.0 sends its refresh outside the lock both share, which can\n" +
 			"end the login.",
 	}
-	c.AddCommand(newAuthLoginCommand(), newAuthStatusCommand(), newAuthLogoutCommand())
+	c.AddCommand(newAuthLoginCommand(), newAuthStatusCommand(), newAuthLogoutCommand(), newAuthWhoamiCommand())
 	return c
 }
 
