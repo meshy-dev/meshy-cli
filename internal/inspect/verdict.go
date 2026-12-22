@@ -232,7 +232,8 @@ const (
 // under the limit.
 type Suggestion struct {
 	Description string `json:"description"`
-	// Command is one the caller may run; nil when it cannot be built safely.
+	// Command is one the caller may run; nil when it cannot be built safely
+	// or takes more than one command, which Description then names.
 	Command *string `json:"command"`
 	// Executed is always false: inspect never submits a billable task.
 	Executed bool `json:"executed"`
@@ -254,12 +255,33 @@ func safeToken(s string) bool {
 	return true
 }
 
+// remeshTarget is the limit clamped to the range the endpoint accepts.
+func remeshTarget(limit int64) string {
+	return strconv.FormatInt(min(max(limit, minPolycount), maxPolycount), 10)
+}
+
+// DownloadRemeshSuggestion describes the remesh for a task judged by its
+// output.face_count: download the model, then remesh the file. Remesh
+// refuses some of these tasks by id (Meshy T3 Preview's, refines of its
+// previews among them), and a task does not always say which it is; it
+// takes the file of any of them.
+func DownloadRemeshSuggestion(taskID string, limit int64) Suggestion {
+	target := remeshTarget(limit)
+	if !safeToken(taskID) {
+		taskID = "<task-id>"
+	}
+	return Suggestion{
+		Description: "Reduce the polycount with a remesh task targeting " + target +
+			" faces (billable; not executed by inspect — run it yourself). Download the model first, since remesh does not take every task by id: " +
+			"meshy download " + taskID + " -o model.glb; then: meshy remesh create --model-url model.glb --target-polycount " + target,
+	}
+}
+
 // RemeshSuggestion describes the remesh for a model file (modelPath, as
-// the caller typed it) or a task (taskID, "" when unknown). The target is
-// the limit clamped to the range the endpoint accepts.
+// the caller typed it) or a task (taskID, "" when unknown).
 func RemeshSuggestion(modelPath string, isModel bool, taskID string, limit int64) Suggestion {
-	target := min(max(limit, minPolycount), maxPolycount)
-	flags := "--target-polycount " + strconv.FormatInt(target, 10)
+	target := remeshTarget(limit)
+	flags := "--target-polycount " + target
 	input, value, what := "--input-task-id", taskID, "task id"
 	if isModel {
 		input, value, what = "--model-url", modelPath, "path"
@@ -267,7 +289,7 @@ func RemeshSuggestion(modelPath string, isModel bool, taskID string, limit int64
 	if safeToken(value) {
 		command := "meshy remesh create " + input + " " + value + " " + flags
 		return Suggestion{
-			Description: "Reduce the polycount with a remesh task targeting " + strconv.FormatInt(target, 10) +
+			Description: "Reduce the polycount with a remesh task targeting " + target +
 				" faces (billable; not executed by inspect — run it yourself): " + command,
 			Command: &command,
 		}
@@ -277,7 +299,7 @@ func RemeshSuggestion(modelPath string, isModel bool, taskID string, limit int64
 		why = "the " + what + " contains characters that are not safe to echo into a command"
 	}
 	return Suggestion{
-		Description: "Reduce the polycount with a remesh task targeting " + strconv.FormatInt(target, 10) +
+		Description: "Reduce the polycount with a remesh task targeting " + target +
 			" faces (billable; not executed by inspect). " + why + "; run: meshy remesh create --model-url <file-or-url> " + flags,
 	}
 }

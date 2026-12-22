@@ -2698,6 +2698,13 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   `triangles` or `quads_or_triangles`. The other sources leave it out, so
   their results stay as 0.8.8 printed them. An `unknown` of this kind keeps
   the count in `face_count`.
+- A task that fails this way is told to download its model and remesh the
+  file (`--model-url`), not to remesh the task by id: remesh answers a Meshy
+  T3 Preview task with 400 `input_task_unsupported`, and the task does not
+  always say it is one (the model may be a default the echo leaves out, or
+  its preview's). That takes two commands, so the suggestion's `command` is
+  null and its `description` names both. The suggestions for `--model` and
+  for a top-level count are unchanged.
 - Reviewer check: the tests cover each source of the count, both units, each
   type whose topology counts, a refine that names triangles, the three
   bounds, and that a missing or malformed `output.face_count` stays unknown.

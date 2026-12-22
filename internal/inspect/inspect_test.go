@@ -180,6 +180,24 @@ func TestParseMaxFaces(t *testing.T) {
 	}
 }
 
+func TestDownloadRemeshSuggestion(t *testing.T) {
+	for _, c := range []struct {
+		task  string
+		limit int64
+		steps string
+	}{
+		{"0193ab-cd", 5000, "meshy download 0193ab-cd -o model.glb; then: meshy remesh create --model-url model.glb --target-polycount 5000"},
+		{"0193ab-cd", 400000, "meshy download 0193ab-cd -o model.glb; then: meshy remesh create --model-url model.glb --target-polycount 300000"},
+		{"a;rm", 50, "meshy download <task-id> -o model.glb; then: meshy remesh create --model-url model.glb --target-polycount 100"},
+		{"", 5000, "meshy download <task-id> -o model.glb; then: meshy remesh create --model-url model.glb --target-polycount 5000"},
+	} {
+		s := DownloadRemeshSuggestion(c.task, c.limit)
+		if s.Executed || s.Command != nil || !strings.HasSuffix(s.Description, ": "+c.steps) {
+			t.Errorf("%v: executed %v, command %v, description %q", c, s.Executed, s.Command, s.Description)
+		}
+	}
+}
+
 func TestRemeshSuggestion(t *testing.T) {
 	cases := []struct {
 		model   string
