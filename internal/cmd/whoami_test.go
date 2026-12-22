@@ -101,14 +101,21 @@ func printsNo(t *testing.T, r run, secrets ...string) {
 	}
 }
 
+// apiKeyClaims is what the site sends a full-access API key at userinfo:
+// the claims a login granted openid, profile and email gets.
+func apiKeyClaims() map[string]any {
+	return map[string]any{"sub": "user-7", "name": "Ada", "picture": "https://example.com/ada.png",
+		"email": "ada@example.com", "email_verified": true, "plan": "pro"}
+}
+
 // roundTripFunc is an http.RoundTripper that is a function.
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// An API key gets the account id and the plan alone, from the endpoint the
-// metadata names, or from the usual path when the site publishes no
-// metadata.
+// A full-access API key gets every claim a login does, from the endpoint
+// the metadata names, or from the usual path when the site publishes no
+// metadata; JSON and pretty show them as for a login.
 func TestAuthWhoamiWithAnAPIKey(t *testing.T) {
 	for name, c := range map[string]struct {
 		noMetadata bool
@@ -119,17 +126,17 @@ func TestAuthWhoamiWithAnAPIKey(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			site := newUserinfoSite(t, c.noMetadata, func(w http.ResponseWriter, r *http.Request) {
-				writeClaims(w, http.StatusOK, map[string]any{"sub": "user-7", "plan": "pro"})
+				writeClaims(w, http.StatusOK, apiKeyClaims())
 			})
 			e := site.env(t)
 			e["MESHY_API_KEY"] = whoamiKey
 			r, env := e.run(t, "auth", "whoami")
 			res := result(env)
-			if r.code != 0 || env["command"] != "auth.whoami" || res["sub"] != "user-7" || res["plan"] != "pro" || res["kind"] != "api_key" ||
-				res["base_url"] != site.URL+"/openapi/v2" {
+			if r.code != 0 || env["command"] != "auth.whoami" || res["sub"] != "user-7" || res["name"] != "Ada" || res["email"] != "ada@example.com" ||
+				res["plan"] != "pro" || res["kind"] != "api_key" || res["base_url"] != site.URL+"/openapi/v2" {
 				t.Fatalf("exit %d, envelope %v\n%s", r.code, env, r.stderr)
 			}
-			for _, k := range []string{"name", "email", "profile", "region"} {
+			for _, k := range []string{"profile", "region"} {
 				if v, ok := res[k]; !ok || v != nil {
 					t.Errorf("result.%s = %v (present %v), want null", k, v, ok)
 				}
@@ -139,6 +146,12 @@ func TestAuthWhoamiWithAnAPIKey(t *testing.T) {
 				t.Errorf("requests %+v; want the metadata, then %s with the key", got, c.path)
 			}
 			printsNo(t, r, whoamiKey)
+
+			p := e.runPretty(t, "auth", "whoami")
+			if want := "account_id: user-7\nname: Ada\nemail: ada@example.com\nplan: pro\n"; p.code != 0 || p.stdout != want {
+				t.Errorf("pretty: exit %d, stdout %q, want %q\n%s", p.code, p.stdout, want, p.stderr)
+			}
+			printsNo(t, p, whoamiKey)
 		})
 	}
 }
@@ -150,11 +163,12 @@ func TestAuthWhoamiWithAKeyFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	site := newUserinfoSite(t, false, func(w http.ResponseWriter, r *http.Request) {
-		writeClaims(w, http.StatusOK, map[string]any{"sub": "user-7", "plan": "pro"})
+		writeClaims(w, http.StatusOK, apiKeyClaims())
 	})
 	r, env := site.env(t).run(t, "auth", "whoami", "--api-key-file", keyFile)
 	res := result(env)
-	if v, ok := res["profile"]; r.code != 0 || res["sub"] != "user-7" || res["plan"] != "pro" || res["kind"] != "api_key" || !ok || v != nil {
+	if v, ok := res["profile"]; r.code != 0 || res["sub"] != "user-7" || res["email"] != "ada@example.com" || res["plan"] != "pro" || res["kind"] != "api_key" ||
+		!ok || v != nil {
 		t.Fatalf("exit %d, envelope %v\n%s", r.code, env, r.stderr)
 	}
 	if got := site.requests(); len(got) != 2 || got[1].path != "/oidc/userinfo" || got[1].bearer != whoamiKey {
@@ -512,7 +526,7 @@ func TestAuthWhoamiOnTheChinaSite(t *testing.T) {
 					writeClaims(w, http.StatusOK, map[string]any{"issuer": "https://api.meshy.cn", "token_endpoint": "https://api.meshy.cn/openapi/oauth/token",
 						"userinfo_endpoint": "https://api.meshy.cn/openapi/oauth/userinfo"})
 				case auth.UserInfoPath:
-					writeClaims(w, http.StatusOK, map[string]any{"sub": "user-cn", "plan": "free"})
+					writeClaims(w, http.StatusOK, map[string]any{"sub": "user-cn", "name": "Lin", "email": "lin@example.com", "email_verified": true, "plan": "free"})
 				default:
 					w.WriteHeader(http.StatusNotFound)
 					io.WriteString(w, `{}`)

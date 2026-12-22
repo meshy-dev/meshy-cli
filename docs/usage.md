@@ -68,11 +68,12 @@ than send the request as another account.
 with no network call, and its `account` is what the site said at login.
 `auth whoami` asks the site now, at its OpenID Connect userinfo endpoint, with
 the credential a command would use (refreshing a login that is due): the
-account id (`sub`), a login's `name` and `email`, and the account's `plan` once
-the site reports it. An API key gets the account id and plan alone. A line the
-site does not send is left out (`null` in JSON). It spends no credits. A key
-restricted to some permissions, or used from an address outside its IP
-allowlist, is refused (exit 1) with a hint saying which.
+account id (`sub`), the account's `name` and `email`, and its `plan` once the
+site reports it. A full-access API key gets the same as a login; a team's
+shared key belongs to the team owner, so it answers with the owner's account.
+A line the site does not send is left out (`null` in JSON). It spends no
+credits. A key restricted to some permissions, or used from an address outside
+its IP allowlist, is refused (exit 1) with a hint saying which.
 
 **Profiles:** `auth login --profile work` stores a second login and makes it
 the active one; `--profile <name>` picks one for a single command;

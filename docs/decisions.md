@@ -2715,14 +2715,22 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 
 ## D-116 `meshy auth whoami` asks the site whose the credential is, and the account's plan
 
+*Updated: the site changed its answer to an API key. It used to send `sub` and `plan`
+alone; it now sends a full-access key what it sends a login granted `openid profile email`
+(`sub`, `name`, `picture`, `email`, `email_verified`, `plan`). A team's shared key belongs
+to the team owner and answers with the owner's account. `whoami` shows the same four claims
+for either credential: it never left one out for an API key.*
+
 - People, agents and host apps ask which account a credential acts for and
   on which plan, and want the answer as of now: a plan changes when the
   account upgrades. The site answers at its OpenID Connect userinfo
   endpoint: `sub` (the account id) to any token granted `openid`, `name`
-  and the account's `plan` with `profile`, `email` with `email`, and to an
-  API key (GET only, once the site answers API keys there) `sub` and `plan`
-  alone. A login asks for all three scopes (D-088), so a login made before
-  the site reported plans gets the plan without signing in again.
+  and the account's `plan` with `profile`, `email` with `email`, and to a
+  full-access API key (GET only, once the site answers API keys there) all
+  of them, as to a login granted all three; a team's shared key answers
+  with the team owner's account. A login asks for all three scopes (D-088),
+  so a login made before the site reported plans gets the plan without
+  signing in again.
 - `auth whoami` sends the credential a command would use (`MESHY_API_KEY`,
   `--api-key-file`, a host app's, then the stored profile, refreshed when
   due) to the `userinfo_endpoint` the site's OAuth metadata names, which
@@ -2765,7 +2773,7 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   sign-in, refresh and logout do; opening `meshy api` to it would make the
   raw-request command a second, unchecked way there.
 - Reviewer check: the tests cover a login with every claim, refreshed first;
-  an API key with `sub` and `plan` alone, from the endpoint the metadata
+  an API key with every claim, from the endpoint the metadata
   names and from the usual path without metadata; a key from
   `--api-key-file`; no plan in JSON and in `pretty`; a 401 to a login, to a
   host app's login and to an API key; a 403 to a restricted key, to an

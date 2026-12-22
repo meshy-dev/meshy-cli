@@ -21,12 +21,13 @@ func newAuthWhoamiCommand() *cobra.Command {
 		Use:   "whoami",
 		Short: "Ask the site whose credential is in effect, and the account's plan",
 		Long: "Send the credential a command would use to the site's OpenID Connect userinfo endpoint and\n" +
-			"show what it answers: the account id (sub), the name and email of an OAuth login, and the\n" +
-			"account's plan once the site reports it. A line the site does not send is left out: an API\n" +
-			"key gets the account id and plan alone. Unlike auth status it calls the site, refreshing an\n" +
-			"OAuth login that is due as any command does; it spends no credits. A credential the site\n" +
-			"refuses fails with code auth (exit 3). An API key restricted to some permissions, or sent\n" +
-			"from an address outside its IP allowlist, fails with code server (exit 1) and a hint.",
+			"show what it answers: the account id (sub), the account's name and email, and its plan once\n" +
+			"the site reports it. A full-access API key gets the same as an OAuth login; a team's shared\n" +
+			"key belongs to the team owner, so it answers with the owner's account. A line the site does\n" +
+			"not send is left out. Unlike auth status it calls the site, refreshing an OAuth login that\n" +
+			"is due as any command does; it spends no credits. A credential the site refuses fails with\n" +
+			"code auth (exit 3). An API key restricted to some permissions, or sent from an address\n" +
+			"outside its IP allowlist, fails with code server (exit 1) and a hint.",
 		Args: cobra.NoArgs,
 	}
 	c.RunE = RunE(func(ctx context.Context, inv *Invocation, _ []string) (any, []output.Warning, error) {
@@ -39,9 +40,9 @@ func newAuthWhoamiCommand() *cobra.Command {
 // endpoint sent, as it sent them (null when it sent none), and the
 // credential and site they answer for.
 type whoamiResult struct {
-	// Sub is the account id. Name and Email come to an OAuth login granted
-	// the profile and email scopes; Plan to the profile scope and to an API
-	// key, on a site that reports it.
+	// Sub is the account id. Name and Plan come with the profile scope and
+	// Email with the email scope; a full-access API key gets all four, as a
+	// login granted both scopes does. Plan only on a site that reports it.
 	Sub   json.RawMessage `json:"sub"`
 	Name  json.RawMessage `json:"name"`
 	Email json.RawMessage `json:"email"`
