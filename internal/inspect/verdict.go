@@ -175,16 +175,24 @@ func JudgeTask(task map[string]any, limit int64) Verdict {
 	return verdict
 }
 
-// trianglesOnly says whether the task's request asked for a triangle mesh.
-// API v2 counts quads in the face_count of a quad mesh, and the task's
-// output does not say which it delivered; only the request echo
-// (input.topology) can. The echo leaves out defaults, and the default
-// depends on the model, so a request that does not name "triangle" is not
-// taken as one.
+// shapedByTopology are the types of task whose own request's topology
+// decides the mesh they deliver. A text-to-3d-refine is not one: it keeps
+// its preview's mesh, whatever topology its request names.
+var shapedByTopology = map[string]bool{
+	"text-to-3d": true, "text-to-3d-preview": true, "image-to-3d": true, "multi-image-to-3d": true,
+}
+
+// trianglesOnly says whether the task's request made its mesh one of
+// triangles. API v2 counts quads in the face_count of a quad mesh, and the
+// task's output does not say which it delivered; only the request echo
+// (input.topology) can, for the types it shapes. The echo leaves out
+// defaults, and the default depends on the model, so a request that does
+// not name "triangle" is not taken as one.
 func trianglesOnly(task map[string]any) bool {
+	kind, _ := task["type"].(string)
 	in, _ := task["input"].(map[string]any)
 	topology, _ := in["topology"].(string)
-	return topology == "triangle"
+	return shapedByTopology[kind] && topology == "triangle"
 }
 
 // judgeOutputCount judges an output.face_count. The limit is a number of

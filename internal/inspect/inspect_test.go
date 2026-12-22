@@ -112,7 +112,7 @@ func TestJudgeTaskStillRunning(t *testing.T) {
 }
 
 func TestJudgeTaskOutputCount(t *testing.T) {
-	const tri = `"input":{"topology":"triangle"},`
+	const tri = `"type":"image-to-3d","input":{"topology":"triangle"},`
 	cases := []struct {
 		task    string
 		verdict string
@@ -123,6 +123,15 @@ func TestJudgeTaskOutputCount(t *testing.T) {
 		// API v2 reports the count under output; a triangle mesh is judged as it is.
 		{`{"status":"SUCCEEDED",` + tri + `"output":{"face_count":100}}`, Pass, "", "100", UnitTriangles},
 		{`{"status":"SUCCEEDED",` + tri + `"output":{"face_count":101}}`, Fail, "face_count 101 exceeds the limit 100 by 1", "101", UnitTriangles},
+		{`{"status":"SUCCEEDED","type":"multi-image-to-3d","input":{"topology":"triangle"},"output":{"face_count":100}}`, Pass, "", "100", UnitTriangles},
+		{`{"status":"SUCCEEDED","type":"text-to-3d","input":{"topology":"triangle"},"output":{"face_count":100}}`, Pass, "", "100", UnitTriangles},
+		{`{"status":"SUCCEEDED","type":"text-to-3d-preview","input":{"topology":"triangle"},"output":{"face_count":100}}`, Pass, "", "100", UnitTriangles},
+		// A refine keeps its preview's mesh, which may be quads whatever its
+		// own request says; a task that does not say its type is no surer.
+		{`{"status":"SUCCEEDED","type":"text-to-3d-refine","input":{"mode":"refine","topology":"triangle"},"output":{"face_count":100}}`, Unknown,
+			"face_count 100 may count quads (the task does not say its mesh is triangles): 100 to 200 triangles against the limit 100", "100", UnitQuadsOrTriangles},
+		{`{"status":"SUCCEEDED","input":{"topology":"triangle"},"output":{"face_count":100}}`, Unknown,
+			"face_count 100 may count quads (the task does not say its mesh is triangles): 100 to 200 triangles against the limit 100", "100", UnitQuadsOrTriangles},
 		// Without "triangle" in the request the count may be of quads: n to 2n triangles.
 		{`{"status":"SUCCEEDED","output":{"face_count":50}}`, Pass, "", "50", UnitQuadsOrTriangles},
 		{`{"status":"SUCCEEDED","input":{"topology":"quad"},"output":{"face_count":50}}`, Pass, "", "50", UnitQuadsOrTriangles},
@@ -130,7 +139,7 @@ func TestJudgeTaskOutputCount(t *testing.T) {
 			"face_count 51 may count quads (the task does not say its mesh is triangles): 51 to 102 triangles against the limit 100", "51", UnitQuadsOrTriangles},
 		{`{"status":"SUCCEEDED","input":null,"output":{"face_count":100}}`, Unknown,
 			"face_count 100 may count quads (the task does not say its mesh is triangles): 100 to 200 triangles against the limit 100", "100", UnitQuadsOrTriangles},
-		{`{"status":"SUCCEEDED","input":{"topology":"TRIANGLE"},"output":{"face_count":101}}`, Fail, "face_count 101 exceeds the limit 100 by 1", "101", UnitQuadsOrTriangles},
+		{`{"status":"SUCCEEDED","type":"image-to-3d","input":{"topology":"TRIANGLE"},"output":{"face_count":101}}`, Fail, "face_count 101 exceeds the limit 100 by 1", "101", UnitQuadsOrTriangles},
 		// A missing or malformed count is still unknown, never 0, with no unit.
 		{`{"status":"SUCCEEDED","output":{}}`, Unknown, "face_count missing", "null", ""},
 		{`{"status":"SUCCEEDED","output":null}`, Unknown, "face_count missing", "null", ""},

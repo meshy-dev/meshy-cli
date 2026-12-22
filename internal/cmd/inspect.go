@@ -93,9 +93,10 @@ func newInspectFacesCommand() *cobra.Command {
 		Short: "Face-count gate: pass, fail or unknown against --max-faces",
 		Long: "Face-count gate: pass (exit 0) | fail (exit 12) | unknown (exit 13). Answers only whether the face\n" +
 			"count <= --max-faces; a missing or malformed count is unknown, never 0. --max-faces counts triangles.\n" +
-			"A task's count is its output.face_count, which counts quads on a quad mesh. Unless the task asked for\n" +
-			"triangles, that count passes only when twice it is within the limit, and is unknown between the two;\n" +
-			"then measure the downloaded model with --model. Never downloads a model or submits a remesh.\n\n" +
+			"A task's count is its output.face_count, which counts quads on a quad mesh. Unless the task's own\n" +
+			"request made a triangle mesh, that count passes only when twice it is within the limit, and is\n" +
+			"unknown between the two; then measure the downloaded model with --model. Never downloads a model or\n" +
+			"submits a remesh.\n\n" +
 			"Choose one source: --model <file> (a local .glb or .gltf; no network, no credential), --task-json\n" +
 			"<file> (a saved task, download meta.json or CLI envelope; no network, no credential), or --task-id\n" +
 			"<id> (read once from the API).",

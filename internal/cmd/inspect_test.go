@@ -194,7 +194,7 @@ func TestInspectFacesTaskID(t *testing.T) {
 
 	// API v2 reports the count under output. A triangle mesh is judged as it
 	// is, and the result says what the count counts.
-	task = `{"id":"` + fileTaskID + `","status":"SUCCEEDED","input":{"topology":"triangle"},"output":{"face_count":7999}}`
+	task = `{"id":"` + fileTaskID + `","type":"image-to-3d","status":"SUCCEEDED","input":{"topology":"triangle"},"output":{"face_count":7999}}`
 	r = runEnv(t, env, "inspect", "faces", "--task-id", fileTaskID, "--max-faces", "8000", "--format", "json")
 	e = decodeEnvelope(t, r.stdout)
 	if r.code != 0 || field(e, "result.verdict") != "pass" || field(e, "result.face_count") != 7999.0 ||

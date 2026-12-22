@@ -2683,7 +2683,10 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   the rigging limit is set. The output does not say which mesh it is. The
   request echo (`input`) does when it names `topology`, but it leaves out
   defaults, and the default depends on the model, so only an echoed
-  `"topology": "triangle"` makes the count triangles.
+  `"topology": "triangle"` makes the count triangles, and only on the types
+  whose own request shapes the mesh: text-to-3d, its preview, image-to-3d
+  and multi-image-to-3d. A refine keeps its preview's mesh, whatever
+  topology its request names, and its preview is not looked up.
 - Any other count is n faces of one or two triangles each, so between n and
   2n triangles. n over the limit fails, 2n within it passes, and anything
   between is `unknown` with a hint to count the downloaded model's
@@ -2695,6 +2698,6 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   `triangles` or `quads_or_triangles`. The other sources leave it out, so
   their results stay as 0.8.8 printed them. An `unknown` of this kind keeps
   the count in `face_count`.
-- Reviewer check: the tests cover each source of the count, both units, the
-  three bounds, and that a missing or malformed `output.face_count` stays
+- Reviewer check: the tests cover each source of the count, both units, each
+  type whose topology counts, a refine that names triangles, the three bounds, and that a missing or malformed `output.face_count` stays
   unknown.
