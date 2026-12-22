@@ -41,6 +41,7 @@ commands:
   - auth login
   - auth logout
   - auth status
+  - auth whoami
   - tasks wait
   - download
   - view

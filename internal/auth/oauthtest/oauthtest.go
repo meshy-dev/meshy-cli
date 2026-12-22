@@ -41,6 +41,9 @@ type Server struct {
 	DeviceAnswers []string
 	// UserID is sent in the token response, Name and Email by userinfo.
 	UserID, Name, Email string
+	// Plan, when set, is sent by userinfo as the plan claim; a site that
+	// does not report plans yet sends none.
+	Plan string
 	// OnRefresh, when set, runs after a refresh rotated the tokens and
 	// before the answer is written; returning false drops the connection
 	// without an answer, as a client killed mid-request never sees one.
@@ -105,7 +108,7 @@ func (s *Server) Set(f func(*Server)) {
 type settings struct {
 	accessLifetime                     time.Duration
 	noMetadata, noDevice, noRevocation bool
-	userID, name, email                string
+	userID, name, email, plan          string
 	onRefresh                          func() bool
 	refreshStatus, revokeStatus        int
 	onRevoke                           func()
@@ -114,7 +117,7 @@ type settings struct {
 func (s *Server) settings() settings {
 	s.cfg.RLock()
 	defer s.cfg.RUnlock()
-	return settings{s.AccessLifetime, s.NoMetadata, s.NoDevice, s.NoRevocation, s.UserID, s.Name, s.Email, s.OnRefresh, s.RefreshStatus, s.RevokeStatus, s.OnRevoke}
+	return settings{s.AccessLifetime, s.NoMetadata, s.NoDevice, s.NoRevocation, s.UserID, s.Name, s.Email, s.Plan, s.OnRefresh, s.RefreshStatus, s.RevokeStatus, s.OnRevoke}
 }
 
 // BaseURL is the v2 API base of the server.
@@ -433,7 +436,11 @@ func (s *Server) userinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	set := s.settings()
-	writeJSON(w, http.StatusOK, map[string]string{"sub": set.userID, "name": set.name, "email": set.email})
+	claims := map[string]string{"sub": set.userID, "name": set.name, "email": set.email}
+	if set.plan != "" {
+		claims["plan"] = set.plan
+	}
+	writeJSON(w, http.StatusOK, claims)
 }
 
 func (s *Server) balance(w http.ResponseWriter, r *http.Request) {

@@ -168,6 +168,7 @@ Installing them by hand, and the details for each agent host, are in the
 | `meshy auth login` | Signs in through the browser: prints a link and a code on stderr, and waits while you approve the code in any browser (about 10 minutes). Nothing listens on a local port, so it works over SSH and in containers. |
 | `meshy auth login --with-key msy_…` | Stores an API key instead. |
 | `meshy auth status` | Shows which credential a command would use, where it came from and, when the credential names one, its account; exits 3 when there is none. |
+| `meshy auth whoami` | Asks the site whose that credential is: the account id, a login's name and email, and the account's plan once the site reports it. Unlike `auth status`, it calls the API. |
 | `meshy auth logout` | Removes the stored login. For an OAuth login it first asks the server to revoke it; after a `revoke_failed` warning the login may stay valid on the server until it expires. `--all` deletes this environment's whole credentials file. |
 
 Get an API key at <https://www.meshy.ai/developers/keys>. `MESHY_API_KEY`, or

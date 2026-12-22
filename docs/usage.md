@@ -28,6 +28,7 @@ runs it without installing.
 meshy auth login                                # browser sign-in with a device code
 meshy auth login --with-key msy_your_key_here   # store an API key instead
 meshy auth status                               # what is in effect, and whose it is
+meshy auth whoami                               # ask the site whose it is, and the account's plan
 meshy auth logout                               # remove the login here, asking the server to revoke an OAuth login first
 ```
 
@@ -62,6 +63,16 @@ stored profile (`--profile`, else the active one). The variable comes first on
 purpose, so a CI runner is never overridden by a login someone once made on
 that machine. `--profile` is refused when a source ahead of it is set, rather
 than send the request as another account.
+
+**Whose it is, and the plan:** `auth status` reads only what is stored here,
+with no network call, and its `account` is what the site said at login.
+`auth whoami` asks the site now, at its OpenID Connect userinfo endpoint, with
+the credential a command would use (refreshing a login that is due): the
+account id (`sub`), a login's `name` and `email`, and the account's `plan` once
+the site reports it. An API key gets the account id and plan alone. A line the
+site does not send is left out (`null` in JSON). It spends no credits. A key
+restricted to some permissions, or used from an address outside its IP
+allowlist, is refused (exit 1) with a hint saying which.
 
 **Profiles:** `auth login --profile work` stores a second login and makes it
 the active one; `--profile <name>` picks one for a single command;

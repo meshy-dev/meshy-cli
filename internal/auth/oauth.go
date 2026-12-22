@@ -41,8 +41,8 @@ const (
 	// oauthTimeout bounds one discovery, device, token or revocation
 	// request.
 	oauthTimeout = 15 * time.Second
-	// userInfoTimeout bounds the userinfo request of a login, whose answer
-	// is only shown.
+	// userInfoTimeout bounds a userinfo request: a login's, whose answer is
+	// only shown, and auth whoami's (GetUserInfo).
 	userInfoTimeout = 10 * time.Second
 	// maxOAuthBody caps a response body read from the authorization server.
 	maxOAuthBody = 64 << 10
