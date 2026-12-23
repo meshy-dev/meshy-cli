@@ -150,7 +150,7 @@ built-in ones, and `meshy catalog status --format json` says which one a run use
 | 6 | `rate_limit` | `429` |
 | 7 | `network` | the request or a download failed on the network |
 | 8 | `timed_out` | the wait or stream ran out of time, or `download` found the task not finished; the task keeps running. On `auth login`: the sign-in code expired |
-| 9 | `credit` | the account cannot pay for this (`402`), or its plan does not cover this one request or download (`plan_upgrade_required`) |
+| 9 | `credit` | the account cannot pay for this (`402`), or its plan does not cover this create (`402`) or download (`plan_upgrade_required`; a `403` with that code from another endpoint is `server`, exit 1) |
 | 10 | `submission_unknown` | a create was sent, but whether it created a task is unknown |
 | 11 | `local_io` | a local file problem: a refused overwrite, a path outside `--workspace`, the journal |
 | 12 | `check_failed` | `inspect faces` over the limit |

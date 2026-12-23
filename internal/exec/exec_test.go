@@ -516,7 +516,7 @@ func TestResponseErrors(t *testing.T) {
 		{"task not found", `{"type":"not_found","code":"task_not_found","message":"no task","doc_url":null}`, 404, output.CodeNotFound, "task_not_found", ""},
 		{"bad key", `{"type":"authentication_error","code":"api_key_invalid","message":"bad key","doc_url":null}`, 401, output.CodeAuth, "api_key_invalid", "MESHY_API_KEY was rejected"},
 		{"credits", `{"type":"insufficient_credits","code":"insufficient_credits","message":"no credits","doc_url":null}`, 402, output.CodeCredit, "insufficient_credits", "meshy balance get"},
-		{"plan", `{"type":"billing","code":"plan_upgrade_required","message":"upgrade your plan","doc_url":null}`, 402, output.CodeCredit, "plan_upgrade_required", "needs a paid plan, and credits do not lift that (plans: https://www.meshy.ai/pricing)"},
+		{"plan", `{"type":"permission_denied","code":"plan_upgrade_required","message":"upgrade your plan","doc_url":null}`, 402, output.CodeCredit, "plan_upgrade_required", "needs a higher plan, and credits do not lift that (plans: https://www.meshy.ai/pricing)"},
 		{"rate", `{"type":"rate_limited","code":"rate_limit_exceeded","message":"slow down","doc_url":null}`, 429, output.CodeRateLimit, "rate_limit_exceeded", "wait before retrying"},
 		{"conflict", `{"type":"conflict","code":"task_in_progress","message":"running","doc_url":null}`, 409, output.CodeConflict, "task_in_progress", "still running"},
 		{"forbidden", `{"type":"permission_denied","code":"ip_not_authorized","message":"ip","doc_url":null}`, 403, output.CodeServer, "ip_not_authorized", ""},

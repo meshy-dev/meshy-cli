@@ -59,9 +59,12 @@ Full guides: [Using meshy-cli](https://github.com/meshy-dev/meshy-cli/blob/main/
 Creating tasks with a browser sign-in works on a Free
 [Meshy plan](https://www.meshy.ai/pricing) too: Meshy, not the CLI, decides
 which requests each plan covers. On a Free plan, saving the files of a model
-(`-o`, `meshy download`) needs a paid plan or extra downloads. A request the
-plan does not cover, or one with too few credits, fails with exit 9
-(`credit`). Dry runs need no login and spend nothing.
+(`-o`, `meshy download`) may need a paid plan or extra downloads. A request
+with too few credits, or a create or download the plan does not cover, fails
+with exit 9 (`credit`). Another request the plan does not cover, such as
+`meshy usage tasks list`, is refused with a 403 and exits 1 (`server`). A
+refusal for the plan has `error.details.code: plan_upgrade_required` either
+way. Dry runs need no login and spend nothing.
 
 ### For people
 
@@ -122,13 +125,14 @@ stderr.
    `result.submission.task_id` and the saved files in
    `result.downloads.files[].path`.
 6. **On failure,** first check `error.details.code`. `plan_upgrade_required`
-   means this one request needs a paid plan: that kind of task, that model,
-   or saving that model's files. It does not mean the account can do
-   nothing, and it comes with no `error.recovery`. Tell the user this step
-   needs a plan upgrade, do not send it again, and do not suggest checking
-   the balance or buying credits, which do not lift it; steps that do not
-   depend on it can go on. A task that SUCCEEDED before its files were
-   refused stays in the account.
+   (exit 9 on a create or a download, 1 on another request) means this one
+   request needs a higher plan: that kind of task, that model, or saving
+   that model's files. It does not mean the account can do nothing, and it
+   comes with no `error.recovery`. Tell the user this step needs a plan
+   upgrade, do not send it again, and do not suggest checking the balance
+   or buying credits, which do not lift it; steps that do not depend on it
+   can go on. A task that SUCCEEDED before its files were refused stays in
+   the account.
    Otherwise follow `error.recovery` (its `action`, and its `command` when it
    has one), or `error.hint`; with neither, report the error to the user. When
    `error.recovery.action` is `reconcile` (exit 10, or 130 after an
@@ -287,7 +291,7 @@ a FAILED task is `ok: true`, with the task's state in `result.task.status`.
 | 4 | `validation` | the API, or the CLI before sending, refused the request |
 | 7 | `network` | the request or a download failed on the network |
 | 8 | `timed_out` | the wait ran out of time; the task keeps running |
-| 9 | `credit` | not enough credits, or the plan does not cover this request or download (`plan_upgrade_required`) |
+| 9 | `credit` | not enough credits, or the plan does not cover this create or download (`plan_upgrade_required`; another request the plan does not cover exits 1) |
 | 10 | `submission_unknown` | a create was sent, but whether it made a task is unknown |
 | 130 | `interrupted` | Ctrl-C; nothing is deleted on the server |
 

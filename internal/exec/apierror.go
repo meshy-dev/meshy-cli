@@ -25,7 +25,7 @@ const planUpgradeRequired = "plan_upgrade_required"
 
 // planHint is what a 402 planUpgradeRequired tells the caller, with no
 // top-up recovery: a balance check or a credit pack would not help.
-const planHint = "The account's plan does not cover this request: it needs a paid plan, and credits do not lift that (plans: https://www.meshy.ai/pricing)."
+const planHint = "The account's plan does not cover this request: it needs a higher plan, and credits do not lift that (plans: https://www.meshy.ai/pricing)."
 
 // RouteNotFound is where the path of a request came from, which decides
 // whether a 404 route_not_found gets a hint.

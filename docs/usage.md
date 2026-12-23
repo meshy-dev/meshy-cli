@@ -376,8 +376,8 @@ meshy download <id> -o out/ --all                # every file the task has
   `--asset model_urls.fbx` another format. `--list` and `--all` know only the
   files that came with links. A format the API sends as a ZIP of the model
   and the files it needs is saved as `<name>.<format>.zip`. When the plan
-  does not download the file (on a Free plan, a model's files need a paid
-  plan or extra downloads), the command exits 9
+  does not download the file (on a Free plan, a model's files may need a
+  paid plan or extra downloads), the command exits 9
   (`error.details.code: plan_upgrade_required`) and the task stays; an API
   key cannot ask, and exits 1 with nothing saved.
 
