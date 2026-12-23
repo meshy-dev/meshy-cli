@@ -124,10 +124,11 @@ stderr.
 6. **On failure,** first check `error.details.code`. `plan_upgrade_required`
    means this one request needs a paid plan: that kind of task, that model,
    or saving that model's files. It does not mean the account can do
-   nothing. Tell the user this step needs a plan upgrade, do not send it
-   again, and do not suggest checking the balance or buying credits, which
-   do not lift it; steps that do not depend on it can go on. A task that
-   SUCCEEDED before its files were refused stays in the account.
+   nothing, and it comes with no `error.recovery`. Tell the user this step
+   needs a plan upgrade, do not send it again, and do not suggest checking
+   the balance or buying credits, which do not lift it; steps that do not
+   depend on it can go on. A task that SUCCEEDED before its files were
+   refused stays in the account.
    Otherwise follow `error.recovery` (its `action`, and its `command` when it
    has one), or `error.hint`; with neither, report the error to the user. When
    `error.recovery.action` is `reconcile` (exit 10, or 130 after an
