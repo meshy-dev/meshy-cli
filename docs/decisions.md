@@ -2774,3 +2774,32 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   the run; a 401 sent again with a token refreshed meanwhile; the timeout;
   the China site; and that no key or token is printed, in JSON, in
   `pretty` or with `--debug`.
+
+## D-117 A 402 for the plan suggests no top-up
+
+- A 402 got the same recovery and hint whatever its cause: `top_up` with
+  `meshy balance get`, and a hint to buy credits. When the API names the
+  plan as the cause (`error.details.code: plan_upgrade_required`), neither
+  helps: credits do not lift a plan's limit, and an agent that followed the
+  recovery would check the balance or offer a top-up instead of telling the
+  user that this request needs a higher plan. The limit is about one request
+  (a kind of task, a model, a download), not the account: a Free plan
+  creates tasks through a login, and Meshy decides per request which ones
+  its plan covers.
+- Such a 402 is still `credit` (exit 9), with no `error.recovery` and a
+  hint that the request needs a higher plan, which credits do not lift, with
+  the plans page, as the download gate's refusal for the plan already had
+  (D-114). A paid plan can get it too, for a model kept to higher plans. Any
+  other 402 (`insufficient_credits`, `credit_limit_reached`, a body without
+  a v2 code) keeps the top-up recovery and its hint.
+- A 403 with the same code, which other endpoints send (usage records for
+  an account outside a Studio or Enterprise team), stays `server` (exit 1),
+  as a 403 from the API is (D-102); `error.details.code` names the plan
+  there too. Only a create's 402 and the download gate's refusal (D-114)
+  are `credit`.
+- What changes for a script: a 402 `plan_upgrade_required` has
+  `error.recovery: null` where it had `action: top_up`; the exit code and
+  `error.details` are unchanged.
+- Reviewer check: `internal/exec` tests a 402 `insufficient_credits` with
+  the top-up recovery and a 402 `plan_upgrade_required` with no recovery
+  and a hint that names neither the balance nor a credit pack.

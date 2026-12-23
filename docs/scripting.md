@@ -355,7 +355,7 @@ meshy inspect model chair.glb --format json |
 | 6 | `rate_limit` | `429` |
 | 7 | `network` | the request or a download failed on the network |
 | 8 | `timed_out` | the wait or stream ran out of time, or `download` found the task not finished; the task keeps running |
-| 9 | `credit` | not enough credits (`402`) |
+| 9 | `credit` | not enough credits (`402`), or the plan does not cover this create (`402`) or download (`error.details.code: plan_upgrade_required`; a `403` with that code from another endpoint is `server`, exit 1) |
 | 10 | `submission_unknown` | a create was sent, but whether it created a task is unknown |
 | 11 | `local_io` | a local file problem: a refused overwrite, a path outside `--workspace`, the journal |
 | 12 | `check_failed` | `inspect faces` over the limit |

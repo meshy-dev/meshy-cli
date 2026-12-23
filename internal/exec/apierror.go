@@ -12,10 +12,20 @@ import (
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
-// creditHint is what a 402 tells the caller to do next.
+// creditHint is what a 402 tells the caller to do next, unless the API
+// says the plan is the cause (planUpgradeRequired).
 const creditHint = "Out of credits, or this request needs a paid plan (the message says which). " +
 	"Confirm with: meshy balance get. Upgrade your plan for more monthly credits, or buy a credit pack: " +
 	"https://www.meshy.ai/settings/subscription?utm_source=meshy-cli&utm_medium=insufficient_credits"
+
+// planUpgradeRequired is the v2 code of a request the account's plan does
+// not cover: a kind of task, a model or a download. It is about that one
+// request, not the account, and credits do not lift it.
+const planUpgradeRequired = "plan_upgrade_required"
+
+// planHint is what a 402 planUpgradeRequired tells the caller, with no
+// top-up recovery: a balance check or a credit pack would not help.
+const planHint = "The account's plan does not cover this request: it needs a higher plan, and credits do not lift that (plans: https://www.meshy.ai/pricing)."
 
 // RouteNotFound is where the path of a request came from, which decides
 // whether a 404 route_not_found gets a hint.
@@ -76,8 +86,12 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 			e.Hint = "The credential was rejected or has expired."
 		}
 	case output.CodeCredit:
-		e.Recovery = &output.Recovery{Action: "top_up", Command: "meshy balance get"}
-		e.Hint = creditHint
+		if isV2 && body.Code == planUpgradeRequired {
+			e.Hint = planHint
+		} else {
+			e.Recovery = &output.Recovery{Action: "top_up", Command: "meshy balance get"}
+			e.Hint = creditHint
+		}
 	case output.CodeRateLimit:
 		e.Recovery = &output.Recovery{Action: "wait"}
 		e.Hint = "Rate limited, or too many of your tasks are queued or running: wait before retrying, or lower request concurrency."
