@@ -369,15 +369,17 @@ meshy download <id> -o out/ --all                # every file the task has
   A failed transfer keeps the files already saved and exits with the file
   host's error class (7 network, 5 not found, 4 a link that expired).
 - **A task that comes without links to its files** (one made in a Meshy
-  connector, for example) has them handed out by the API one at a time, each
-  counted as a download on the account's plan, as one from the Meshy website
-  is. A login asks for the link of each file it saves: `-o out/` saves the
-  GLB with the preview, `-o car.fbx` or `--asset model_urls.fbx` another
-  format. `--list` and `--all` know only the files that came with links. A
-  format the API sends as a ZIP of the model and the files it needs is saved
-  as `<name>.<format>.zip`. When the plan does not download the file, the
-  command exits 9 (`error.details.code: plan_upgrade_required`) and the task
-  stays; an API key cannot ask, and exits 1 with nothing saved.
+  connector, or a model made on a Free plan, for example) has them handed
+  out by the API one at a time, each counted as a download on the account's
+  plan, as one from the Meshy website is. A login asks for the link of each
+  file it saves: `-o out/` saves the GLB with the preview, `-o car.fbx` or
+  `--asset model_urls.fbx` another format. `--list` and `--all` know only the
+  files that came with links. A format the API sends as a ZIP of the model
+  and the files it needs is saved as `<name>.<format>.zip`. When the plan
+  does not download the file (on a Free plan, a model's files need a paid
+  plan or extra downloads), the command exits 9
+  (`error.details.code: plan_upgrade_required`) and the task stays; an API
+  key cannot ask, and exits 1 with nothing saved.
 
 ## Local helpers
 
