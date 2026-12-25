@@ -148,6 +148,9 @@ func newMakeCommand() *cobra.Command {
 			"A --workspace that does not exist yet is created when the files are saved; if its parent may\n" +
 			"not be writable, create it first, as make finds out only when it saves, after the task is paid\n" +
 			"for (the task keeps its files, and download gets them later).\n\n" +
+			"stderr says how the task moves: with --format json, a JSON line with its id once the API accepted\n" +
+			"it, then one for each new status. A make killed while it waits leaves that id there, and in\n" +
+			"meshy operations list: wait for it with meshy tasks wait.\n\n" +
 			"When the wait ends early, the task keeps running, and the result's next commands wait for it\n" +
 			"(with -o, and save its files). Running make again creates a new task and pays again.\n\n" +
 			"Exit codes as for create --wait: 0 when the task SUCCEEDED, 1 when it FAILED or was CANCELED,\n" +
