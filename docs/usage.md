@@ -119,7 +119,8 @@ recorded outcome, and `meshy operations` finds a record, only in the journal
 that has it, so a create repeated with its `--operation-id` under another
 `MESHY_STATE_DIR` is sent, and charged, again. The records hold no key; keep
 the directory out of version control. Only the journal moves: an OAuth login due
-for a refresh still needs to write `MESHY_CONFIG_DIR`.
+for a refresh still needs to write `MESHY_CONFIG_DIR`. The CLI up to 1.2.0 reads
+only `DSH_MESHY_STATE_DIR`, and its error has no hint.
 
 ## One model, one command
 

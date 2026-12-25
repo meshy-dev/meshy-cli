@@ -96,7 +96,7 @@ D-097 and D-098 are the entries below.
 
 - Location: `<MESHY_STATE_DIR>/operations/<operation_id>.json` when set, else
   `<MESHY_CONFIG_DIR or ~/.config/meshy>/operations/<operation_id>.json`;
-  `DSH_MESHY_STATE_DIR` is a legacy alias. Files use private mode and are written
+  `DSH_MESHY_STATE_DIR` is an alias. Files use private mode and are written
   atomically under a lock (`operations/locks/`). Tests inject a root through
   `MESHY_CONFIG_DIR`.
 - `MESHY_STATE_DIR` wins when both names are set. The alias stays: a DeepSeek
