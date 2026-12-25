@@ -764,30 +764,61 @@ func TestCreateWaitShowsTheTaskAtOnce(t *testing.T) {
 }
 
 // A reader that closed stderr, such as one that wanted only the task's id,
-// does not end the wait: the result still comes on stdout.
+// does not end the run: however the wait ends, the envelope still comes on
+// stdout, with the exit code it has otherwise. A failure writes its error
+// line to that stderr before the envelope.
 func TestWaitOutlivesItsProgressReader(t *testing.T) {
-	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, task("SUCCEEDED", 100, ""))
-	})
-	pr, pw, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
+	cases := map[string]struct {
+		task    string
+		timeout string
+		code    int
+		errCode string
+		status  string
+	}{
+		"SUCCEEDED": {task("SUCCEEDED", 100, ""), "60", output.ExitOK, "", "SUCCEEDED"},
+		"FAILED":    {task("FAILED", 0, `,"task_error":{"message":"no humanoid"}`), "60", output.ExitGeneric, "task_failed", "FAILED"},
+		"timed out": {task("IN_PROGRESS", 50, ""), "0", output.ExitTimedOut, "timed_out", "IN_PROGRESS"},
 	}
-	pr.Close()
-	defer pw.Close()
-	cmd := osexec.Command(os.Args[0], "tasks", "wait", taskID, "--format", "json")
-	cmd.Env = append(os.Environ(), testAsCLI+"=cli")
-	for k, v := range a.env(t) {
-		cmd.Env = append(cmd.Env, k+"="+v)
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, c.task)
+			})
+			pr, pw, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			pr.Close()
+			defer pw.Close()
+			cmd := osexec.Command(os.Args[0], "tasks", "wait", taskID, "--timeout", c.timeout, "--format", "json")
+			cmd.Env = append(os.Environ(), testAsCLI+"=cli")
+			for k, v := range a.env(t) {
+				cmd.Env = append(cmd.Env, k+"="+v)
+			}
+			var out bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, pw
+			err = cmd.Run()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != c.code {
+				t.Fatalf("%v, want exit %d\n%s", err, c.code, out.String())
+			}
+			env := (run{stdout: out.String()}).envelope(t)
+			if errorCode(env) != c.errCode || field(env, "result.task.status") != c.status {
+				t.Errorf("envelope %v", env)
+			}
+		})
 	}
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, pw
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("%v\n%s", err, out.String())
+}
+
+// A program the CLI runs gets the stderr of the process itself, not a pipe
+// in front of it: npm shows its progress on a terminal alone.
+func TestChildGetsTheStderrFile(t *testing.T) {
+	if got := childStream(guardStderr(os.Stderr)); got != os.Stderr {
+		t.Errorf("a child gets %T, want the file", got)
 	}
-	if env := (run{stdout: out.String()}).envelope(t); field(env, "result.task.status") != "SUCCEEDED" {
-		t.Errorf("envelope %v", env)
+	var b bytes.Buffer
+	if got := childStream(guardStderr(&b)); got != &b {
+		t.Errorf("a child gets %T, want the writer given", got)
 	}
 }
 

@@ -58,7 +58,7 @@ var (
 	lookPath = osexec.LookPath
 	runTool  = func(ctx context.Context, name string, args []string, stdout, stderr io.Writer) (int, error) {
 		c := osexec.CommandContext(ctx, name, args...)
-		c.Stdout, c.Stderr = stdout, stderr
+		c.Stdout, c.Stderr = childStream(stdout), childStream(stderr)
 		err := c.Run()
 		if exit, ok := errors.AsType[*osexec.ExitError](err); ok && ctx.Err() == nil {
 			return exit.ExitCode(), nil

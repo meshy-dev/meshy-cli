@@ -10,10 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -282,8 +279,9 @@ func newTasksStreamCommand(c *catalog.Command) *cobra.Command {
 		Short: c.Summary,
 		Long: long + "\n\nThe stream is followed until a final status, --timeout (in total) or --idle-timeout (no\n" +
 			"bytes at all; the server's keep-alives count). It is not reopened when it closes early: run\n" +
-			"tasks wait to pick the task up. In ndjson, each task event is a line of its own, and the last\n" +
-			"line is the outcome.\n\n" +
+			"tasks wait to pick the task up. In ndjson, each task event is a line of its own on stdout, and\n" +
+			"the last line is the outcome. In the other formats, each new status is a line on stderr: a\n" +
+			"JSON object, or text with --format pretty.\n\n" +
 			"Exit codes: 0 when the task SUCCEEDED, 1 when it FAILED or was CANCELED, 7 when the stream\n" +
 			"dropped or went silent, 8 when --timeout passed first, 130 on Ctrl-C.",
 		Args: cobra.ExactArgs(len(c.Args)),
@@ -488,18 +486,13 @@ func (p *progress) show(t *tasks.Task) {
 	p.line(progressLine{Event: "status", TaskID: p.id, Status: t.Status})
 }
 
-// line writes l. A reader that has closed stderr (one that wanted only the
-// first line, say) misses it and no more: without the Notify, Go ends the
-// process on a write to a stderr nobody reads, and a paid task's result
-// would never reach stdout.
+// line writes l. A stderr that cannot be written (stderrFile) loses the line
+// and no more.
 func (p *progress) line(l progressLine) {
 	b, err := output.Marshal(l, output.NDJSON)
 	if err != nil {
 		return
 	}
-	broken := make(chan os.Signal, 1)
-	signal.Notify(broken, syscall.SIGPIPE)
-	defer signal.Stop(broken)
 	_, _ = p.w.Write(b)
 }
 
