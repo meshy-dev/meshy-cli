@@ -11,6 +11,12 @@ however the command is run. stdout carries the result and nothing else: progress
 instruction and messages go to stderr. Never parse the readable view (`--format pretty`): it
 drops fields.
 
+While a command waits (`make`, `… create --wait`, a `wait`, `tasks stream`), its progress is one
+JSON object per line on stderr: `{"event":"accepted","task_id":"…"}` as soon as the API accepted
+a task the command created, then `{"event":"status","task_id":"…","status":"IN_PROGRESS"}` for
+each new status. Keep the id. The outcome is the envelope on stdout, so do not merge the two
+streams when you parse it.
+
 Three outputs are not an envelope: help (`--help`, `meshy help …`, and a command group run
 alone, such as `meshy auth`) and `--version` print plain text, and `meshy tasks stream
 TASK_ID --format ndjson` prints one line per task event as it arrives, each an envelope with

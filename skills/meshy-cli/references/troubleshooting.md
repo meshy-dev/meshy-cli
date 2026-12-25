@@ -173,6 +173,11 @@ them with the `MESHY_STATE_DIR` the create had, if any. Do not generate another 
 get around a record. Changing the credential or account during recovery can
 also cause an operation conflict.
 
+A `make` or a create with `--wait` that was killed before it printed a result is not one of
+these when the API had accepted it: stderr has the task id in its line with
+`"event":"accepted"`, and `meshy operations list --format json` has the record (oldest first)
+with `state: "accepted"` and its `task_id`. Wait for that task, with the same identity and `-o`.
+
 If a task id is already known, read or wait on **that same task** with `tasks get` or
 `tasks wait` (a Creative Lab task with its product's own `get` or `wait`). A wait that timed
 out, or a task paused at 99%, does not cancel the task on the server: wait again, and do not

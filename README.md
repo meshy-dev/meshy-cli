@@ -123,7 +123,15 @@ stderr.
    `meshy make "a lovely baby husky" -o husky/ --max-credits 30 --format json`.
    Check `ok` or the exit code, then read the task id in
    `result.submission.task_id` and the saved files in
-   `result.downloads.files[].path`.
+   `result.downloads.files[].path`. While it waits, stderr has a JSON line
+   with the task's id once the API accepted it, then one for each new status.
+   If your shell stops commands after a time limit, add a `--timeout` (in
+   seconds) below it: the command then exits 8, and
+   `error.recovery.command` waits on. If the command was killed and printed
+   no result, do not run it again: take the id from stderr or from
+   `meshy operations list --format json`, and run
+   `meshy tasks wait <id> -o fox/ --format json`. With no id in either, a
+   task may still exist: settle it as step 6 says for `reconcile`.
 6. **On failure,** first check `error.details.code`. `plan_upgrade_required`
    (exit 9 on a create or a download, 1 on another request) means this one
    request needs a higher plan: that kind of task, that model, or saving

@@ -200,6 +200,37 @@ when there is one; `error.hint` says the same for a person.
 - **`tasks stream`** follows the API's events until a final status,
   `--timeout` (in total) or `--idle-timeout` (no bytes at all). It is not
   reopened when it closes early: `tasks wait` picks the task up.
+- **Progress is on stderr,** one JSON object per line in `json` and `ndjson`,
+  from `make`, `create --wait`, every `wait` and `tasks stream` (in `ndjson` a
+  stream's events are lines on stdout instead):
+
+  ```text
+  {"event":"accepted","task_id":"0193a1b2-0000-7000-8000-000000000001"}
+  {"event":"status","task_id":"0193a1b2-0000-7000-8000-000000000001","status":"PENDING"}
+  {"event":"status","task_id":"0193a1b2-0000-7000-8000-000000000001","status":"IN_PROGRESS"}
+  {"event":"status","task_id":"0193a1b2-0000-7000-8000-000000000001","status":"SUCCEEDED"}
+  ```
+
+  `accepted` comes from `make` and `create --wait` alone, as soon as the API
+  accepted the task and before the first read of it. A `status` line comes
+  with the first read and then only when the status changed, not for each
+  poll or percentage. Lines may gain keys. stderr also carries prose (the
+  `error:` and `hint:` lines, `--debug` logs): read the lines that start with
+  `{"event":`.
+  Go by the exit code and the envelope on stdout for the outcome, and keep the
+  two streams apart: with `2>&1` the lines come before the envelope. No flag
+  turns them off; `2>/dev/null` does.
+- **A shell or host with a time limit** may kill a command while it waits.
+  Give the wait a `--timeout` below that limit, so that it exits 8 with its
+  envelope, and repeat `tasks wait <id>` until the task is final. A stop with
+  SIGTERM still prints the envelope (as Ctrl-C below); a hard kill prints
+  none. Then do not run the create or `make` again, which would pay for a
+  second task. Take the id from the `accepted` line, or from the journal:
+  `meshy operations list` has the create, oldest first, with its `state` and
+  `task_id`. `accepted`: `meshy tasks wait <task-id>` (with `-o` to save the
+  files), run with the same credential and API base; for Creative Lab, the
+  stage's own `wait`. `started`: the kill came before the answer, so whether
+  there is a task is unknown, as above.
 - **Ctrl-C** stops waiting, streaming or downloading (exit 130) and deletes
   nothing on the server. The envelope follows the rules above:
   `result.submission.task_id` once a create was accepted, an unknown outcome
