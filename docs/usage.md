@@ -222,8 +222,10 @@ meshy usage tasks list --start-time 2026-12-01T00:00:00Z --page-size 100
 ```
 
 The flags, their allowed values and their defaults come from the API
-reference: `meshy <command> --help` lists them, and `meshy schema <command>`
-gives each one's full description and JSON Schema. Values the CLI does not
+reference: `meshy <command> --help` lists them (of a list longer than 15, the
+first 8 and how many more there are), and `meshy schema <command>` gives each
+one's full description and JSON Schema: every value, the range of a number,
+and a default that depends on another flag. Values the CLI does not
 know yet are still sent: the API decides. A create sends only the flags you
 give, so the API's defaults apply to the rest; `--dry-run` prints the request
 and sends nothing.

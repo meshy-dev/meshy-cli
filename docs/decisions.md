@@ -2936,3 +2936,40 @@ a refused image `validation` (exit 4), with a hint.*
   login, of an image and of a banned account; the download
   operation and `auth whoami`; and the lookup hint of generated, hand-written
   and unknown commands.
+
+## D-120 Flag help ends with the allowed values and the default
+
+- `--help` showed the first sentence of a flag's description, and the values
+  and the default are usually further on: for `--ai-model` it named no
+  model. Each flag of an API command now ends with what its schema fixes, in
+  one pair of parentheses: `(required; one of: triangle, quad; default
+  triangle)`, `any of:` for a list. They come from the same schema as
+  `meshy schema`, so a value the API adds shows up without a release
+  (D-103), and nothing is restated by hand.
+- Up to 15 values are listed. Of a longer list help shows the first 8, how
+  many more there are and the command that has them: `and 15 more in meshy
+  schema tasks list`. That keeps every model name in sight (the longest
+  model list has 11) and cuts the one list that is a catalog of task types.
+  The default is shown even when the cut leaves it out. Wrapping the help was
+  not chosen: the rest of it leaves long lines to the terminal, and one line
+  a flag is what `grep` and scripts read.
+- A Creative Lab command is not in `meshy schema`, so its help lists every
+  value. Its defaults moved from the descriptions into the schemas, so help
+  says them once and the same way.
+- A default the schema does not fix is not shown: `--should-remesh` and
+  `--topology` depend on the model, and only the description says how. A
+  number's range is not shown either. The schema's bounds can be wider than
+  the rule (`--base-thickness-mm` has a minimum of 0 there and takes 0.1 to
+  10; `--page-size` takes 255 and returns at most 100 items), so help would
+  contradict the sentence before it. `null` is left out: a flag cannot
+  send it.
+- A boolean shows `[=true|false]`, as the CLI's own flags do: with a default
+  of `true`, `--should-texture=false` is the only use of the flag.
+- A sentence the reference wraps over two lines is no longer cut at the line
+  break, which would leave the values after half a sentence.
+- Help only: flag names, what is sent and what is checked are unchanged, and
+  a value the CLI does not know is still sent with a warning.
+- Reviewer check: golden flag help for `image-to-3d create`, `tasks list` and
+  `creative-lab lamp prototype create`, and a loop over every API command
+  that holds each flag to one line of at most 420 characters with its values
+  and default.

@@ -117,7 +117,10 @@ only refer to operations and fields the spec has. After either changes:
 go generate ./internal/catalog
 ```
 
-`go test ./...` fails when `internal/catalog/catalog.json` is stale.
+`go test ./...` fails when `internal/catalog/catalog.json` is stale. A new
+spec can also change the golden flag help in `internal/cmd/testdata/help`:
+rewrite it with `go test ./internal/cmd -run TestFlagHelpGolden -update` and
+read the diff.
 That catalog is the one built into a release. At run time the CLI builds its
 catalog the same way from the spec the docs site publishes
 (`internal/catalog/live`, `build.Runtime`), with the overlay the binary
