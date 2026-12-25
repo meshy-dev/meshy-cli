@@ -88,7 +88,8 @@ response_scopes:
 #     holds. Not listed: a pair it accepts, using one and ignoring the other,
 #     and a conflict that depends on another field's value (Image to 3D and
 #     Multi-Image to 3D refuse texture_prompt with texture_image_url only when
-#     should_texture is true; Text to 3D only with some modes).
+#     should_texture is true; Text to 3D only with some modes; Resize refuses
+#     auto_size with a size only when it is true).
 #   one_of: groups of fields of which a request must send at least one,
 #     because the API refuses a request with none of them whatever else it
 #     holds. A group listed under exclusive too takes exactly one. Not
@@ -218,6 +219,7 @@ operations:
     media: {model_url: model}
     exclusive:
       - [input_task_id, model_url]
+      - [resize_height, resize_longest_side]
     one_of:
       - [input_task_id, model_url]
       - [resize_height, resize_longest_side, auto_size, origin_at]

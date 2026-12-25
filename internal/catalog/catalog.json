@@ -2469,6 +2469,10 @@
         [
           "input_task_id",
           "model_url"
+        ],
+        [
+          "resize_height",
+          "resize_longest_side"
         ]
       ],
       "one_of": [

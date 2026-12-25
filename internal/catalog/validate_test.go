@@ -329,6 +329,12 @@ func TestEmbeddedOneOfGroups(t *testing.T) {
 	if _, err := i23.Validate(Request{Body: obj{"image_url": "https://x/a.png", "input_task_id": "t0"}}); err != nil {
 		t.Errorf("image-to-3d with both inputs: %v", err)
 	}
+	// Whether Resize takes auto_size beside a size depends on its value, so
+	// that is the API's to say.
+	resize := cat.Find([]string{"resize", "create"})
+	if _, err := resize.Validate(Request{Body: obj{"input_task_id": "t0", "resize_height": 1, "auto_size": false}}); err != nil {
+		t.Errorf("resize with a height and auto_size false: %v", err)
+	}
 }
 
 // A dotted field goes inside its object, made when missing, which keeps its
