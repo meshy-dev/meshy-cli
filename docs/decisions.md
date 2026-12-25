@@ -3046,3 +3046,31 @@ a refused image `validation` (exit 4), with a hint.*
   in `overlay/cli.yaml` and in `TestEmbeddedOneOfGroups`, which sends each
   member of a group alone and none of it; the limits are held by
   `TestInlineMediaHoldsTheAPILimits` and `TestInlineLimitsAreTheReferences`.
+
+## D-122 A release stops when its copy of the API spec is stale
+
+- A release embeds `spec/openapi.v2.json`, which commands use until the first
+  fetch of the published spec, offline, and with `MESHY_CATALOG=embedded`
+  (D-103). Refreshing it before a release was a step in `spec/README.md` that
+  nothing checked, and 1.0.0 to 1.2.0 shipped the same copy while the
+  published spec moved on. `release.yml` now runs `cmd/check-spec` before it
+  builds anything, and stops when the copy is not the published spec.
+- The check compares what the two specs hold, not their versions or their
+  bytes. The docs site also publishes the same spec again under a new
+  `info.version`, so comparing versions would stop a release whose copy was
+  refreshed hours before, with nothing to gain from another refresh. Any
+  other difference counts, in either direction: a published spec that went
+  back to an earlier one is still the API of the day.
+- A published spec that cannot be fetched or read stops the release too: a
+  check that passes when it learned nothing would not be noticed.
+  `allow-stale-spec`, an input of the workflow, turns either result into a
+  warning on the run, for a release that cannot wait. A run that resumes a
+  release (its tag exists at this commit) only warns as well: packages may
+  already be published from the commit, and stopping would leave the
+  release half done.
+- The check runs in the release only, not on pull requests, where a change
+  to the published spec would fail work that has nothing to do with it.
+- Reviewer check: the tests cover the same spec, one with only another
+  version, one with other content, a published spec that cannot be fetched
+  or read, each with and without `-allow-stale`, and an embedded copy that
+  cannot be read, which always fails.

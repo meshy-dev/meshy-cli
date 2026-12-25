@@ -24,6 +24,8 @@ copied from.
 ## Updating it
 
 Refresh the copy before a release, so the fallback is the spec of the day.
+The release stops when the copy is stale; `go run ./cmd/check-spec` says
+whether it is.
 Never edit `openapi.v2.json` by hand.
 
 ```sh
