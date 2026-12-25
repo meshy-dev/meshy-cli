@@ -221,16 +221,19 @@ when there is one; `error.hint` says the same for a person.
   two streams apart: with `2>&1` the lines come before the envelope. No flag
   turns them off; `2>/dev/null` does.
 - **A shell or host with a time limit** may kill a command while it waits.
-  Give the wait a `--timeout` below that limit, so that it exits 8 with its
-  envelope, and repeat `tasks wait <id>` until the task is final. A stop with
-  SIGTERM still prints the envelope (as Ctrl-C below); a hard kill prints
-  none. Then do not run the create or `make` again, which would pay for a
-  second task. Take the id from the `accepted` line, or from the journal:
-  `meshy operations list` has the create, oldest first, with its `state` and
-  `task_id`. `accepted`: `meshy tasks wait <task-id>` (with `-o` to save the
-  files), run with the same credential and API base; for Creative Lab, the
-  stage's own `wait`. `started`: the kill came before the answer, so whether
-  there is a task is unknown, as above.
+  `--timeout` covers the wait alone: not the create before it, which may
+  send a local file inline and has a read timeout of its own (120 seconds by
+  default), nor the files `-o` saves after it. So give it a value that leaves
+  room for both under that limit. If the task is not final by then, the
+  command exits 8 with its envelope: repeat `tasks wait <id>`, with the same
+  room, until it is. A stop with SIGTERM still prints the envelope (as Ctrl-C
+  below); a hard kill prints none. Then do not run the create or `make` again,
+  which would pay for a second task. Take the id from the `accepted` line, or
+  from the journal: `meshy operations list` has the create, oldest first, with
+  its `state` and `task_id`. `accepted`: `meshy tasks wait <task-id>` (with
+  `-o` to save the files), run with the same credential and API base; for
+  Creative Lab, the stage's own `wait`. `started`: the kill came before the
+  answer, so whether there is a task is unknown, as above.
 - **Ctrl-C** stops waiting, streaming or downloading (exit 130) and deletes
   nothing on the server. The envelope follows the rules above:
   `result.submission.task_id` once a create was accepted, an unknown outcome

@@ -2839,9 +2839,13 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   login changed meanwhile, which is known only after the line.
 - `tasks stream` follows the same rule in `json`. In `ndjson` its events are
   already lines on stdout, so stderr has none.
-- A reader that closes stderr after the line it wanted does not end the wait:
-  the line is dropped, where Go would end the process with SIGPIPE before the
-  result of a paid task reached stdout.
+- A reader that closes stderr after the line it wanted does not end the run:
+  what it no longer reads is dropped, where Go would end the process with
+  SIGPIPE before the result of a paid task reached stdout. That holds for
+  every write to stderr and not for these lines alone, as a wait that timed
+  out or failed writes its `error:` line before its envelope. A closed stdout
+  still ends the process, and a program the CLI runs (npm) gets the stderr of
+  the process itself, so it still finds a terminal there.
 - No flag for it: `2>/dev/null` silences it, and `2>&1` was never a way to
   read the envelope, since a failure's `error:` line is on stderr too.
 - What changes for a script: a wait that succeeded wrote nothing to stderr
@@ -2850,4 +2854,5 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 - Reviewer check: `internal/cmd` tests the lines of `make`, `create --wait`,
   `tasks wait` and `tasks stream`, with one envelope on stdout; the
   `accepted` line when no read of the task was answered; no line from a
-  create that does not wait; and a wait whose stderr nobody reads.
+  create that does not wait; and, with a stderr nobody reads, the envelope
+  and exit code of a wait that succeeded, failed or timed out.
