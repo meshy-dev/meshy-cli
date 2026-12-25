@@ -138,6 +138,24 @@ func Dir(getenv func(string) string) (string, error) {
 	return filepath.Join(dir, "operations"), nil
 }
 
+// ErrNoAccess marks a failure to write the journal, or to look at it: the
+// journal itself, not a record in it, is out of this process's reach.
+var ErrNoAccess = errors.New("operations journal not accessible")
+
+func noAccess(format string, args ...any) error {
+	e := output.Errorf(output.CodeLocalIO, format, args...)
+	e.Err = ErrNoAccess
+	return e
+}
+
+// Lacks reports whether the journal certainly has no record of operation id,
+// without the lock, so it also answers for a journal that cannot be written.
+// A journal that cannot be looked at may have one.
+func (s *Store) Lacks(id string) bool {
+	_, err := os.Lstat(s.path(id))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 // Begin starts operation id for a request, under the journal lock. When a
 // record with that id exists for the same request it is returned with
 // existing set, and nothing is written. When it exists for a different
@@ -343,7 +361,7 @@ func (s *Store) present() (bool, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return false, nil
 	}
-	return false, output.Errorf(output.CodeLocalIO, "cannot read the operations journal %s: %v", s.Root, err)
+	return false, noAccess("cannot read the operations journal %s: %v", s.Root, err)
 }
 
 // reading runs a read of the journal. On Windows it holds the journal lock:
@@ -546,11 +564,11 @@ func (s *Store) publish(path string, rec *Record, exclusive bool) error {
 	b = append(b, '\n')
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return output.Errorf(output.CodeLocalIO, "cannot create %s: %v", dir, err)
+		return noAccess("cannot create %s: %v", dir, err)
 	}
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
-		return output.Errorf(output.CodeLocalIO, "cannot write %s: %v", path, err)
+		return noAccess("cannot write %s: %v", path, err)
 	}
 	defer os.Remove(tmp.Name())
 	_, werr := tmp.Write(b)
@@ -571,7 +589,7 @@ func (s *Store) publish(path string, rec *Record, exclusive bool) error {
 		}
 	}
 	if werr != nil {
-		return output.Errorf(output.CodeLocalIO, "cannot write %s: %v", path, werr)
+		return noAccess("cannot write %s: %v", path, werr)
 	}
 	return nil
 }

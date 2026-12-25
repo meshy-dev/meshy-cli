@@ -104,6 +104,23 @@ to). A host whose shell cannot write `MESHY_CONFIG_DIR` sets
 create sends nothing when its operation cannot be recorded. It is the older
 name of `MESHY_STATE_DIR`, which wins when both are set.
 
+**Sandboxed shells:** where a shell cannot write `MESHY_CONFIG_DIR` (an agent's
+sandbox that allows writes in the project only), every create stops with exit 11
+before it is sent, since its operation cannot be recorded. Give the journal a
+directory the shell can write:
+
+```bash
+export MESHY_STATE_DIR="$PWD/.meshy"    # the records go to .meshy/operations/
+```
+
+Use an absolute path, and the same one for every `meshy` command of the job: a
+journal knows only the creates recorded in it. `--operation-id` returns a
+recorded outcome, and `meshy operations` finds a record, only in the journal
+that has it, so a create repeated with its `--operation-id` under another
+`MESHY_STATE_DIR` is sent, and charged, again. The records hold no key; keep
+the directory out of version control. Only the journal moves: an OAuth login due
+for a refresh still needs to write `MESHY_CONFIG_DIR`.
+
 ## One model, one command
 
 `make` runs the documented flow as one task, so a caller who wants a model does

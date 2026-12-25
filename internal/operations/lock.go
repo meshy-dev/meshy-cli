@@ -25,7 +25,7 @@ var lockTimeout = 10 * time.Second
 func (s *Store) locked(fn func() error) error {
 	path := filepath.Join(s.Root, "locks", "operations.lock")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return output.Errorf(output.CodeLocalIO, "cannot create the operations journal under %s: %v", s.Root, err)
+		return noAccess("cannot create the operations journal under %s: %v", s.Root, err)
 	}
 	deadline := time.Now().Add(lockTimeout)
 	for {
@@ -36,7 +36,7 @@ func (s *Store) locked(fn func() error) error {
 			return fn()
 		}
 		if !errors.Is(err, fs.ErrExist) {
-			return output.Errorf(output.CodeLocalIO, "cannot take the operations journal lock %s: %v", path, err)
+			return noAccess("cannot take the operations journal lock %s: %v", path, err)
 		}
 		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) > lockStale {
 			os.Remove(path)

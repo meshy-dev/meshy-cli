@@ -105,7 +105,7 @@ answer, with the same `--api-key-file` or `--profile` the job uses.
 | `timed_out` (8) | On `auth login`, the sign-in code expired: run the same login again ([auth.md](auth.md), section 2). Otherwise wait again on the same task: `error.recovery.command` is the wait to run. After `make -o`, a create with `--wait -o` or `tasks wait -o`, that wait also saves the files; never run the `make` or the create again to get them, which is a new paid task. After a `download` of a task still running, it only waits: once the task has SUCCEEDED, run the same `download` again (same `--asset`, `-o` and identity), as `error.hint` says. |
 | `credit` (9) | `error.details.code` names the cause: `insufficient_credits`, `credit_limit_reached` (a member, workspace or key limit) or `plan_upgrade_required` (the plan does not allow this request; credits do not lift it, so the error has no `error.recovery` and its hint names the plans page, <https://www.meshy.ai/pricing>; do not suggest a balance check or a top-up, even when an older CLI's `error.recovery` does). Report the cause and do not send the same request again. `plan_upgrade_required` is about this one request (a kind of task, a model, a download), not the whole account: a Free plan creates tasks with a login too, as Meshy decides per request. Tell the user this step needs a plan upgrade, and go on with steps that do not depend on it. On a step that saves files (`-o`, `download`), `plan_upgrade_required` means the plan does not download that file (on a Free plan, a model's files may need a paid plan or extra downloads): the task SUCCEEDED and stays. |
 | `submission_unknown` (10) | Reconcile first (below); never send the create again on your own. |
-| `local_io` (11) | Fix the path or permissions, or choose another path when the target holds files that are not that task's own; then run the same `-o` or `download` again. |
+| `local_io` (11) | Fix the path or permissions, or choose another path when the target holds files that are not that task's own; then run the same `-o` or `download` again. A create that cannot write the operations journal (a sandbox; `nothing was submitted`) made no task: do as `error.hint` says. When it names `MESHY_STATE_DIR` to set, use one absolute path in the workspace for every `meshy` command of the job, `operations` included. |
 | `check_failed`, `check_unknown` (12, 13) | Read the check's details; never present an unknown result as a pass. |
 | `conflict` (14) | A delete of a task that is running: see *Deleting a task*. |
 | `interrupted` (130) | Keep the task and operation ids; if a create was in flight, reconcile before continuing. |
@@ -168,8 +168,9 @@ again, send it again as a new paid create: for an API create or `make`, release 
 first with `meshy operations resolve OPERATION_ID --not-created` (an API create run again with
 `--operation-id OPERATION_ID` is refused until then); for `meshy api POST …`, there is nothing to
 release. A record still at `started` (the process was killed mid-request) is reconciled the same
-way. These `operations` commands are local and need no sign-in. Do not generate another
-operation id to get around a record. Changing the credential or account during recovery can
+way. These `operations` commands are local and need no sign-in, but they read one journal: run
+them with the `MESHY_STATE_DIR` the create had, if any. Do not generate another operation id to
+get around a record. Changing the credential or account during recovery can
 also cause an operation conflict.
 
 If a task id is already known, read or wait on **that same task** with `tasks get` or

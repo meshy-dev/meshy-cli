@@ -101,6 +101,12 @@ D-097 and D-098 are the entries below.
   `MESHY_CONFIG_DIR`.
 - `MESHY_STATE_DIR` wins when both names are set. The alias stays: a DeepSeek
   Harness plugin can set only `DSH_*` variables (D-088).
+- A create whose journal cannot be written still sends nothing (`local_io`, exit
+  11), and its hint names `MESHY_STATE_DIR`. The CLI does not pick another
+  directory by itself: a journal in a place the caller did not choose would not
+  be read by the next command, and the same `--operation-id` would create again.
+  For the same reason the hint says not to move the journal when it has, or may
+  have, a record of the `--operation-id`.
 - States: `started` → `accepted | rejected | unknown | not_submitted`. Records hold
   resource, endpoint, API origin, credential fingerprint (sha256 of profile/origin,
   never the key), payload fingerprint (sha256 of canonical JSON with media data URIs
