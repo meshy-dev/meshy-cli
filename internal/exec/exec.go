@@ -145,7 +145,11 @@ func (o Options) reconcile() string {
 type Plan struct {
 	DryRun  bool        `json:"dry_run"`
 	Request PlanRequest `json:"request"`
+	Note    string      `json:"note"`
 }
+
+// PlanNote says what a dry run did not check.
+const PlanNote = "Checked on this machine only: the API has not seen this request and may still refuse it."
 
 // PlanRequest is a request that was not sent.
 type PlanRequest struct {
@@ -263,7 +267,7 @@ func planOf(call Call, target string) Plan {
 	if call.Body != nil {
 		body = call.Body
 	}
-	return Plan{DryRun: true, Request: PlanRequest{Method: call.Method, URL: target, Headers: headers, Body: body}}
+	return Plan{DryRun: true, Request: PlanRequest{Method: call.Method, URL: target, Headers: headers, Body: body}, Note: PlanNote}
 }
 
 // isInterrupt reports whether err is the run's context ending (Ctrl-C or a

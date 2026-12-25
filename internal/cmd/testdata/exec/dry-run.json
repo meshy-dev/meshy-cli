@@ -20,7 +20,8 @@
         "texture_model": "meshy-6",
         "texture_prompt": "weathered bronze"
       }
-    }
+    },
+    "note": "Checked on this machine only: the API has not seen this request and may still refuse it."
   },
   "error": null,
   "warnings": [
