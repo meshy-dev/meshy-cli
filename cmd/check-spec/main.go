@@ -51,24 +51,28 @@ func run(file, url string, allowStale bool, getenv func(string) string, stdout i
 		return 1
 	}
 
-	var problem string
+	// problem is what is wrong, and remedy what to do before starting again. A
+	// run that goes on is not told the remedy: when it resumes a tagged
+	// release, no new commit can release that version.
+	var problem, remedy string
 	published, publishedVersion, err := fetch(ctx, url, getenv)
 	switch {
 	case err != nil:
-		problem = fmt.Sprintf("Cannot tell whether %s is stale, so run this check again: %v", file, err)
+		problem = fmt.Sprintf("Cannot tell whether %s is stale: %v.", file, err)
+		remedy = "Run this check again once the docs site answers."
 	case !reflect.DeepEqual(embedded, published):
-		problem = fmt.Sprintf("%s is stale: it is %s, and %s publishes %s with other content. "+
-			"Refresh it with the commands under \"Updating it\" in spec/README.md, merge that, and release from the new commit.",
+		problem = fmt.Sprintf("%s is stale: it is %s, and %s publishes %s with other content.",
 			file, embeddedVersion, url, publishedVersion)
+		remedy = "Refresh it with the commands under \"Updating it\" in spec/README.md, merge that, and release from the new commit."
 	default:
 		fmt.Fprintf(stdout, "%s (%s) is the spec %s publishes (%s)\n", file, embeddedVersion, url, publishedVersion)
 		return 0
 	}
 	if allowStale {
-		annotate(stdout, "warning", "Continuing with -allow-stale. "+problem)
+		annotate(stdout, "warning", problem+" The release goes on with this copy; refresh it before the next one.")
 		return 0
 	}
-	annotate(stdout, "error", problem)
+	annotate(stdout, "error", problem+" "+remedy)
 	return 1
 }
 

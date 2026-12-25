@@ -54,13 +54,14 @@ func TestRun(t *testing.T) {
 		status int
 		body   string
 		want   []string // what a problem says; none when the copy is current
+		remedy string   // what the failure adds, and the warning leaves out
 	}{
-		{"the same bytes", 200, embedded, nil},
-		{"only info.version changed", 200, republished, nil},
-		{"other content", 200, changed, []string{"is stale", "v1.9.0+aaa", "v1.10.0+bbb", `"Updating it" in spec/README.md`}},
-		{"the docs site is down", 503, "", []string{"Cannot tell", "HTTP 503"}},
-		{"a page, not a spec", 200, "<!doctype html>", []string{"Cannot tell", specURL}},
-		{"a spec without paths", 200, `{"openapi":"3.1.0","info":{"version":"v2"}}`, []string{"Cannot tell", "no paths"}},
+		{"the same bytes", 200, embedded, nil, ""},
+		{"only info.version changed", 200, republished, nil, ""},
+		{"other content", 200, changed, []string{"is stale", "v1.9.0+aaa", "v1.10.0+bbb"}, `"Updating it" in spec/README.md, merge that, and release from the new commit`},
+		{"the docs site is down", 503, "", []string{"Cannot tell", "HTTP 503"}, "Run this check again"},
+		{"a page, not a spec", 200, "<!doctype html>", []string{"Cannot tell", specURL}, "Run this check again"},
+		{"a spec without paths", 200, `{"openapi":"3.1.0","info":{"version":"v2"}}`, []string{"Cannot tell", "no paths"}, "Run this check again"},
 	} {
 		for _, allowStale := range []bool{false, true} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -77,13 +78,16 @@ func TestRun(t *testing.T) {
 				}
 				got := out.String()
 				if code != wantCode || !strings.HasPrefix(got, prefix) || strings.Count(got, "\n") != 1 ||
-					(tc.want == nil && strings.Contains(got, "::")) || strings.Contains(got, "-allow-stale") != (tc.want != nil && allowStale) {
+					(tc.want == nil && strings.Contains(got, "::")) || strings.Contains(got, "The release goes on") != (tc.want != nil && allowStale) {
 					t.Fatalf("allowStale %v: exit %d, output %q", allowStale, code, got)
 				}
 				for _, w := range tc.want {
 					if !strings.Contains(got, w) {
 						t.Errorf("output %q does not say %q", got, w)
 					}
+				}
+				if tc.want != nil && strings.Contains(got, tc.remedy) == allowStale {
+					t.Errorf("allowStale %v: output %q, remedy %q", allowStale, got, tc.remedy)
 				}
 			})
 		}

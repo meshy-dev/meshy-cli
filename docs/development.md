@@ -56,9 +56,11 @@ locally, which sends no credential:
 go run ./cmd/check-spec
 ```
 
-For a release that cannot wait, tick `allow-stale-spec` when you start the
-workflow: the run warns and goes on (D-122). It does the same when the docs
-site cannot be read, and when it resumes a release whose tag exists.
+The release also stops when the published spec cannot be read; start it again
+once the docs site answers. For a release that cannot wait, tick
+`allow-stale-spec` when you start the workflow: in either case the run then
+warns and goes on (D-122). A run that resumes a release whose tag exists only
+warns, without the input.
 
 After npm publication, the `mirror` job in `release.yml` checks `meshy-cli`,
 `@meshy-ai/cli` and all platform pins on npm and npmmirror while the GitHub

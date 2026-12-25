@@ -20,9 +20,11 @@ name: release
 #
 # The release embeds spec/openapi.v2.json, and stops before it builds anything
 # when the docs site now publishes another spec: refresh the copy as
-# spec/README.md says, merge that and release from the new commit. For a
-# release that cannot wait, tick allow-stale-spec: the run then only warns. So
-# does a run for a commit already tagged, whose copy can no longer change.
+# spec/README.md says, merge that and release from the new commit. It also
+# stops when the published spec cannot be read: start it again once the docs
+# site answers. For a release that cannot wait, tick allow-stale-spec: in
+# either case the run then only warns. So does a run for a commit already
+# tagged, whose copy can no longer change.
 #
 # Release one version per dist-tag at a time: once a newer version's run has
 # started, do not rerun an older one. Its rerun would publish the packages it
@@ -42,7 +44,7 @@ on:
   workflow_dispatch:
     inputs:
       allow-stale-spec:
-        description: "Urgent release: only warn when the embedded API spec is not the one the docs site publishes"
+        description: "Urgent release: only warn when the embedded API spec is stale or the published one cannot be read"
         type: boolean
         default: false
 
