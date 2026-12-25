@@ -35,8 +35,10 @@ const (
 
 	teamDeniedHint   = "The account is not a member of the team this request names: check the team, or use a credential of that team."
 	accessDeniedHint = "Meshy refused this account or credential, for the reason the message gives: sending the same request again does not change that. If you think it is wrong, contact Meshy support."
-	moderationHint   = "Content moderation refused the input: change the prompt or the images before you send the request again."
+	moderationHint   = "Content moderation refused the input: change the prompt, image or video in the request before you send it again."
 	ipFilterHint     = "Your organization's IP filtering refused the input or a task's files: change the input, or ask your organization's administrator about its IP whitelist."
+	// creativeLabIPHint is for creativeLabImageRefused.
+	creativeLabIPHint = "Your team has IP Filtering turned on, and Meshy flagged the image, or the task's image, for third-party intellectual property: start again from an image you have the rights to use."
 )
 
 // RouteNotFound is where the path of a request came from, which decides
@@ -53,12 +55,17 @@ const (
 
 // ResponseError is the envelope error for a response that is not a 2xx.
 // error.code comes from the HTTP status, as in the 0.x releases, and for a
-// 403 from what the body says it refused (output.CodeForAPIError); the v2
-// body's type, code, doc_url and required_scopes (as
-// apiv2/client.ParseError reads them) go in error.details.
+// 403 from what the body says it refused (output.CodeForAPIError, and
+// creativeLabImageRefused for the one without a code); the v2 body's type,
+// code, doc_url and required_scopes (as apiv2/client.ParseError reads them)
+// go in error.details.
 func ResponseError(c Call, resp *Response, cred credential.Credential, route RouteNotFound) *output.Error {
 	body := client.ParseError(resp)
 	code := output.CodeForAPIError(resp.Status, body.Type, body.Code)
+	imageRefused := creativeLabImageRefused(c, body)
+	if imageRefused {
+		code = output.CodeValidation
+	}
 	e := &output.Error{
 		Code:       code,
 		HTTPStatus: resp.Status,
@@ -98,6 +105,8 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 	e.Message = fmt.Sprintf("%s %s returned %d: %s", c.Method, c.Path, resp.Status, msg)
 
 	switch {
+	case imageRefused:
+		e.Hint = creativeLabIPHint
 	case code == output.CodeAuth && resp.Status == http.StatusForbidden:
 		forbiddenHint(e, c, cred, body)
 	case code == output.CodeAuth:
@@ -132,6 +141,27 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 	return e
 }
 
+// isCreativeLab reports whether c is a request to the Creative Lab API,
+// which has no v2 and no v2 error body.
+func isCreativeLab(c Call) bool { return strings.HasPrefix(c.Path, "/creative-lab/") }
+
+// creativeLabImageRefused reports whether a response to c is Creative Lab's
+// refusal of an image by the team's IP Filtering. That 403 has a message
+// and no code, as one to a banned account has, so the message alone tells
+// it: a create says that the content was flagged, a read of the task, or a
+// create that builds on it, only what for. A 403 with another message is
+// not taken for one.
+func creativeLabImageRefused(c Call, body *client.APIError) bool {
+	if body.Status != http.StatusForbidden || !isCreativeLab(c) || body.Type != "" || body.Code != "" {
+		return false
+	}
+	switch body.Message {
+	case "prohibited content", "intellectual property content":
+		return true
+	}
+	return strings.HasPrefix(body.Message, "Content flagged for intellectual property violation")
+}
+
 // forbiddenHint gives e, a 403 that refused the credential or its account,
 // its hint, and the recovery a refusal for permissions has.
 func forbiddenHint(e *output.Error, c Call, cred credential.Credential, body *client.APIError) {
@@ -140,7 +170,7 @@ func forbiddenHint(e *output.Error, c Call, cred credential.Credential, body *cl
 		// Outside the v2 API it refuses every credential restricted to some
 		// permissions, which a login's token is: Creative Lab, which has no
 		// v2, takes an API key with full access.
-		creativeLab := strings.HasPrefix(c.Path, "/creative-lab/")
+		creativeLab := isCreativeLab(c)
 		switch {
 		case creativeLab && cred.Kind == credential.OAuth:
 			e.Recovery = &output.Recovery{Action: "use_api_key"}

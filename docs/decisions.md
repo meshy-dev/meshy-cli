@@ -1991,7 +1991,8 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 
 ## D-102 Creative Lab's 403 to a login says to use an API key
 
-*D-119 made that refusal `auth` (exit 3); its recovery and hint are unchanged.*
+*D-119 made that refusal `auth` (exit 3), its recovery and hint unchanged, and
+a refused image `validation` (exit 4), with a hint.*
 
 - The Creative Lab API has no v2 and refuses a login's token with a 403
   `scope_not_granted` ("only API v2 honors" its permissions). That was a
@@ -2882,6 +2883,20 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   - `plan_upgrade_required` is `credit` (exit 9), as its 402 is (D-117), so
     one cause has one exit code whatever the endpoint;
   - a 403 whose body names none of these stays `server`.
+- One refusal is known by its message. Creative Lab has no v2 error body, and
+  when a team's IP Filtering flags an image it answers a message without a
+  code, as it does for a banned account. It is an input to change, so
+  `exec.ResponseError` makes it `validation` too, with a hint
+  (`creativeLabImageRefused`): on a `/creative-lab/` path only, with no code,
+  and for the messages known from it:
+  `Content flagged for intellectual property violation` (a create, sometimes
+  with what it saw after it), and `prohibited content` or
+  `intellectual property content` (a task flagged when it is read or built
+  on). Matching text is brittle, so it fails safe: a message that changes,
+  or that only names what was flagged, is `server` with the message shown,
+  as every other 403 without a code is. The opposite rule, an image refusal
+  unless the message is about the account, would tell a banned account to
+  change its image.
 - No exit code is new. Two of the classes are the closest the table has, not
   an exact fit. `auth` for `access_denied` and `team_access_denied`: signing
   in again does not lift them, but what the API refused is the caller, and
@@ -2917,6 +2932,7 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   documents for a 403, and of an unknown one by its type; `internal/exec`
   the hint of each; `internal/cmd` a missing permission met with a stored
   login on each site, on another API base, with a host app's login and with
-  an API key, by a read and by the stream; Creative Lab, the download
+  an API key, by a read and by the stream; Creative Lab's refusals of a
+  login, of an image and of a banned account; the download
   operation and `auth whoami`; and the lookup hint of generated, hand-written
   and unknown commands.

@@ -521,6 +521,63 @@ func TestCreativeLabRefusesALoginAndSaysToUseAKey(t *testing.T) {
 	}
 }
 
+// An image that a team's IP Filtering refuses is an input to change, not a
+// server fault, though Creative Lab's 403 for it has a message and no code.
+// A 403 there with another message, and the same message from the v2 API,
+// stay server errors.
+func TestCreativeLabRefusesAnImage(t *testing.T) {
+	const hint = "Your team has IP Filtering turned on, and Meshy flagged the image, or the task's image, for third-party intellectual property: start again from an image you have the rights to use."
+	create := []string{"creative-lab", "figure", "prototype", "create", "--image-url", "https://example.com/a.png"}
+	build := []string{"creative-lab", "figure", "build", "create", "--input-task-id", clTaskID}
+	get := []string{"creative-lab", "figure", "prototype", "get", clTaskID}
+	for name, c := range map[string]struct {
+		args    []string
+		message string
+		code    output.Code
+	}{
+		"a create":                     {create, "Content flagged for intellectual property violation", output.CodeValidation},
+		"a create, with what it saw":   {create, "Content flagged for intellectual property violation (a character)", output.CodeValidation},
+		"a create without stages":      {[]string{"creative-lab", "fidget-collapsible", "create", "--image-url", "https://example.com/a.png"}, "Content flagged for intellectual property violation", output.CodeValidation},
+		"a build of a flagged task":    {build, "prohibited content", output.CodeValidation},
+		"a get":                        {get, "prohibited content", output.CodeValidation},
+		"a get, the other message":     {get, "intellectual property content", output.CodeValidation},
+		"a wait":                       {[]string{"creative-lab", "figure", "prototype", "wait", clTaskID}, "prohibited content", output.CodeValidation},
+		"a download":                   {[]string{"creative-lab", "figure", "prototype", "download", clTaskID, "-o", "figure/"}, "prohibited content", output.CodeValidation},
+		"a create by a banned account": {create, "Account is banned", output.CodeServer},
+		"a get by a banned account":    {get, "Account is banned", output.CodeServer},
+		"the message from the v2 API":  {[]string{"tasks", "get", taskID}, "prohibited content", output.CodeServer},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				json.NewEncoder(w).Encode(map[string]string{"message": c.message})
+			})
+			t.Chdir(t.TempDir())
+			e := newAuthEnv(t)
+			e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
+			e["MESHY_API_KEY"] = "msy_test_key"
+			r, env := e.run(t, c.args...)
+			if r.code != output.ExitCode(c.code) || field(env, "error.code") != string(c.code) || field(env, "error.http_status") != 403.0 {
+				t.Fatalf("exit %d, error %v; want %s, 403", r.code, field(env, "error"), c.code)
+			}
+			var want any
+			if c.code == output.CodeValidation {
+				want = hint
+			}
+			if got := field(env, "error.hint"); got != want {
+				t.Errorf("error.hint\n got %v\nwant %v", got, want)
+			}
+			if rec := field(env, "error.recovery"); rec != nil {
+				t.Errorf("recovery %v, want none", rec)
+			}
+			if msg, _ := field(env, "error.message").(string); !strings.Contains(msg, c.message) {
+				t.Errorf("error.message %q does not carry the API's %q", msg, c.message)
+			}
+		})
+	}
+}
+
 // The Creative Lab refusal of a login works as written on the same site:
 // the key in MESHY_API_KEY, the command run without --profile. The stored
 // login and the active profile stay as they were.
