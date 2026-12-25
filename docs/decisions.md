@@ -1991,6 +1991,8 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 
 ## D-102 Creative Lab's 403 to a login says to use an API key
 
+*D-119 made that refusal `auth` (exit 3); its recovery and hint are unchanged.*
+
 - The Creative Lab API has no v2 and refuses a login's token with a 403
   `scope_not_granted` ("only API v2 honors" its permissions). That was a
   plain `server` error with no recovery, though only an API key works
@@ -2725,6 +2727,8 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 
 ## D-116 `meshy auth whoami` asks the site whose the credential is, and the account's plan
 
+*D-119 made the two 403s with a hint `auth` (exit 3).*
+
 - People, agents and host apps ask which account a credential acts for and
   on which plan, and want the answer as of now: a plan changes when the
   account upgrades. The site answers at its OpenID Connect userinfo
@@ -2786,6 +2790,8 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   `pretty` or with `--debug`.
 
 ## D-117 A 402 for the plan suggests no top-up
+
+*D-119 made a 403 with the same code `credit` (exit 9) too.*
 
 - A 402 got the same recovery and hint whatever its cause: `top_up` with
   `meshy balance get`, and a hint to buy credits. When the API names the
@@ -2856,3 +2862,61 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
   `accepted` line when no read of the task was answered; no line from a
   create that does not wait; and, with a stderr nobody reads, the envelope
   and exit code of a wait that succeeded, failed or timed out.
+
+## D-119 A 403 is sorted by what the API refused, and an unknown flag says where to look
+
+- Every 403 was `server` (exit 1) with no hint, except Creative Lab's to a
+  login (D-102). The API answers 403 for four different things: a permission
+  the credential lacks, the credential or account itself, the plan, and
+  input that content moderation blocked. `server` reads as a fault of
+  Meshy's that passes, when none of the four does by itself; the permissions
+  the API said were missing were dropped; and the exit-code table already
+  gave exit 3 to a login without a permission.
+- `output.CodeForAPIError` sorts a 403 by the body's `code`, then by its
+  `type`, as the API asks of a client that meets a code it does not know:
+  - `scope_not_granted`, `ip_not_authorized` and any other
+    `permission_denied` (`team_access_denied`, `access_denied`, a code to
+    come) are `auth` (exit 3);
+  - `moderation_blocked` and the codes that start with it, and any other
+    `invalid_input`, are `validation` (exit 4);
+  - `plan_upgrade_required` is `credit` (exit 9), as its 402 is (D-117), so
+    one cause has one exit code whatever the endpoint;
+  - a 403 whose body names none of these stays `server`.
+- No exit code is new. Two of the classes are the closest the table has, not
+  an exact fit. `auth` for `access_denied` and `team_access_denied`: signing
+  in again does not lift them, but what the API refused is the caller, and
+  not the request or its own health; they have no `login` recovery, and
+  their hint says that sending the request again does not help. `validation`
+  for moderation that withholds a finished task's files: nothing in that
+  request is wrong, but the API refused it for its content, not for a fault
+  of its own. A separate exit code for a missing permission was not added:
+  `error.details.code` tells it from a refused login.
+- `error.details.required_scopes` carries the missing permissions, and the
+  hint names them. A stored login's recovery is `login`, with the command
+  that signs that profile in again on its own site (`Resolver.Relogin`), and
+  its hint first runs `meshy catalog refresh`, since a login asks for the
+  permissions the CLI's copy of the API reference lists. A host app's login
+  is made again in the host app. An API key has no recovery: its owner uses
+  another key or edits this one's access. Creative Lab's refusal of a login
+  keeps `use_api_key` (D-102); an API key limited to some permissions, which
+  it refuses too, is told that it takes a key with full access.
+- Moderation gets the same hint from a 400, which some endpoints answer. A
+  download that moderation refuses says the task's files are withheld
+  instead: there is no input to change.
+- `auth whoami` follows (D-116): its two 403s with a hint are `auth`.
+- An unknown command or flag had a message alone. Its hint now names the
+  lookup: `meshy schema <command>` and `--help` for a command generated from
+  the API reference, `--help` alone for a command `meshy schema` does not
+  know. A mistyped command still names the closest one in the message; flags
+  have no such guess, since cobra has none and a wrong flag guessed for a
+  create could change what is paid for.
+- What changes for a script: these 403s exit 3, 4 or 9 where they exited 1,
+  and `error.code` with them. A script that took exit 1 for them reads
+  `error.http_status` or `error.details.code`, which are unchanged.
+- Reviewer check: `internal/output` tests the class of every code the API
+  documents for a 403, and of an unknown one by its type; `internal/exec`
+  the hint of each; `internal/cmd` a missing permission met with a stored
+  login on each site, on another API base, with a host app's login and with
+  an API key, by a read and by the stream; Creative Lab, the download
+  operation and `auth whoami`; and the lookup hint of generated, hand-written
+  and unknown commands.

@@ -43,6 +43,41 @@ func TestCodeForHTTPStatus(t *testing.T) {
 	}
 }
 
+// A 403 takes its code from what the body says it refused; any other
+// status keeps its own, whatever the body says.
+func TestCodeForAPIError(t *testing.T) {
+	for _, c := range []struct {
+		status    int
+		typ, code string
+		want      Code
+	}{
+		{403, "permission_denied", "scope_not_granted", "auth"},
+		{403, "", "scope_not_granted", "auth"},
+		{403, "permission_denied", "ip_not_authorized", "auth"},
+		{403, "", "ip_not_authorized", "auth"},
+		{403, "permission_denied", "team_access_denied", "auth"},
+		{403, "permission_denied", "access_denied", "auth"},
+		{403, "permission_denied", "a_code_to_come", "auth"},
+		{403, "permission_denied", "plan_upgrade_required", "credit"},
+		{403, "invalid_input", "moderation_blocked", "validation"},
+		{403, "invalid_input", "moderation_blocked_nsfw", "validation"},
+		{403, "invalid_input", "moderation_blocked_ip", "validation"},
+		{403, "invalid_input", "moderation_blocked_public_figure", "validation"},
+		{403, "invalid_input", "moderation_blocked_ip_filtering", "validation"},
+		{403, "invalid_input", "input_task_unsupported", "validation"},
+		{403, "", "", "server"},
+		{403, "a_type_to_come", "a_code_to_come", "server"},
+		{400, "invalid_input", "moderation_blocked", "validation"},
+		{402, "permission_denied", "plan_upgrade_required", "credit"},
+		{404, "invalid_input", "input_task_not_found", "not_found"},
+		{503, "service_unavailable", "service_unavailable", "server"},
+	} {
+		if got := CodeForAPIError(c.status, c.typ, c.code); got != c.want {
+			t.Errorf("CodeForAPIError(%d, %q, %q) = %q, want %q", c.status, c.typ, c.code, got, c.want)
+		}
+	}
+}
+
 func TestSuccessEnvelopeJSON(t *testing.T) {
 	b, err := Marshal(Success("tasks.get", map[string]any{"url": "https://x.test/a?b=1&c=<2>"}, nil), JSON)
 	if err != nil {

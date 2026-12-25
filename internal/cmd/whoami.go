@@ -25,8 +25,8 @@ func newAuthWhoamiCommand() *cobra.Command {
 			"account's plan once the site reports it. A line the site does not send is left out: an API\n" +
 			"key gets the account id and plan alone. Unlike auth status it calls the site, refreshing an\n" +
 			"OAuth login that is due as any command does; it spends no credits. A credential the site\n" +
-			"refuses fails with code auth (exit 3). An API key restricted to some permissions, or sent\n" +
-			"from an address outside its IP allowlist, fails with code server (exit 1) and a hint.",
+			"refuses fails with code auth (exit 3), an API key restricted to some permissions, or sent\n" +
+			"from an address outside its IP allowlist, with a hint that says so.",
 		Args: cobra.NoArgs,
 	}
 	c.RunE = RunE(func(ctx context.Context, inv *Invocation, _ []string) (any, []output.Warning, error) {
@@ -135,18 +135,12 @@ func renewedAfter401(ctx context.Context, x *exec.Executor, cred credential.Cred
 	return next, true
 }
 
-// The codes of the site's 403s to an API key at userinfo, as the API's
-// bodies carry them: a key restricted to some permissions, which the site
-// honors on the v2 API alone, and a request from an address outside the
-// key's IP allowlist.
-const (
-	keyScopeNotGranted = "scope_not_granted"
-	keyIPNotAuthorized = "ip_not_authorized"
-)
-
 // userInfoRefused is the error for a userinfo answer other than a 2xx. Its
-// code comes from the status, as for an API response: a 401 is auth (exit
-// 3), a 403 server (exit 1). A login refused is signed in again; an API key
+// code comes from the status and the site's code, as for an API response: a
+// 401 is auth (exit 3), and so is a 403 for a key restricted to some
+// permissions, which the site honors on the v2 API alone, or sent from an
+// address outside its IP allowlist; another 403 is server (exit 1). A login
+// refused is signed in again; an API key
 // refused may be a valid one, since a site that does not answer API keys at
 // userinfo yet refuses every one. An API key refused for its permissions or
 // its IP allowlist gets a hint saying which (D-116); details.oauth_error
@@ -159,7 +153,7 @@ func userInfoRefused(inv *Invocation, base, endpoint string, cred credential.Cre
 	}
 	_ = json.Unmarshal(a.Body, &body)
 	e := &output.Error{
-		Code:       output.CodeForHTTPStatus(a.Status),
+		Code:       output.CodeForAPIError(a.Status, "", body.Error),
 		Message:    fmt.Sprintf("GET %s returned %d: %s", endpoint, a.Status, cmp.Or(body.Description, body.Message, body.Error, http.StatusText(a.Status))),
 		HTTPStatus: a.Status,
 		Retryable:  a.Status == http.StatusTooManyRequests || a.Status >= 500,
@@ -178,10 +172,10 @@ func userInfoRefused(inv *Invocation, base, endpoint string, cred credential.Cre
 		command, hint := inv.Auth().Relogin(base, cred.Profile, &auth.Profile{Region: string(auth.RegionOf(base))})
 		e.Recovery = &output.Recovery{Action: "login", Command: command}
 		e.Hint = hint
-	case a.Status == http.StatusForbidden && cred.Kind == credential.APIKey && body.Error == keyScopeNotGranted:
+	case a.Status == http.StatusForbidden && cred.Kind == credential.APIKey && body.Error == output.APIScopeNotGranted:
 		e.Hint = "This API key is restricted to some permissions, and auth whoami takes a key with full access: run it with a full-access key, which you can create in your Meshy account."
-	case a.Status == http.StatusForbidden && cred.Kind == credential.APIKey && body.Error == keyIPNotAuthorized:
-		e.Hint = "The address this request came from is not in the API key's IP allowlist: add it to the key's allowlist in your Meshy account, or run from an address the key allows."
+	case a.Status == http.StatusForbidden && cred.Kind == credential.APIKey && body.Error == output.APIIPNotAuthorized:
+		e.Hint = exec.IPNotAuthorizedHint
 	case a.Status == http.StatusTooManyRequests:
 		e.Recovery = &output.Recovery{Action: "wait"}
 	case a.Status >= 500:

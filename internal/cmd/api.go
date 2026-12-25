@@ -96,7 +96,7 @@ func runAPI(ctx context.Context, inv *Invocation, method, path, data string, has
 			e.Details = exec.ResponseError(call, resp, cred, exec.TypedRoute).Details
 			return nil, nil, e
 		}
-		return nil, nil, exec.ResponseError(call, resp, cred, exec.TypedRoute)
+		return nil, nil, x.ResponseError(call, resp, cred, exec.TypedRoute)
 	}
 	var body any
 	switch {

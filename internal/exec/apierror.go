@@ -13,19 +13,31 @@ import (
 )
 
 // creditHint is what a 402 tells the caller to do next, unless the API
-// says the plan is the cause (planUpgradeRequired).
+// says the plan is the cause (output.APIPlanUpgradeRequired).
 const creditHint = "Out of credits, or this request needs a paid plan (the message says which). " +
 	"Confirm with: meshy balance get. Upgrade your plan for more monthly credits, or buy a credit pack: " +
 	"https://www.meshy.ai/settings/subscription?utm_source=meshy-cli&utm_medium=insufficient_credits"
 
-// planUpgradeRequired is the v2 code of a request the account's plan does
-// not cover: a kind of task, a model or a download. It is about that one
-// request, not the account, and credits do not lift it.
-const planUpgradeRequired = "plan_upgrade_required"
-
-// planHint is what a 402 planUpgradeRequired tells the caller, with no
-// top-up recovery: a balance check or a credit pack would not help.
+// planHint is what a plan_upgrade_required, a 402 or a 403, tells the
+// caller, with no top-up recovery: the account's plan does not cover that
+// one request (a kind of task, a model, a download), so a balance check or
+// a credit pack would not help.
 const planHint = "The account's plan does not cover this request: it needs a higher plan, and credits do not lift that (plans: https://www.meshy.ai/pricing)."
+
+// apiKeysPage is where an API key is created and its permissions edited.
+const apiKeysPage = "https://www.meshy.ai/developers/keys"
+
+// The hints of refusals whose fix is not in their message alone.
+const (
+	// IPNotAuthorizedHint is for a request from an address outside the API
+	// key's IP allowlist.
+	IPNotAuthorizedHint = "The address this request came from is not in the API key's IP allowlist: add it to the key's allowlist in your Meshy account, or run from an address the key allows."
+
+	teamDeniedHint   = "The account is not a member of the team this request names: check the team, or use a credential of that team."
+	accessDeniedHint = "Meshy refused this account or credential, for the reason the message gives: sending the same request again does not change that. If you think it is wrong, contact Meshy support."
+	moderationHint   = "Content moderation refused the input: change the prompt or the images before you send the request again."
+	ipFilterHint     = "Your organization's IP filtering refused the input or a task's files: change the input, or ask your organization's administrator about its IP whitelist."
+)
 
 // RouteNotFound is where the path of a request came from, which decides
 // whether a 404 route_not_found gets a hint.
@@ -40,18 +52,19 @@ const (
 )
 
 // ResponseError is the envelope error for a response that is not a 2xx.
-// error.code comes from the HTTP status, as in the 0.x releases; the v2
-// body's type, code and doc_url (as apiv2/client.ParseError reads them) go
-// in error.details.
+// error.code comes from the HTTP status, as in the 0.x releases, and for a
+// 403 from what the body says it refused (output.CodeForAPIError); the v2
+// body's type, code, doc_url and required_scopes (as
+// apiv2/client.ParseError reads them) go in error.details.
 func ResponseError(c Call, resp *Response, cred credential.Credential, route RouteNotFound) *output.Error {
-	code := output.CodeForHTTPStatus(resp.Status)
+	body := client.ParseError(resp)
+	code := output.CodeForAPIError(resp.Status, body.Type, body.Code)
 	e := &output.Error{
 		Code:       code,
 		HTTPStatus: resp.Status,
 		Retryable:  resp.Status == http.StatusTooManyRequests || resp.Status >= 500,
 	}
 
-	body := client.ParseError(resp)
 	isV2 := body.V2()
 	msg := body.Message
 	details := map[string]any{}
@@ -61,13 +74,20 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 		details["code"] = body.Code
 		details["doc_url"] = body.DocURL
 	case msg != "":
-		// {"message": …} without a code: Text to 3D rejects some requests
-		// before it reads the API key this way.
+		// {"message": …}, with a code only from Creative Lab, for a refused
+		// credential: Text to 3D rejects some requests before it reads the
+		// API key this way.
+		if body.Code != "" {
+			details["code"] = body.Code
+		}
 	default:
 		if snippet := clip(string(resp.Body), 200); snippet != "" {
 			details["body"] = snippet
 		}
 		msg = http.StatusText(resp.Status)
+	}
+	if len(body.RequiredScopes) > 0 {
+		details["required_scopes"] = body.RequiredScopes
 	}
 	if body.HasRetryAfter {
 		details["retry_after_seconds"] = int(body.RetryAfter.Seconds())
@@ -77,56 +97,115 @@ func ResponseError(c Call, resp *Response, cred credential.Credential, route Rou
 	}
 	e.Message = fmt.Sprintf("%s %s returned %d: %s", c.Method, c.Path, resp.Status, msg)
 
-	switch code {
-	case output.CodeAuth:
+	switch {
+	case code == output.CodeAuth && resp.Status == http.StatusForbidden:
+		forbiddenHint(e, c, cred, body)
+	case code == output.CodeAuth:
 		e.Recovery = &output.Recovery{Action: "login"}
 		if cred.Source == credential.SourceEnv {
 			e.Hint = "The API key in " + credential.APIKeyEnv + " was rejected: check it, or create a new key in your Meshy account."
 		} else {
 			e.Hint = "The credential was rejected or has expired."
 		}
-	case output.CodeCredit:
-		if isV2 && body.Code == planUpgradeRequired {
+	case code == output.CodeValidation && body.Code == output.APIModerationBlockedIPFilter:
+		e.Hint = ipFilterHint
+	case code == output.CodeValidation && strings.HasPrefix(body.Code, output.APIModerationBlocked):
+		e.Hint = moderationHint
+	case code == output.CodeCredit:
+		if body.Code == output.APIPlanUpgradeRequired {
 			e.Hint = planHint
 		} else {
 			e.Recovery = &output.Recovery{Action: "top_up", Command: "meshy balance get"}
 			e.Hint = creditHint
 		}
-	case output.CodeRateLimit:
+	case code == output.CodeRateLimit:
 		e.Recovery = &output.Recovery{Action: "wait"}
 		e.Hint = "Rate limited, or too many of your tasks are queued or running: wait before retrying, or lower request concurrency."
-	case output.CodeConflict:
+	case code == output.CodeConflict:
 		e.Recovery = &output.Recovery{Action: "wait"}
 		e.Hint = "The task is still running: it cannot be stopped and its credits are spent. Wait for the result; delete it afterwards only if it should be gone (permanent, no refund)."
-	case output.CodeNotFound:
+	case code == output.CodeNotFound:
 		if isV2 && body.Code == "route_not_found" && route == TypedRoute {
 			e.Hint = "No such v2 route: check the method and path against the API reference."
 		}
 	}
-	if resp.Status == http.StatusForbidden && cred.Kind == credential.OAuth && strings.HasPrefix(c.Path, "/creative-lab/") && body.Code == scopeNotGranted {
-		// A login's token holds the permissions it was granted, which only
-		// the v2 API honors: Creative Lab, which has no v2, refuses it.
-		e.Recovery = &output.Recovery{Action: "use_api_key"}
-		e.Hint = creativeLabKeyHint(cred, "", "")
-	}
 	return e
 }
 
-// scopeNotGranted is the code of the API's refusal of a credential for its
-// permissions. Outside the v2 API it refuses every credential restricted to
-// some, which a login's token is; other refusals there (a banned account, a
-// moderated image) have other codes.
-const scopeNotGranted = "scope_not_granted"
+// forbiddenHint gives e, a 403 that refused the credential or its account,
+// its hint, and the recovery a refusal for permissions has.
+func forbiddenHint(e *output.Error, c Call, cred credential.Credential, body *client.APIError) {
+	switch body.Code {
+	case output.APIScopeNotGranted:
+		// Outside the v2 API it refuses every credential restricted to some
+		// permissions, which a login's token is: Creative Lab, which has no
+		// v2, takes an API key with full access.
+		creativeLab := strings.HasPrefix(c.Path, "/creative-lab/")
+		switch {
+		case creativeLab && cred.Kind == credential.OAuth:
+			e.Recovery = &output.Recovery{Action: "use_api_key"}
+			e.Hint = creativeLabKeyHint(cred, "", "")
+		case creativeLab:
+			e.Hint = "This API key is limited to some permissions, and the Creative Lab API takes a key with full access: run the command again with one (" + apiKeysPage + ")."
+		case cred.Kind == credential.OAuth:
+			e.Recovery = &output.Recovery{Action: "login"}
+			e.Hint = scopeLoginHint(cred, body.RequiredScopes, "Run: meshy auth login")
+		default:
+			e.Hint = "The API key lacks " + missing(body.RequiredScopes) + ": use a key with that access, or give it to this one with Edit access in the key's menu on the API Keys page (" + apiKeysPage + ")."
+		}
+	case output.APIIPNotAuthorized:
+		e.Hint = IPNotAuthorizedHint
+	case output.APITeamAccessDenied:
+		e.Hint = teamDeniedHint
+	default:
+		e.Hint = accessDeniedHint
+	}
+}
+
+// missing names the permissions a refusal says a credential lacks.
+func missing(scopes []string) string {
+	switch len(scopes) {
+	case 0:
+		return "a permission this request needs"
+	case 1:
+		return "a permission this request needs (" + scopes[0] + ")"
+	}
+	return "permissions this request needs (" + strings.Join(scopes, ", ") + ")"
+}
+
+// scopeLoginHint is what a login refused for its permissions tells the
+// caller: how to sign in again with them. A login asks for what the copy of
+// the API reference lists, so that is fetched first, and holds what the
+// approval kept. signIn is how to sign the stored login in again; a host
+// app's login is made in that app.
+func scopeLoginHint(cred credential.Credential, scopes []string, signIn string) string {
+	lead := "The login lacks " + missing(scopes) + ". "
+	if cred.Source == credential.SourceHost {
+		return lead + "Sign in again in the host app that supplied the credential, and approve every permission it asks for."
+	}
+	return lead + "Run meshy catalog refresh, so that a login asks for the permissions of every command, then sign in again and approve them all. " + signIn
+}
 
 // ResponseError is ResponseError for a response to a request x sent: the
 // hint of a Creative Lab refusal of a login keeps to x's site and says what
-// to do with x's --profile.
+// to do with x's --profile, and that of a stored login refused for its
+// permissions signs that login in again on x's site.
 func (x *Executor) ResponseError(c Call, resp *Response, cred credential.Credential, route RouteNotFound) *output.Error {
 	e := ResponseError(c, resp, cred, route)
-	if e.Recovery != nil && e.Recovery.Action == "use_api_key" && strings.HasPrefix(c.Path, "/creative-lab/") {
-		if base, err := x.BaseURL(); err == nil {
-			e.Hint = creativeLabKeyHint(cred, base, x.Profile)
-		}
+	if resp.Status != http.StatusForbidden || e.Recovery == nil {
+		return e
+	}
+	base, err := x.BaseURL()
+	if err != nil {
+		return e
+	}
+	switch {
+	case e.Recovery.Action == "use_api_key":
+		e.Hint = creativeLabKeyHint(cred, base, x.Profile)
+	case e.Recovery.Action == "login" && cred.Source != credential.SourceHost && x.Relogin != nil:
+		command, signIn := x.Relogin(base, cred.Profile)
+		e.Recovery.Command = command
+		e.Hint = scopeLoginHint(cred, client.ParseError(resp).RequiredScopes, signIn)
 	}
 	return e
 }

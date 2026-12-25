@@ -529,3 +529,66 @@ func TestCreateWaitWhoseRefreshLeftThePre08File(t *testing.T) {
 		t.Errorf("requests %v, want one create", a.requests())
 	}
 }
+
+// A credential the v2 API refuses for its permissions (403
+// scope_not_granted) is an auth error that names the ones it lacks. A
+// stored login is signed in again under its own profile, on its own site,
+// after the API reference that names the permissions is fetched; a host
+// app's login in that app; an API key needs other permissions, or another
+// key, never a login.
+func TestAPermissionTheCredentialLacks(t *testing.T) {
+	const (
+		body    = `{"type":"permission_denied","code":"scope_not_granted","message":"This credential lacks the permissions the request needs: task:task:read","doc_url":null,"required_scopes":["task:task:read"]}`
+		lacks   = "The login lacks a permission this request needs (task:task:read). "
+		refresh = lacks + "Run meshy catalog refresh, so that a login asks for the permissions of every command, then sign in again and approve them all. "
+	)
+	orig := newExecutor
+	t.Cleanup(func() { newExecutor = orig })
+	newExecutor = func(inv *Invocation) *exec.Executor {
+		x := orig(inv)
+		x.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusForbidden, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		return x
+	}
+	login := func(name, region string) func(e authEnv) {
+		return func(e authEnv) {
+			now := time.Now()
+			if _, err := e.store(t).SaveProfile(t.Context(), name, auth.Profile{Kind: auth.KindOAuth, Region: region, AccessToken: "at_1", RefreshToken: "rt_1",
+				LoginID: "login-1", UserID: "user-1", IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(time.Hour).UnixMilli()}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		setup func(e authEnv)
+		want  recoveryOf
+	}{
+		"a stored login": {login("default", ""), recoveryOf{exit: 3, action: "login", command: "meshy auth login --region global",
+			hint: refresh + "Run: meshy auth login --region global  (or export MESHY_API_KEY)"}},
+		"a stored login of the China site": {login("work", "cn"), recoveryOf{exit: 3, action: "login", command: "meshy auth login --profile work --region cn",
+			hint: refresh + "Run: meshy auth login --profile work --region cn  (or export MESHY_API_KEY)"}},
+		"a stored login on another API base": {func(e authEnv) {
+			e["MESHY_BASE_URL_V2"] = "https://api.example.test/openapi/v2"
+			login("default", "")(e)
+		}, recoveryOf{exit: 3, action: "login", hint: refresh + "With MESHY_BASE_URL_V2 pointing at the site this login came from, run: meshy auth login"}},
+		"a host app's login": {func(e authEnv) { e["DSH_MESHY_CREDENTIAL"] = "aaa.bbb.ccc" }, recoveryOf{exit: 3, action: "login",
+			hint: lacks + "Sign in again in the host app that supplied the credential, and approve every permission it asks for."}},
+		"an API key": {func(e authEnv) { e["MESHY_API_KEY"] = "msy_test_key" }, recoveryOf{exit: 3,
+			hint: "The API key lacks a permission this request needs (task:task:read): use a key with that access, or give it to this one with Edit access in the key's menu on the API Keys page (https://www.meshy.ai/developers/keys)."}},
+	} {
+		// tasks stream opens its request apart from every other command.
+		for _, verb := range []string{"get", "stream"} {
+			t.Run(name+", tasks "+verb, func(t *testing.T) {
+				e := newAuthEnv(t)
+				c.setup(e)
+				r, env := e.run(t, "tasks", verb, taskID)
+				checkRecovery(t, r, env, c.want)
+				scopes, _ := field(env, "error.details.required_scopes").([]any)
+				if field(env, "error.code") != "auth" || field(env, "error.details.code") != "scope_not_granted" || len(scopes) != 1 || scopes[0] != "task:task:read" {
+					t.Errorf("error %v; want auth with the missing permission", field(env, "error"))
+				}
+			})
+		}
+	}
+}

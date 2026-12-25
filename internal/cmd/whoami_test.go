@@ -273,10 +273,10 @@ func TestAuthWhoamiRefused(t *testing.T) {
 	})
 }
 
-// A 403 is server (exit 1), as from the API. An API key restricted to some
-// permissions, or sent from an address outside its IP allowlist, gets a
-// hint saying which; another 403 gets none. The site's code is in the
-// details either way.
+// A 403 to an API key restricted to some permissions, or sent from an
+// address outside its IP allowlist, is auth (exit 3) with a hint saying
+// which, as from the API; another 403 is server (exit 1) with none. The
+// site's code is in the details either way.
 func TestAuthWhoamiForbidden(t *testing.T) {
 	for name, c := range map[string]struct {
 		code, description, hint string
@@ -296,7 +296,11 @@ func TestAuthWhoamiForbidden(t *testing.T) {
 			r, env := e.run(t, "auth", "whoami")
 			msg, _ := field(env, "error.message").(string)
 			hint, _ := field(env, "error.hint").(string)
-			if r.code != output.ExitGeneric || errorCode(env) != "server" || field(env, "error.http_status") != float64(403) ||
+			want := output.CodeAuth
+			if c.hint == "" {
+				want = output.CodeServer
+			}
+			if r.code != output.ExitCode(want) || errorCode(env) != string(want) || field(env, "error.http_status") != float64(403) ||
 				field(env, "error.retryable") != false || field(env, "error.recovery") != nil ||
 				field(env, "error.details.oauth_error") != c.code || !strings.Contains(msg, c.description) {
 				t.Errorf("exit %d, envelope %v", r.code, env)

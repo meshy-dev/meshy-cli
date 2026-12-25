@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Code is the closed vocabulary of error.code. Scripts branch on it; each
@@ -39,13 +40,13 @@ const (
 	ExitOK                = 0
 	ExitGeneric           = 1   // a task ended FAILED or CANCELED while waiting, or an unclassified error
 	ExitUsage             = 2   // flag parse error, conflicting or missing arguments
-	ExitAuth              = 3   // 401, no usable credential
-	ExitValidation        = 4   // 400, 422, a payload rejected locally
+	ExitAuth              = 3   // 401, a 403 to the credential or its account, no usable credential
+	ExitValidation        = 4   // 400, 422, a 403 to the input, a payload rejected locally
 	ExitNotFound          = 5   // 404
 	ExitRateLimit         = 6   // 429
 	ExitNetwork           = 7   // read failures, stream disconnects
 	ExitTimedOut          = 8   // timed out waiting for or streaming a task
-	ExitCredit            = 9   // 402
+	ExitCredit            = 9   // 402, a 403 for the plan
 	ExitSubmissionUnknown = 10  // a create was sent but its outcome could not be confirmed
 	ExitLocalIO           = 11  // refused overwrite, path outside --workspace, journal write failure
 	ExitCheckFailed       = 12  // a local check failed
@@ -99,6 +100,41 @@ func CodeForHTTPStatus(status int) Code {
 		return CodeConflict
 	case 429:
 		return CodeRateLimit
+	}
+	return CodeServer
+}
+
+// The codes of the API's error bodies that CodeForAPIError and the hints go
+// by. APIModerationBlocked also starts the codes that name the check.
+const (
+	APIPlanUpgradeRequired       = "plan_upgrade_required"
+	APIScopeNotGranted           = "scope_not_granted"
+	APIIPNotAuthorized           = "ip_not_authorized"
+	APITeamAccessDenied          = "team_access_denied"
+	APIModerationBlocked         = "moderation_blocked"
+	APIModerationBlockedIPFilter = "moderation_blocked_ip_filtering"
+)
+
+// CodeForAPIError classifies an API error response by its status and the
+// type and code of its body ("" when it has none). Only a 403 needs the
+// body: the API answers it for the credential, the plan and the input
+// alike. A 403 that names none of them stays an unclassified server error.
+func CodeForAPIError(status int, typ, code string) Code {
+	if status != 403 {
+		return CodeForHTTPStatus(status)
+	}
+	switch {
+	case code == APIPlanUpgradeRequired:
+		return CodeCredit
+	case code == APIScopeNotGranted, code == APIIPNotAuthorized:
+		// Outside the v2 API they come without a type.
+		return CodeAuth
+	case strings.HasPrefix(code, APIModerationBlocked), typ == "invalid_input":
+		return CodeValidation
+	case typ == "permission_denied":
+		// The account or the credential may not do this: team_access_denied,
+		// access_denied, and the codes the API adds.
+		return CodeAuth
 	}
 	return CodeServer
 }

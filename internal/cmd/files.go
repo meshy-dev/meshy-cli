@@ -127,10 +127,13 @@ func (s saveFiles) link(x *exec.Executor, id, rerun string) func(ctx context.Con
 		switch {
 		case resp.Status == http.StatusNotFound, code == "input_task_unsupported":
 			return "", files.ErrNoGate
-		case code == "plan_upgrade_required":
-			e.Code, e.Recovery = output.CodeCredit, nil
+		case code == output.APIPlanUpgradeRequired:
 			e.Hint = fmt.Sprintf("Task %s SUCCEEDED and stays in the account, but the account's plan does not download this file: credits do not lift that (plans: https://www.meshy.ai/pricing). "+
 				"Once the plan allows, save its files with: %s", id, rerun)
+		case code == output.APIScopeNotGranted:
+			e.Hint += fmt.Sprintf(" Then save the files of task %s with: %s", id, rerun)
+		case strings.HasPrefix(code, output.APIModerationBlocked):
+			e.Hint = fmt.Sprintf("Content moderation withholds the files of task %s; the task SUCCEEDED and stays in the account.", id)
 		case code == "task_in_progress":
 			e.Hint = fmt.Sprintf("The API is still finishing the files of task %s: run the same command again in a moment: %s", id, rerun)
 		case code == "parameter_invalid_value":

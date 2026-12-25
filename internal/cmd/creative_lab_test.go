@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"encoding/json"
 	"io"
 	"maps"
@@ -11,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
 const clTaskID = "0193d3c0-0000-7000-8000-0000000000c1"
@@ -448,13 +451,15 @@ func TestCreativeLabRecoveryKeepsTheCredential(t *testing.T) {
 // the v2 API honors its permissions). The error says to run the command
 // again with an API key in MESHY_API_KEY on the same site, without --profile
 // (refused next to it), with a use_api_key recovery; for a host app's
-// token, MESHY_API_KEY, which takes precedence over it. Other 403s keep
-// their plain error.
+// token, MESHY_API_KEY, which takes precedence over it. A key limited to
+// some permissions is told to use one with full access. A 403 that names no
+// cause keeps its plain error, and the v2 API's keep their own.
 func TestCreativeLabRefusesALoginAndSaysToUseAKey(t *testing.T) {
 	const (
 		refused = `{"message":"This credential is limited to some permissions, which only API v2 (/openapi/v2) honors","code":"scope_not_granted"}`
 		banned  = `{"message":"Account is banned"}`
 		site    = "The Creative Lab API takes an API key, not a sign-in: run the command again with MESHY_API_KEY=<msy_...> set, keeping MESHY_BASE_URL_V2 set to this API base"
+		fullKey = "This API key is limited to some permissions, and the Creative Lab API takes a key with full access: run the command again with one (https://www.meshy.ai/developers/keys)."
 		hostKey = "The Creative Lab API takes an API key, not a sign-in: run the command again with MESHY_API_KEY=<msy_...> set, which takes precedence over the host app's credential."
 	)
 	login := func(e authEnv) { oauthLogin(t.Context(), t, e, "default", "login-1", "user-1") }
@@ -464,17 +469,19 @@ func TestCreativeLabRefusesALoginAndSaysToUseAKey(t *testing.T) {
 		args []string
 		body string // the 403's body; "" is refused
 		hint string
+		// The class and recovery; "" is auth and use_api_key.
+		code   output.Code
+		action string
 	}{
 		"a stored login":                 {env: login, args: create, hint: site + "."},
 		"a stored login under --profile": {env: login, args: append(slices.Clone(create), "--profile", "default"), hint: site + ", without --profile."},
 		"a stored login, a stage's get":  {env: login, args: []string{"creative-lab", "figure", "prototype", "get", clTaskID}, hint: site + "."},
 		"a stored login, a stage's wait": {env: login, args: []string{"creative-lab", "figure", "prototype", "wait", clTaskID}, hint: site + "."},
 		"a host app's login":             {env: func(e authEnv) { e["DSH_MESHY_CREDENTIAL"] = "aaa.bbb.ccc" }, args: create, hint: hostKey},
-		"a stored login, another 403":    {env: login, args: create, body: banned},
-		"an API key":                     {env: func(e authEnv) { e["MESHY_API_KEY"] = "msy_test_key" }, args: create},
-		"a stored login, a v2 403":       {env: login, args: []string{"tasks", "get", taskID}},
-		"a stored login, a v2 scope_not_granted": {env: login, args: []string{"tasks", "get", taskID},
-			body: `{"type":"forbidden","code":"scope_not_granted","message":"This credential lacks a permission","required_scopes":["task:read"]}`},
+		"a stored login, another 403":    {env: login, args: create, body: banned, code: output.CodeServer, action: "none"},
+		"an API key":                     {env: func(e authEnv) { e["MESHY_API_KEY"] = "msy_test_key" }, args: create, hint: fullKey, action: "none"},
+		"a stored login, a v2 403": {env: login, args: []string{"tasks", "get", taskID}, code: output.CodeCredit, action: "none",
+			hint: "The account's plan does not cover this request: it needs a higher plan, and credits do not lift that (plans: https://www.meshy.ai/pricing)."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
@@ -493,8 +500,9 @@ func TestCreativeLabRefusesALoginAndSaysToUseAKey(t *testing.T) {
 			e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
 			c.env(e)
 			r, env := e.run(t, c.args...)
-			if r.code != 1 || field(env, "error.code") != "server" || field(env, "error.http_status") != 403.0 {
-				t.Fatalf("exit %d, error %v; want 1, server, 403", r.code, field(env, "error"))
+			code, action := cmp.Or(c.code, output.CodeAuth), cmp.Or(c.action, "use_api_key")
+			if r.code != output.ExitCode(code) || field(env, "error.code") != string(code) || field(env, "error.http_status") != 403.0 {
+				t.Fatalf("exit %d, error %v; want %s, 403", r.code, field(env, "error"), code)
 			}
 			if c.hint == "" {
 				if rec, hint := field(env, "error.recovery"), field(env, "error.hint"); rec != nil || hint != nil {
@@ -502,7 +510,10 @@ func TestCreativeLabRefusesALoginAndSaysToUseAKey(t *testing.T) {
 				}
 				return
 			}
-			checkRecovery(t, r, env, recoveryOf{exit: 1, hint: c.hint, action: "use_api_key"})
+			if action == "none" {
+				action = ""
+			}
+			checkRecovery(t, r, env, recoveryOf{exit: output.ExitCode(code), hint: c.hint, action: action})
 			if hint, _ := field(env, "error.hint").(string); hint != c.hint {
 				t.Errorf("error.hint\n got %q\nwant %q", hint, c.hint)
 			}
@@ -528,7 +539,7 @@ func TestCreativeLabKeyHintWorksAsWritten(t *testing.T) {
 	e["MESHY_BASE_URL_V2"] = a.srv.URL + "/openapi/v2"
 	oauthLogin(t.Context(), t, e, "work", "login-1", "user-1")
 	get := []string{"creative-lab", "figure", "prototype", "get", clTaskID}
-	if r, env := e.run(t, append(slices.Clone(get), "--profile", "work")...); r.code != 1 || field(env, "error.recovery.action") != "use_api_key" {
+	if r, env := e.run(t, append(slices.Clone(get), "--profile", "work")...); r.code != output.ExitAuth || field(env, "error.recovery.action") != "use_api_key" {
 		t.Fatalf("with the login: exit %d, error %v", r.code, field(env, "error"))
 	}
 	withKey := maps.Clone(e)

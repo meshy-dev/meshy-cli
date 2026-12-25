@@ -46,7 +46,13 @@ answer, with the same `--api-key-file` or `--profile` the job uses.
 
 - **Network failure** (exit 7, `network`): say it is a connectivity problem, keep the stored
   credential, and retry the check when the network is back. Do not start a new sign-in.
-- **Refused credential** (exit 3, `auth`, on a call that reached the site): a stored login
+- **Refused for what it may do** (exit 3, `auth`, with `error.http_status` 403): the credential
+  works, so it did not expire. `scope_not_granted`: it lacks the permissions in
+  `error.details.required_scopes`; tell the user which. A stored login gets them by signing in
+  again as `error.hint` says, once the user agrees, approving every permission; an API key is
+  changed or replaced by the user. `ip_not_authorized`, `team_access_denied`, `access_denied`:
+  pass on `error.message` and `error.hint`; do not sign in again or resend.
+- **Refused credential** (exit 3, `auth`, on a call that reached the site, any but the 403 above): a stored login
   (`kind: "oauth"`, `source: "file"`, or `needs_login`) is signed in again into the same profile
   on its own site, as [auth.md](auth.md), section 1 says; a refused API key, from any source, is
   reported to the user, not replaced by a login. Do not delete profiles.
@@ -81,7 +87,7 @@ answer, with the same `--api-key-file` or `--profile` the job uses.
   and the configuration and API variables. An environment key overrides a stored login.
 - **`use_api_key`** in `error.recovery.action`: on `auth login`, this API host offers no device
   sign-in, so the user hands the CLI their own key as [auth.md](auth.md), section 4 says, never
-  typed into a command. On a Creative Lab command (HTTP 403, exit 1): Creative Lab takes an API
+  typed into a command. On a Creative Lab command (HTTP 403, exit 3): Creative Lab takes an API
   key, not a login, and a create refused this way made no task. Do not sign in again. The key
   can be any account's, and `auth status` cannot say whose: so the command runs on the user's
   key as a new job, which they ask for once told that (auth.md, section 3, *After a new
@@ -93,12 +99,12 @@ answer, with the same `--api-key-file` or `--profile` the job uses.
 
 | `error.code` (exit) | What to do |
 |---|---|
-| `task_failed` (1) | The task ended `FAILED` or `CANCELED`: explain `result.task.task_error.message`. A new task is another paid create (below). |
-| `server`, `protocol`, `internal` (1) | Read `error.message` and any task already known before deciding the next step; on a create, check `result.submission` first. A `403` with `error.details.code` `plan_upgrade_required` (an endpoint other than a create or a download, such as usage records) is a plan limit: handle it as under `credit` below. |
+| `task_failed` (1) | The task ended `FAILED` or `CANCELED`: explain `result.task.task_error.message`. With a `task_error.code` of `moderation_blocked…` or `provider_content_refused`, a safety check refused the input: change it before another try. A new task is another paid create (below). |
+| `server`, `protocol`, `internal` (1) | Read `error.message` and any task already known before deciding the next step; on a create, check `result.submission` first. |
 | `usage` (2) | Correct the arguments, looking the command up (`meshy schema`, `--help`). |
 | `operation_conflict` (2) | The `--operation-id` already records another request or outcome: do not invent a fresh id to get around it; see *Unknown submission* below. |
 | `auth` (3) | The sign-in checks above and [auth.md](auth.md). |
-| `validation` (4) | Which step failed decides. A create (an API `… create`, `make`) refused before the API accepted it, with no `result.submission.task_id`, made no task and charged nothing: read `error.message` and `error.details.code`, correct the input it names or explain the unsupported request; never send it again unchanged. Saving a task's files is a later step, on any command that saves (`--wait -o`, `make -o`, `tasks wait -o`, `tasks get -o`, `download`): the file host refused a link (it may have expired) or sent a file that is not a model. The task stays and `error.message` names it (`task … SUCCEEDED, but saving its files failed`). Repeat only that step (*Local files* below). |
+| `validation` (4) | Which step failed decides. A create (an API `… create`, `make`) refused before the API accepted it, with no `result.submission.task_id`, made no task and charged nothing: read `error.message` and `error.details.code`, correct the input it names or explain the unsupported request; never send it again unchanged. A `moderation_blocked…` code: content moderation refused the prompt or an image; tell the user, and change that content with them rather than rewording it to get past the check. Saving a task's files is a later step, on any command that saves (`--wait -o`, `make -o`, `tasks wait -o`, `tasks get -o`, `download`): the file host refused a link (it may have expired) or sent a file that is not a model, or moderation withholds the files (`moderation_blocked…`: do not repeat it). The task stays and `error.message` names it (`task … SUCCEEDED, but saving its files failed`). Repeat only that step (*Local files* below). |
 | `not_found` (5) | `task_not_found`: check the task id, the account and the site. Meshy keeps a task's files for a limited time ([Asset retention](https://docs.meshy.ai/en/api/v2/asset-retention)): while a task can still be read, read its `expires_at`, when its file links stop working (`null` on a `SUCCEEDED` task: they have no end date). Text to 3D and Image to 3D models made with a browser sign-in also appear in the Meshy web app, and Meshy keeps them as long as the user's other models there, unless they are deleted. Look for a saved copy, and have the user look in the web app, before proposing a new paid generation. `route_not_found`: the API has no such route here; report it, since a retry does not change it. |
 | `rate_limit` (6) | Back off for reads; respect `Retry-After`. A create refused with `pending_task_limit_reached` or `concurrent_task_limit_reached` made no task: too many of the account's tasks are queued or running, so wait for one to finish, then submit once. |
 | `network` (7) | Retry reads once the network is back; check `result.submission` before doing anything about a create. |
