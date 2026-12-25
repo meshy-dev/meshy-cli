@@ -131,7 +131,7 @@ stderr.
    8, and `error.recovery.command` waits on. If the command was killed and
    printed no result, do not run it again: take the id from stderr or from
    `meshy operations list --format json`, and run
-   `meshy tasks wait <id> -o fox/ --format json`. With no id in either, a
+   `meshy tasks wait <id> -o husky/ --format json`. With no id in either, a
    task may still exist: settle it as step 6 says for `reconcile`.
 6. **On failure,** first check `error.details.code`. `plan_upgrade_required`
    (exit 9 on a create or a download, 1 on another request) means this one
