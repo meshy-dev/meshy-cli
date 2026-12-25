@@ -1791,6 +1791,9 @@ CLI also takes a local media file of up to the API's limit for it (D-121).*
 
 ## D-096 Relief: one v1 resource, a depth map asset, and the API's rules checked before the request
 
+*Partly superseded by D-121: a local photo over 20 MB is refused before it is
+sent.*
+
 - `relief` is a task resource on `/openapi/v1/relief` with the full verb set
   and task type `relief`. Its `image_url` takes the photo formats the API
   accepts (JPG/JPEG, PNG, WebP), the same list as the Creative Lab photos
@@ -2995,7 +2998,7 @@ a refused image `validation` (exit 4), with a hint.*
   | `image-to-image create` | `reference_image_urls` or `input_task_id`; with both, the API uses the task |
   | `text-to-3d create` | `prompt` (one call, or a preview) or `preview_task_id` (a refine) |
   | `convert`, `model-edit`, `print analyze`, `print multi-color`, `print repair`, `remesh`, `resize`, `retexture`, `rigging` and `uv-unwrap create` | exactly one of `input_task_id` and `model_url` |
-  | `resize create` | also at least one of `resize_height`, `resize_longest_side`, `auto_size` and `origin_at` |
+  | `resize create` | also at least one of `resize_height`, `resize_longest_side`, `auto_size` and `origin_at`, and not both `resize_height` and `resize_longest_side` |
   | `retexture create` | also exactly one of `texture_prompt`, `texture_image_url` and `multiview_image_urls` |
   | `animations create` | exactly one of `action_id`, `action_ids` and `motion_task_id` |
 
@@ -3004,10 +3007,14 @@ a refused image `validation` (exit 4), with a hint.*
   another is left to the API: `texture_model` unless `should_texture` is
   false, the prompt of a split by parts or by color, which of `prompt` and
   `preview_task_id` a `mode` needs. So is a value that asks for nothing
-  (`auto_size: false` as the only size).
-- Null, a blank string and an empty list count as not sent, in both kinds
-  of group: the API reads an empty list of images or actions as none. Zero
-  and false count as sent (action 0 is an animation).
+  (`auto_size: false` as the only size), and `auto_size` beside
+  `resize_height` or `resize_longest_side`: the API refuses that pair when
+  `auto_size` is true and takes it when it is false.
+- Null and a blank string count as not sent in both kinds of group; zero and
+  false count as sent (action 0 is an animation). An empty list is no input,
+  so it does not satisfy a `one_of` group. In an `exclusive` group it counts
+  as sent, as before: the API refuses an empty `multiview_image_urls`, so
+  `retexture create` with a prompt and `[]` stays a usage error.
 - A fetched reference (D-103) may give a create a new input this release
   does not know, and a request with only that input must not be refused.
   When a fetched operation has a body field the built-in command lacks, its
@@ -3017,14 +3024,14 @@ a refused image `validation` (exit 4), with a hint.*
 - A local file was refused over 200 MiB, whatever it held, so a 150 MiB
   model was read, encoded and sent only for the API to refuse it. The limit
   is now the API's for the kind of file: 20 MB for an image (a Creative Lab
-  photo too), 100 MB for a model, 200 MB for a video. The error names it and what to do: a public URL
-  for a model, which the API takes up to 400 MB that way; a smaller file for
-  an image or a video, whose limit is the same by URL. The reference gives
-  the image and video limits in bytes (20,000,000 and 200,000,000), and does
-  not say which 100 MB a model's is: the CLI takes the larger reading, 100
-  MiB, and leaves the difference to the API rather than refuse a file it
-  takes. The size of a `data:` URI given as such, and of a URL's file, is
-  the API's to check, as before.
+  photo too), 100 MB for a model, 200 MB for a video. The error names it and
+  what to do: a public URL for a model, which the API takes up to 400 MB that
+  way; a smaller file for an image or a video, whose limit is the same by
+  URL. The reference gives the image and video limits in bytes (20,000,000
+  and 200,000,000), and does not say which 100 MB a model's is: the CLI takes
+  the larger reading, 100 MiB, and leaves the difference to the API rather
+  than refuse a file it takes. The size of a `data:` URI given as such, and
+  of a URL's file, is the API's to check, as before.
 - These limits are in the code, not read from the descriptions, which are
   prose. A test compares them with the description of every media flag, so a
   spec refresh that moves one fails until the code follows. A CLI older than
