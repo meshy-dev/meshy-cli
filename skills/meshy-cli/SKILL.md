@@ -76,8 +76,9 @@ meshy tasks wait --help
   response. Read it before using a flag you have not used in this session.
 - `meshy COMMAND --help` documents every command, the hand-written ones too: `make`,
   `download`, `tasks wait`, `auth login`, `inspect`, `mesh`, `slicer`, `view`, `creative-lab`.
-  Its line for an API flag ends with the allowed values and the default; limits, and flags that
-  exclude each other, are in `schema`.
+  Its line for an API flag ends with the allowed values (the first 8 of a list longer than 15)
+  and the default. Limits, a default that depends on another flag, and flags that exclude each
+  other are in `schema`.
 - The API commands are built from the API reference Meshy publishes, so they gain flags and
   commands without a CLI upgrade; `meshy catalog status --format json` names the reference this
   run used. A flag refused as unknown (exit 2, `usage`) is not tried again as it is: look it up.

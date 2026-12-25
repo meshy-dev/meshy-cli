@@ -2970,6 +2970,7 @@ a refused image `validation` (exit 4), with a hint.*
 - Help only: flag names, what is sent and what is checked are unchanged, and
   a value the CLI does not know is still sent with a warning.
 - Reviewer check: golden flag help for `image-to-3d create`, `tasks list` and
-  `creative-lab lamp prototype create`, and a loop over every API command
-  that holds each flag to one line of at most 420 characters with its values
-  and default.
+  three `creative-lab lamp` commands, and a loop over every API command that
+  holds each flag to one line with its values and default, and those to 400
+  characters. The description before them has no limit: its length is the
+  API reference's.
