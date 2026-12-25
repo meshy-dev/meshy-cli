@@ -99,6 +99,8 @@ D-097 and D-098 are the entries below.
   `DSH_MESHY_STATE_DIR` is a legacy alias. Files use private mode and are written
   atomically under a lock (`operations/locks/`). Tests inject a root through
   `MESHY_CONFIG_DIR`.
+- `MESHY_STATE_DIR` wins when both names are set. The alias stays: a DeepSeek
+  Harness plugin can set only `DSH_*` variables (D-088).
 - States: `started` → `accepted | rejected | unknown | not_submitted`. Records hold
   resource, endpoint, API origin, credential fingerprint (sha256 of profile/origin,
   never the key), payload fingerprint (sha256 of canonical JSON with media data URIs

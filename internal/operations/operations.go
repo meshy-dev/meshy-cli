@@ -8,7 +8,7 @@
 // replays the record instead of sending again, when the request is the same.
 //
 // Records live under <state dir>/operations/ when MESHY_STATE_DIR (or its
-// legacy alias) is set, or under <config dir>/operations/ otherwise. Each
+// alias) is set, or under <config dir>/operations/ otherwise. Each
 // operation has one file in the format the 0.x releases write, under the same
 // lock, so either version can list and resolve the other's records. They hold
 // no secret: the credential and the request are kept only as one-way digests,
@@ -115,15 +115,20 @@ type Store struct {
 // StateDirEnv names the base directory for the operations journal.
 const StateDirEnv = "MESHY_STATE_DIR"
 
-const legacyStateDirEnv = "DSH_MESHY_STATE_DIR"
+// hostStateDirEnv is the older name, read when StateDirEnv is not set. A
+// host app still needs it: DeepSeek Harness runs its shell in a sandbox that
+// cannot write the configuration directory, and lets its plugin set only
+// DSH_* variables.
+const hostStateDirEnv = "DSH_MESHY_STATE_DIR"
 
 // Dir is the journal directory: operations under MESHY_STATE_DIR, then its
-// legacy alias, else under the configuration directory.
+// alias, else under the configuration directory. A relative value is
+// relative to the working directory, as config.Dir takes its own.
 func Dir(getenv func(string) string) (string, error) {
 	if dir := strings.TrimSpace(getenv(StateDirEnv)); dir != "" {
 		return filepath.Join(dir, "operations"), nil
 	}
-	if dir := strings.TrimSpace(getenv(legacyStateDirEnv)); dir != "" {
+	if dir := strings.TrimSpace(getenv(hostStateDirEnv)); dir != "" {
 		return filepath.Join(dir, "operations"), nil
 	}
 	dir, err := config.Dir(getenv)

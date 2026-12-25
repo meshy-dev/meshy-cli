@@ -168,7 +168,7 @@ func TestReadAndListRecordsTheZeroXReleasesWrote(t *testing.T) {
 	}
 }
 
-// Dir prefers MESHY_STATE_DIR, accepts its legacy alias, and defaults to the
+// Dir prefers MESHY_STATE_DIR, accepts its alias, and defaults to the
 // configuration directory.
 func TestDir(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "config")
