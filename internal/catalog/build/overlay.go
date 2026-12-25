@@ -46,6 +46,9 @@ type operationOverlay struct {
 	// Exclusive lists groups of wire names of which a request may send at
 	// most one.
 	Exclusive [][]string `yaml:"exclusive"`
+	// OneOf lists groups of wire names of which a request must send at
+	// least one.
+	OneOf [][]string `yaml:"one_of"`
 	// Billing is catalog.BillingMayCharge or catalog.BillingNone. Every
 	// create (POST) must have one, so a new create cannot ship without a
 	// person deciding whether it spends credits.
@@ -127,27 +130,9 @@ func applyOverlay(o *overlay, cmds []catalog.Command) []string {
 			problems = append(problems, fmt.Sprintf("overlay operations: %s is not an operation of the spec", id))
 			continue
 		}
-		for _, group := range o.Operations[id].Exclusive {
-			if len(group) < 2 {
-				problems = append(problems, fmt.Sprintf("overlay %s: an exclusive group needs two or more fields, got %v", id, group))
-				continue
-			}
-			ok := true
-			for i, field := range group {
-				if c.Param(field) == nil {
-					problems = append(problems, fmt.Sprintf("overlay %s: exclusive field %s is not a parameter of %s", id, field, c.Name()))
-					ok = false
-				}
-				if slices.Contains(group[:i], field) {
-					problems = append(problems, fmt.Sprintf("overlay %s: exclusive group %v names %s twice", id, group, field))
-					ok = false
-				}
-			}
-			if ok {
-				c.Exclusive = append(c.Exclusive, slices.Clone(group))
-			}
-		}
 		op := o.Operations[id]
+		problems = append(problems, applyGroups(c, id, "exclusive", op.Exclusive, &c.Exclusive)...)
+		problems = append(problems, applyGroups(c, id, "one_of", op.OneOf, &c.OneOf)...)
 		problems = append(problems, applyBilling(c, op.Billing)...)
 		if op.Hint != "" {
 			c.Hint = strings.TrimSpace(op.Hint)
@@ -159,6 +144,34 @@ func applyOverlay(o *overlay, cmds []catalog.Command) []string {
 		if c.Method == "POST" && c.Billing == "" {
 			problems = append(problems, fmt.Sprintf("overlay operations: %s (%s) creates, so it needs billing: %s or %s",
 				c.OperationID, c.Name(), catalog.BillingMayCharge, catalog.BillingNone))
+		}
+	}
+	return problems
+}
+
+// applyGroups adds the overlay's groups of one kind (exclusive or one_of) to
+// the command's list of them, and says what is wrong with those it leaves
+// out.
+func applyGroups(c *catalog.Command, id, kind string, groups [][]string, to *[][]string) []string {
+	var problems []string
+	for _, group := range groups {
+		if len(group) < 2 {
+			problems = append(problems, fmt.Sprintf("overlay %s: %s group %v needs two or more fields", id, kind, group))
+			continue
+		}
+		ok := true
+		for i, field := range group {
+			if c.Param(field) == nil {
+				problems = append(problems, fmt.Sprintf("overlay %s: %s field %s is not a parameter of %s", id, kind, field, c.Name()))
+				ok = false
+			}
+			if slices.Contains(group[:i], field) {
+				problems = append(problems, fmt.Sprintf("overlay %s: %s group %v names %s twice", id, kind, group, field))
+				ok = false
+			}
+		}
+		if ok {
+			*to = append(*to, slices.Clone(group))
 		}
 	}
 	return problems

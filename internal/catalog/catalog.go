@@ -84,6 +84,9 @@ type Command struct {
 	// Exclusive lists groups of parameters (by wire name) of which a request
 	// may send at most one.
 	Exclusive [][]string `json:"exclusive,omitempty"`
+	// OneOf lists groups of parameters (by wire name) of which a request
+	// must send at least one. A group in both lists takes exactly one.
+	OneOf [][]string `json:"one_of,omitempty"`
 	// Billing says whether the call may spend credits: BillingMayCharge or
 	// BillingNone. Every create has one, from the overlay.
 	Billing string `json:"billing,omitempty"`

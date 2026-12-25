@@ -13,7 +13,7 @@ OpenAPI reference instead of hand-written types. The meshy CLI is built on it.
   operation's parameters into one JSON Schema (2020-12) object, for a tool
   definition or a form.
 - `request` checks the values of a call against an operation's parameters
-  (required, types, at most one of a group) and warns about a value outside
+  (required, types, at most or at least one of a group) and warns about a value outside
   a known set, which is still sent. `Call` builds the HTTP request: the path
   with its parameters escaped, the query, the headers and the JSON body.
 - `client` sends a call over the `http.RoundTripper` it is given and reads

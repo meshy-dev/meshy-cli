@@ -89,6 +89,11 @@ response_scopes:
 #     and a conflict that depends on another field's value (Image to 3D and
 #     Multi-Image to 3D refuse texture_prompt with texture_image_url only when
 #     should_texture is true; Text to 3D only with some modes).
+#   one_of: groups of fields of which a request must send at least one,
+#     because the API refuses a request with none of them whatever else it
+#     holds. A group listed under exclusive too takes exactly one. Not
+#     listed: a field that is needed only with some value of another
+#     (texture_model unless should_texture is false).
 operations:
   createAnimationTask:
     billing: may-charge
@@ -99,6 +104,8 @@ operations:
       task is charged.
     exclusive:
       - [action_id, action_ids, motion_task_id]
+    one_of:
+      - [action_id, action_ids, motion_task_id]
   createConvertTask:
     billing: may-charge
     hint: >-
@@ -106,6 +113,8 @@ operations:
       to set a real-world size use resize create.
     media: {model_url: model}
     exclusive:
+      - [input_task_id, model_url]
+    one_of:
       - [input_task_id, model_url]
   createImageTo3DTask:
     billing: may-charge
@@ -115,12 +124,16 @@ operations:
       result, pass its task id as --input-task-id instead of downloading the
       image.
     media: {image_url: image, texture_image_url: image}
+    one_of:
+      - [image_url, input_task_id]
   createImageToImageTask:
     billing: may-charge
     hint: >-
       Edits or combines reference images. To turn the result into a model, pass
       this task's id as --input-task-id to image-to-3d create.
     media: {reference_image_urls: image}
+    one_of:
+      - [reference_image_urls, input_task_id]
   createModelEditTask:
     billing: may-charge
     hint: >-
@@ -133,12 +146,16 @@ operations:
     media: {model_url: model, reference_image_urls: image}
     exclusive:
       - [input_task_id, model_url]
+    one_of:
+      - [input_task_id, model_url]
   createMultiImageTo3DTask:
     billing: may-charge
     hint: >-
       For several views of the same object; for a single image use image-to-3d
       create.
     media: {image_urls: image, texture_image_url: image, texture_image_urls: image}
+    one_of:
+      - [image_urls, input_task_id]
   createPrintAnalyzeTask:
     billing: none
     hint: >-
@@ -148,6 +165,8 @@ operations:
     exclusive:
       - [input_task_id, model_url]
       - [intended_print_height_mm, intended_print_longest_side_mm]
+    one_of:
+      - [input_task_id, model_url]
   createPrintMultiColorTask:
     billing: may-charge
     hint: >-
@@ -155,6 +174,8 @@ operations:
       as --input-task-id.
     media: {model_url: model}
     exclusive:
+      - [input_task_id, model_url]
+    one_of:
       - [input_task_id, model_url]
   createPrintRepairTask:
     billing: may-charge
@@ -165,6 +186,8 @@ operations:
     exclusive:
       - [input_task_id, model_url]
       - [intended_print_height_mm, intended_print_longest_side_mm]
+    one_of:
+      - [input_task_id, model_url]
   createPrintSplitTask:
     billing: may-charge
     hint: >-
@@ -185,6 +208,8 @@ operations:
     media: {model_url: model}
     exclusive:
       - [input_task_id, model_url]
+    one_of:
+      - [input_task_id, model_url]
   createResizeTask:
     billing: may-charge
     hint: >-
@@ -193,6 +218,9 @@ operations:
     media: {model_url: model}
     exclusive:
       - [input_task_id, model_url]
+    one_of:
+      - [input_task_id, model_url]
+      - [resize_height, resize_longest_side, auto_size, origin_at]
   createRetextureTask:
     billing: may-charge
     hint: >-
@@ -200,6 +228,9 @@ operations:
       --input-task-id, or the model itself as --model-url.
     media: {model_url: model, texture_image_url: image, multiview_image_urls: image}
     exclusive:
+      - [input_task_id, model_url]
+      - [texture_prompt, texture_image_url, multiview_image_urls]
+    one_of:
       - [input_task_id, model_url]
       - [texture_prompt, texture_image_url, multiview_image_urls]
   createRiggingCheckTask:
@@ -216,6 +247,8 @@ operations:
     media: {model_url: model}
     exclusive:
       - [input_task_id, model_url]
+    one_of:
+      - [input_task_id, model_url]
   createTextTo3DTask:
     billing: may-charge
     hint: >-
@@ -223,6 +256,8 @@ operations:
       a preview and a refine in two steps. Add --wait -o <dir> to get the files
       in the same run.
     media: {texture_image_url: image}
+    one_of:
+      - [prompt, preview_task_id]
   createTextToImageTask:
     billing: may-charge
     hint: >-
@@ -240,6 +275,8 @@ operations:
       when the model's format is one --model-url does not take.
     media: {model_url: model}
     exclusive:
+      - [input_task_id, model_url]
+    one_of:
       - [input_task_id, model_url]
   createVideoToMotionTask:
     billing: may-charge

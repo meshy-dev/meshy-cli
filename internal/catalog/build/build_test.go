@@ -107,6 +107,8 @@ operations:
     media: {model_url: model}
     exclusive:
       - [model_url, input_task_id]
+    one_of:
+      - [input_task_id, model_url]
 `
 
 func inputs(t *testing.T, spec obj, overlay string) Inputs {
@@ -179,6 +181,9 @@ func TestBuildFixture(t *testing.T) {
 	}
 	if !slices.EqualFunc(create.Exclusive, [][]string{{"model_url", "input_task_id"}}, slices.Equal) {
 		t.Errorf("exclusive = %q", create.Exclusive)
+	}
+	if !slices.EqualFunc(create.OneOf, [][]string{{"input_task_id", "model_url"}}, slices.Equal) {
+		t.Errorf("one_of = %q", create.OneOf)
 	}
 	if create.Billing != catalog.BillingMayCharge || create.Hint != "Make one widget per call." {
 		t.Errorf("billing, hint = %q, %q", create.Billing, create.Hint)
@@ -290,7 +295,9 @@ func TestBuildRejects(t *testing.T) {
 		{name: "generated command under a hand-written group", overlay: strings.Replace(fixtureOverlay, "  - schema\n", "  - schema\n  - widgets\n", 1), want: `generated command "widgets get" is under the hand-written command "widgets"`},
 		{name: "unknown operation", overlay: fixtureOverlay + "  createGadget:\n    exclusive: [[a, b]]\n", want: "createGadget is not an operation"},
 		{name: "unknown exclusive field", overlay: strings.Replace(fixtureOverlay, "[model_url, input_task_id]", "[model_url, image_url]", 1), want: "exclusive field image_url is not a parameter"},
-		{name: "exclusive of one", overlay: strings.Replace(fixtureOverlay, "[model_url, input_task_id]", "[model_url]", 1), want: "two or more fields"},
+		{name: "exclusive of one", overlay: strings.Replace(fixtureOverlay, "[model_url, input_task_id]", "[model_url]", 1), want: "exclusive group [model_url] needs two or more fields"},
+		{name: "unknown one-of field", overlay: strings.Replace(fixtureOverlay, "[input_task_id, model_url]", "[input_task_id, image_url]", 1), want: "one_of field image_url is not a parameter"},
+		{name: "one of one", overlay: strings.Replace(fixtureOverlay, "[input_task_id, model_url]", "[model_url]", 1), want: "one_of group [model_url] needs two or more fields"},
 		{name: "create without billing", overlay: strings.Replace(fixtureOverlay, "    billing: may-charge\n", "", 1), want: "createWidget (widgets.create) creates, so it needs billing"},
 		{name: "unknown billing", overlay: strings.Replace(fixtureOverlay, "billing: may-charge", "billing: free", 1), want: `billing "free" is not may-charge or none`},
 		{name: "billing on a read", overlay: fixtureOverlay + "  getWidget:\n    billing: none\n", want: "billing is for creates (POST), not GET"},

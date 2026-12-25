@@ -60,6 +60,9 @@ func TestSchemaCommand(t *testing.T) {
 		if got := res["exclusive"].([]any); len(got) != 1 || len(got[0].([]any)) != 2 {
 			t.Errorf("exclusive = %v", got)
 		}
+		if got := res["one_of"].([]any); len(got) != 1 || len(got[0].([]any)) != 2 || !strings.HasPrefix(got[0].([]any)[0].(string), "--") {
+			t.Errorf("one_of = %v", got)
+		}
 		if scopes := res["scopes"].([]any); !slices.Contains(scopes, any("task:task:create")) {
 			t.Errorf("scopes = %v", scopes)
 		}

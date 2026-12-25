@@ -106,6 +106,7 @@ type schemaView struct {
 	Arguments          []schemaParam       `json:"arguments"`
 	Flags              []schemaParam       `json:"flags"`
 	Exclusive          [][]string          `json:"exclusive"`
+	OneOf              [][]string          `json:"one_of"`
 	Pagination         *catalog.Pagination `json:"pagination"`
 	Stream             *catalog.Stream     `json:"stream"`
 	Response           catalog.Response    `json:"response"`
@@ -139,7 +140,8 @@ func schemaOf(c *catalog.Command) schemaView {
 		Scopes:             nonNilStrings(c.Scopes),
 		Arguments:          []schemaParam{},
 		Flags:              []schemaParam{},
-		Exclusive:          [][]string{},
+		Exclusive:          flagGroups(c, c.Exclusive),
+		OneOf:              flagGroups(c, c.OneOf),
 		Pagination:         c.Pagination,
 		Stream:             c.Stream,
 		Response:           c.Response,
@@ -150,16 +152,22 @@ func schemaOf(c *catalog.Command) schemaView {
 	for _, p := range c.Params {
 		v.Flags = append(v.Flags, schemaParam{"--" + p.Name, p.Field, p.In, p.Required, p.Description, p.Schema, c.MediaKind(p.Field)})
 	}
-	for _, group := range c.Exclusive {
+	return v
+}
+
+// flagGroups are groups of wire names as groups of flags.
+func flagGroups(c *catalog.Command, groups [][]string) [][]string {
+	out := [][]string{}
+	for _, group := range groups {
 		flags := make([]string, 0, len(group))
 		for _, field := range group {
 			if p := c.Param(field); p != nil {
 				flags = append(flags, "--"+p.Name)
 			}
 		}
-		v.Exclusive = append(v.Exclusive, flags)
+		out = append(out, flags)
 	}
-	return v
+	return out
 }
 
 // usage is the command line of c: "meshy tasks get <id>".
