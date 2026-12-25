@@ -23,9 +23,12 @@ func flagSection(t *testing.T, help string) string {
 }
 
 // The flags of a create, of a list with more values than help shows, and of
-// a Creative Lab create, which is not in meshy schema.
+// Creative Lab commands, which are not in meshy schema.
 func TestFlagHelpGolden(t *testing.T) {
-	for _, words := range []string{"image-to-3d create", "tasks list", "creative-lab lamp prototype create"} {
+	for _, words := range []string{
+		"image-to-3d create", "tasks list",
+		"creative-lab lamp prototype create", "creative-lab lamp build create", "creative-lab lamp build list",
+	} {
 		t.Run(words, func(t *testing.T) {
 			r := runEnv(t, map[string]string{}, append(strings.Fields(words), "--help")...)
 			if r.code != 0 {
@@ -40,9 +43,10 @@ func TestFlagHelpGolden(t *testing.T) {
 }
 
 // The help of every API command renders, and gives each flag one line with
-// its allowed values and default, no longer than a few terminal lines.
+// its allowed values and default, which take no more than a few terminal
+// lines. How long the description before them is, is up to the API reference.
 func TestFlagHelpOfEveryCommand(t *testing.T) {
-	const maxLine = 420
+	const maxNotes = 400
 	cat, err := catalog.Load()
 	if err != nil {
 		t.Fatal(err)
@@ -65,8 +69,12 @@ func TestFlagHelpOfEveryCommand(t *testing.T) {
 					continue
 				}
 				line := lines[n]
-				if len(line) > maxLine {
-					t.Errorf("--%s: %d characters, more than %d:\n%s", p.Name, len(line), maxLine, line)
+				notes := flagNotes(c, &p)
+				if !strings.HasSuffix(line, notes) {
+					t.Errorf("--%s: help does not end with%s:\n%s", p.Name, notes, line)
+				}
+				if len(notes) > maxNotes {
+					t.Errorf("--%s: %d characters of values and default, more than %d:\n%s", p.Name, len(notes), maxNotes, notes)
 				}
 				if p.Required && !strings.Contains(line, "(required") {
 					t.Errorf("--%s is required, and help does not say so:\n%s", p.Name, line)

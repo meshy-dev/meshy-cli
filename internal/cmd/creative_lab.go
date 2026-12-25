@@ -98,7 +98,7 @@ var clProducts = []clProduct{
 		prototype:   "concept image plus a hollow matte-white lampshade GLB",
 		build:       "printable lamp: lamp_stl (and base_stl with a light-source preset) or bundle_zip",
 		protoParams: []catalog.Param{clParam("image-subject", "image_subject", clDefault(clEnum("character", "landscape"), "character"), false, "What the photo shows.")},
-		buildParams: []catalog.Param{clParam("include-result-json", "options.include_result_json", clType("boolean"), false, "Add result.json to the bundle, which needs --model-format zip.")},
+		buildParams: []catalog.Param{clParam("include-result-json", "options.include_result_json", clDefault(clType("boolean"), false), false, "Add result.json to the bundle, which needs --model-format zip.")},
 		options: clObject(map[string]any{
 			"diameter_mm":         clType("number"),
 			"thickness_mm":        clType("number"),
@@ -208,7 +208,7 @@ func (s clStage) commands(create catalog.Command, objZip bool) []*cobra.Command 
 	list := verb("list", "GET", s.httpPath(), "List your "+s.what()+" tasks, newest first by default")
 	list.Response = catalog.Response{Status: 200, Kind: catalog.ResponseList}
 	list.Params = []catalog.Param{
-		{Name: "page-num", Field: "page_num", In: catalog.InQuery, Description: "The page to return, from 1.", Schema: clType("integer")},
+		{Name: "page-num", Field: "page_num", In: catalog.InQuery, Description: "The page to return, from 1.", Schema: clDefault(clType("integer"), 1)},
 		{Name: "page-size", Field: "page_size", In: catalog.InQuery, Description: "Tasks per page.", Schema: clDefault(clType("integer"), 10)},
 		{Name: "sort-by", Field: "sort_by", In: catalog.InQuery, Description: "-created_at (newest first) or +created_at.", Schema: clDefault(clEnum("-created_at", "+created_at"), "-created_at")},
 	}
