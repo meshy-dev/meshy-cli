@@ -286,10 +286,13 @@ func TestCheckOneOf(t *testing.T) {
 	if problems, _ := Check(params, nil, [][]string{{"image_url", "gone"}}, values()); len(problems) != 0 {
 		t.Errorf("a group with an unknown name: %q", summary(problems))
 	}
-	// An empty list does not make two of an exclusive group.
+	// An empty list is no input, but beside a value it is one too many of an
+	// exclusive group.
 	v := values()
 	v.Body["image_url"], v.Query["tags"] = "https://h.test/a.png", []any{}
-	if problems, _ := Check(params, [][]string{{"image_url", "tags"}}, nil, v); len(problems) != 0 {
-		t.Errorf("an empty list beside a value: %q", summary(problems))
+	both := [][]string{{"image_url", "tags"}}
+	problems, _ := Check(params, both, both, v)
+	if got, want := summary(problems), []string{"exclusive image_url,tags: send at most one of image_url, tags"}; !slices.Equal(got, want) {
+		t.Errorf("an empty list beside a value: %q, want %q", got, want)
 	}
 }

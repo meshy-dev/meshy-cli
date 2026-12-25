@@ -420,6 +420,7 @@ func TestFlagValueErrors(t *testing.T) {
 		"no input":                  {"image-to-3d", "create", "--texture-model", "meshy-7", "--dry-run"},
 		"a blank input":             {"image-to-3d", "create", "--image-url", "", "--texture-model", "meshy-7", "--dry-run"},
 		"an empty list of images":   {"multi-image-to-3d", "create", "--image-urls", "[]", "--texture-model", "meshy-7", "--dry-run"},
+		"a prompt and no views":     {"retexture", "create", "--input-task-id", "t", "--texture-model", "meshy-7", "--texture-prompt", "a", "--multiview-image-urls", "[]", "--dry-run"},
 		"no size to resize to":      {"resize", "create", "--input-task-id", "t"},
 		"missing argument":          {"tasks", "get"},
 		"blank operation id":        {"remesh", "create", "--model-url", "https://assets.test/m.glb", "--operation-id", " "},

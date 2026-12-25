@@ -6,10 +6,10 @@
 // required parameter is there and not empty, each value has the JSON type
 // its schema asks for (nested objects and arrays included), at most one
 // parameter of each exclusive group is sent, and at least one of each
-// one-of group is. A value outside an enum is
-// not refused, only reported: the server decides, so a value it learned
-// after the spec was read still works. Every other keyword (minimum,
-// maxLength, format, …) is left to the server.
+// one-of group is. A value outside an enum is not refused, only reported:
+// the server decides, so a value it learned after the spec was read still
+// works. Every other keyword (minimum, maxLength, format, …) is left to the
+// server.
 package request
 
 import (
@@ -135,12 +135,12 @@ func Check(params []spec.Param, exclusive, oneOf [][]string, v Values) ([]Proble
 		}
 	}
 	for _, group := range exclusive {
-		if _, sent := groupParams(params, group, v); len(sent) > 1 {
+		if _, sent := groupParams(params, group, v, isSent); len(sent) > 1 {
 			problems = append(problems, Problem{Kind: Exclusive, Params: sent, Message: "send at most one of " + joinNames(sent)})
 		}
 	}
 	for _, group := range oneOf {
-		if known, sent := groupParams(params, group, v); len(sent) == 0 && len(known) == len(group) {
+		if known, sent := groupParams(params, group, v, isInput); len(sent) == 0 && len(known) == len(group) {
 			problems = append(problems, Problem{Kind: OneOf, Params: known, Message: "send one of " + joinNames(known)})
 		}
 	}
@@ -148,15 +148,15 @@ func Check(params []spec.Param, exclusive, oneOf [][]string, v Values) ([]Proble
 }
 
 // groupParams are the parameters a group names that are in params, and those
-// of them that v sends.
-func groupParams(params []spec.Param, group []string, v Values) (known, sent []spec.Param) {
+// of them whose value in v counts as sent.
+func groupParams(params []spec.Param, group []string, v Values, counts func(any) bool) (known, sent []spec.Param) {
 	for _, name := range group {
 		i := slices.IndexFunc(params, func(p spec.Param) bool { return p.In != spec.InPath && p.Name == name })
 		if i < 0 {
 			continue
 		}
 		known = append(known, params[i])
-		if x, ok := lookup(v, params[i]); ok && isSent(x) {
+		if x, ok := lookup(v, params[i]); ok && counts(x) {
 			sent = append(sent, params[i])
 		}
 	}
@@ -171,19 +171,26 @@ func joinNames(ps []spec.Param) string {
 	return strings.Join(names, ", ")
 }
 
-// isSent says whether a value counts as sent for a group: null, a blank
-// string and an empty list do not. The API reads an empty string, and a
-// prompt of only spaces, as not sent; a blank ID or URL beside another field
-// of the group, or an empty list there, it may still refuse, which this
+// isSent says whether a value counts as sent for an exclusive group: null and
+// a blank string do not. The API reads an empty string, and a prompt of only
+// spaces, as not sent; a blank ID or URL it may still refuse, which this
 // leaves to it rather than refusing a request the API would accept.
 func isSent(v any) bool {
-	switch v := v.(type) {
-	case string:
-		return strings.TrimSpace(v) != ""
-	case []any:
-		return len(v) > 0
+	if s, ok := v.(string); ok {
+		return strings.TrimSpace(s) != ""
 	}
 	return v != nil
+}
+
+// isInput says whether a value counts as sent for a one-of group: as isSent,
+// but an empty list does not either, since it gives the API nothing to work
+// on. Beside another field of an exclusive group it does count: the API
+// refuses some lists for being empty.
+func isInput(v any) bool {
+	if list, ok := v.([]any); ok {
+		return len(list) > 0
+	}
+	return isSent(v)
 }
 
 // lookup is the value of a query, header or body parameter; a dotted body
