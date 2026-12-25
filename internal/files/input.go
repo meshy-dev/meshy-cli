@@ -16,19 +16,34 @@ import (
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
-// MaxInlineBytes bounds a local file the CLI reads to send inline. It is
-// not an API limit: the API's own limits, in each media flag's description,
-// are all at or below it (the largest, a video for video-to-motion, is
-// 200,000,000 bytes), and the API enforces them. It only keeps the CLI from
-// reading a file far larger than any request the API takes.
-const MaxInlineBytes = 200 << 20
+// inlineLimit is the most the API takes of a file sent inline.
+type inlineLimit struct {
+	bytes int64
+	// text is the limit as the API reference writes it.
+	text string
+	// instead is what to do with a larger file.
+	instead string
+}
+
+// inlineLimits are the API's limits by what the file holds, counted on the
+// file itself, not on its longer base64 text. Every media flag of a kind has
+// the same one (TestInlineLimitsAreTheReferences). The reference gives an
+// image's and a video's in bytes too; it does not say whether a model's
+// 100 MB is 100,000,000 bytes or 100 MiB, so a file between the two is left
+// to the API. An image and a video have the same limit by URL.
+var inlineLimits = map[string]inlineLimit{
+	catalog.MediaImage: {20_000_000, "20 MB", "the limit is the same for a URL, so make the image smaller"},
+	catalog.MediaModel: {100 << 20, "100 MB", "give a public http(s) URL instead, which can be of a file of up to 400 MB"},
+	catalog.MediaVideo: {200_000_000, "200 MB", "the limit is the same for a URL, so make the video shorter or smaller"},
+}
 
 var urlScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 
 // InlineMedia rewrites the media fields of a create's body: a value that is
 // a local file path becomes a data URI of the file. An http(s) URL or a
 // data: URI is sent as typed, and so is anything that is not a string; the
-// API checks formats and sizes. With dryRun the file is checked but not
+// API checks their formats and sizes. A file over the API's limit for its
+// kind is refused before it is read. With dryRun the file is checked but not
 // read, and its data URI is shown as a placeholder naming the file.
 func InlineMedia(c *catalog.Command, body map[string]any, dryRun bool) error {
 	for _, m := range c.Media {
@@ -75,6 +90,7 @@ func inline(value, kind, label string, dryRun bool) (string, error) {
 		return "", output.Errorf(output.CodeUsage, "%s: a %s: URL cannot be sent; give an http(s) URL, a data: URI or a local file path", label, scheme)
 	}
 
+	limit, limited := inlineLimits[kind]
 	fi, err := os.Stat(value)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -83,8 +99,9 @@ func inline(value, kind, label string, dryRun bool) (string, error) {
 		return "", pathError("read", value, err)
 	case !fi.Mode().IsRegular():
 		return "", output.Errorf(output.CodeUsage, "%s: %s is not a regular file", label, value)
-	case fi.Size() > MaxInlineBytes:
-		return "", output.Errorf(output.CodeUsage, "%s: %s is %d bytes, more than the CLI sends inline (%d); give a public http(s) URL to it instead", label, value, fi.Size(), MaxInlineBytes)
+	case limited && fi.Size() > limit.bytes:
+		return "", output.Errorf(output.CodeUsage, "%s: %s is %d bytes, over the API's limit of %s for an inline %s; %s",
+			label, value, fi.Size(), limit.text, kind, limit.instead)
 	}
 	content, err := readFile(value, dryRun)
 	if err != nil {
