@@ -383,7 +383,7 @@ meshy inspect model chair.glb --format json |
 |---|---|---|
 | 0 | | success: also a `get` of any status, an empty list, a check that passes |
 | 1 | `task_failed`, `server`, … | the task ended FAILED or CANCELED while waiting, or an unclassified error |
-| 2 | `usage`, `operation_conflict` | a flag or argument problem; an operation id reused for another request |
+| 2 | `usage`, `operation_conflict` | a flag or argument problem (for an unknown command or flag, `error.hint` says where to look it up); an operation id reused for another request |
 | 3 | `auth` | no usable credential, or the API refused it (`401`); a login without a permission the command needs |
 | 4 | `validation` | the API refused the request (`400`, `422`), or the CLI did before sending it |
 | 5 | `not_found` | `404` |

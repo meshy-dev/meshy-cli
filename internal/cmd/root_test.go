@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 	"github.com/meshy-dev/meshy-cli/internal/version"
 )
@@ -145,6 +146,52 @@ func TestUsageErrors(t *testing.T) {
 			if !strings.HasPrefix(r.stderr, "error: ") {
 				t.Errorf("%q: stderr %q, want an error line", args, r.stderr)
 			}
+		}
+	}
+}
+
+// An unknown command or flag says where to look it up: a generated command's
+// flags in meshy schema, which knows no other command, everything else in
+// --help. Another usage error gets no such hint.
+func TestUnknownCommandOrFlagSaysWhereToLook(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		hint any
+	}{
+		{[]string{"remesh", "create", "--no-such-flag", "x"}, "Look its flags up with: meshy schema remesh create (the API's, in full), or: meshy remesh create --help (every flag)"},
+		{[]string{"print", "analyze", "create", "-Z"}, "Look its flags up with: meshy schema print analyze create (the API's, in full), or: meshy print analyze create --help (every flag)"},
+		{[]string{"make", "--image", "a.png"}, "List its flags with: meshy make --help"},
+		{[]string{"creative-lab", "figure", "prototype", "create", "--nope"}, "List its flags with: meshy creative-lab figure prototype create --help"},
+		{[]string{"tasks", "wait", "x", "--nope"}, "List its flags with: meshy tasks wait --help"},
+		{[]string{"remesh", "crate"}, "List its commands with: meshy remesh --help"},
+		{[]string{"remesh", "--nope"}, "List its commands with: meshy remesh --help"},
+		{[]string{"bogus"}, "List the commands with: meshy --help, and the API commands with: meshy schema"},
+		{[]string{"bogus", "--prompt", "x"}, "List the commands with: meshy --help, and the API commands with: meshy schema"},
+		{[]string{"schema", "bogus"}, "meshy schema"},
+		{[]string{"tasks", "get"}, nil},
+		{[]string{"remesh", "create", "--target-polycount"}, nil},
+	} {
+		env := map[string]string{"MESHY_CATALOG": "embedded", "MESHY_CONFIG_DIR": t.TempDir()}
+		r := runEnv(t, env, append(c.args, "--format", "json")...)
+		e := r.envelope(t)
+		if r.code != output.ExitUsage || field(e, "error.code") != "usage" || field(e, "error.hint") != c.hint {
+			t.Errorf("%q: exit %d, error %v; want usage with the hint %v", c.args, r.code, field(e, "error"), c.hint)
+		}
+	}
+	// Every command the hint names is one meshy schema knows.
+	cat, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := newRoot(&Invocation{}, apiCommands(cat)...)
+	for i := range cat.Commands {
+		path := cat.Commands[i].Path
+		c, _, err := root.Find(path)
+		if err != nil || c.Annotations[generatedAnnotation] == "" {
+			continue // a command of its own, or left out
+		}
+		if got := strings.Fields(strings.TrimPrefix(c.CommandPath(), "meshy ")); cat.Find(got) == nil {
+			t.Errorf("meshy schema does not know %q", got)
 		}
 	}
 }

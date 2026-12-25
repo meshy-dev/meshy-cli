@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/meshy-dev/meshy-cli/internal/agent"
 	"github.com/meshy-dev/meshy-cli/internal/auth"
@@ -403,6 +404,9 @@ func (inv *Invocation) fail(found *cobra.Command, err error) int {
 	} else {
 		e = output.Classify(err)
 	}
+	if !inv.started && e.Hint == "" {
+		e.Hint = lookupHint(found, err)
+	}
 	if inv.Command == "" {
 		inv.Command = commandName(found)
 	}
@@ -420,6 +424,26 @@ func (inv *Invocation) fail(found *cobra.Command, err error) int {
 		fmt.Fprintf(inv.Stderr, "error: writing the error envelope: %v\n", perr)
 	}
 	return e.ExitCode()
+}
+
+// lookupHint is where to look up what a command line got wrong, when err is
+// an unknown command or flag met at c; "" otherwise.
+func lookupHint(c *cobra.Command, err error) string {
+	_, flag := errors.AsType[*pflag.NotExistError](err)
+	if c == nil || !flag && !errors.Is(err, errUnknownCommand) {
+		return ""
+	}
+	help := c.CommandPath() + " --help"
+	switch {
+	case !c.HasParent():
+		return "List the commands with: " + help + ", and the API commands with: " + rootName + " schema"
+	case isGroup(c):
+		return "List its commands with: " + help
+	case c.Annotations[generatedAnnotation] != "":
+		path := strings.TrimPrefix(c.CommandPath(), rootName+" ")
+		return "Look its flags up with: " + rootName + " schema " + path + " (the API's, in full), or: " + help + " (every flag)"
+	}
+	return "List its flags with: " + help
 }
 
 func (inv *Invocation) resolveFormat() (output.Format, error) {
