@@ -1,4 +1,4 @@
-      --add-low-poly[=true|false]              Also make a low-poly model of the result, returned in output.low_poly, for 10 more credits, which Meshy refunds if it can't make the low-poly model. (default false)
+      --add-low-poly[=true|false]              Also make a low-poly model of the result, returned in output.low_poly. (default false)
       --ai-model string                        Pick the model from what the user is making. (one of: latest, meshy-standard-latest, meshy-7.5, meshy-7.1, meshy-6, meshy-6-lite, meshy-t2.5, meshy-t2, meshy-t3-preview, meshy-smart-topology-latest; default latest)
       --auto-polycount[=true|false]            Let Meshy choose the face count from the input image, within the model's range. (default false)
       --auto-size[=true|false]                 Estimate the object's real-world height and scale the model to it. (default false)
