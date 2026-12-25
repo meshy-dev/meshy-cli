@@ -320,6 +320,23 @@ func TestLock(t *testing.T) {
 			t.Errorf("lock left behind: %v", err)
 		}
 	})
+	t.Run("a dead process's lock in a journal that cannot be written ends the wait", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("POSIX permissions as a non-root user")
+		}
+		defer func(d time.Duration) { lockTimeout = d }(lockTimeout)
+		lockTimeout = 50 * time.Millisecond
+		os.WriteFile(lock, nil, 0o600)
+		defer os.Remove(lock)
+		old := time.Now().Add(-2 * time.Minute)
+		os.Chtimes(lock, old, old)
+		os.Chmod(filepath.Dir(lock), 0o500)
+		defer os.Chmod(filepath.Dir(lock), 0o700)
+		_, _, err := s.Begin("op-stuck", ident)
+		if e := outErr(t, err); e.Code != output.CodeLocalIO || !errors.Is(err, ErrNoAccess) || !strings.Contains(e.Message, lock) {
+			t.Fatalf("error %+v", e)
+		}
+	})
 	t.Run("a held lock times out as local_io", func(t *testing.T) {
 		defer func(d time.Duration) { lockTimeout = d }(lockTimeout)
 		lockTimeout = 50 * time.Millisecond

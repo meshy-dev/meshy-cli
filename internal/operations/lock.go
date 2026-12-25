@@ -38,11 +38,18 @@ func (s *Store) locked(fn func() error) error {
 		if !errors.Is(err, fs.ErrExist) {
 			return noAccess("cannot take the operations journal lock %s: %v", path, err)
 		}
+		// A stale lock that cannot be removed (the journal is not writable
+		// here) is waited for like a held one, not tried without end.
+		var stuck error
 		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) > lockStale {
-			os.Remove(path)
-			continue
+			if stuck = os.Remove(path); stuck == nil || errors.Is(stuck, fs.ErrNotExist) {
+				continue
+			}
 		}
 		if time.Now().After(deadline) {
+			if stuck != nil {
+				return noAccess("cannot remove the operations journal lock %s, left by a process that died: %v", path, stuck)
+			}
 			return &output.Error{
 				Code:     output.CodeLocalIO,
 				Message:  "timed out after " + lockTimeout.String() + " waiting for the lock " + path + "; if no other meshy process is running, delete that file",
