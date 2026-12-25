@@ -1,0 +1,10 @@
+      --dry-run[=true|false]             print the request that would be sent, and send nothing
+  -h, --help[=true|false]                help for create
+      --image-subject string             What the photo shows. (one of: character, landscape; default character)
+      --image-url string                 The photo, as an http(s) URL or a data URI of a jpg, jpeg, png or webp image. A local file path works too. (required)
+      --name string                      A label for the task in task lists, at most 100 characters; it does not appear on the product.
+      --operation-id string              local journal id of this create (letters, digits, '.', '_', '-'): running it again with the same id and request returns the recorded outcome instead of creating again
+  -o, --output string                    with --wait: save the task's files once it SUCCEEDED: in this directory, with a meta.json sidecar, or, for a path ending in an extension (car.glb), the one file of that format; run one download at a time into a directory, and leave it and --workspace in place while it runs; when the API sent no link to the task's files, a login asks it for the model's (the GLB, or the format the path names), and saving fails, with nothing saved, when that is refused or the credential is an API key, unless the path names a file the API did link, such as a .png for the preview
+      --remove-background[=true|false]   Return the concept image as a transparent PNG. (default false)
+      --timeout float                    with --wait: seconds to wait (0 = a single query); the task keeps running after it, and the API advises allowing up to 60 min (default 600)
+      --wait[=true|false]                after the create, wait for the task to reach a final status (as tasks wait does)

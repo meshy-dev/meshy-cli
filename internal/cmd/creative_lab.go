@@ -97,7 +97,7 @@ var clProducts = []clProduct{
 		name: "lamp", label: "lamp",
 		prototype:   "concept image plus a hollow matte-white lampshade GLB",
 		build:       "printable lamp: lamp_stl (and base_stl with a light-source preset) or bundle_zip",
-		protoParams: []catalog.Param{clParam("image-subject", "image_subject", clEnum("character", "landscape"), false, "What the photo shows: character (the default) or landscape.")},
+		protoParams: []catalog.Param{clParam("image-subject", "image_subject", clDefault(clEnum("character", "landscape"), "character"), false, "What the photo shows.")},
 		buildParams: []catalog.Param{clParam("include-result-json", "options.include_result_json", clType("boolean"), false, "Add result.json to the bundle, which needs --model-format zip.")},
 		options: clObject(map[string]any{
 			"diameter_mm":         clType("number"),
@@ -142,6 +142,13 @@ func clEnum(values ...string) map[string]any {
 		enum[i] = v
 	}
 	return map[string]any{"type": "string", "enum": enum}
+}
+
+// clDefault adds to schema the value the API uses when the flag is left out;
+// help shows it.
+func clDefault(schema map[string]any, v any) map[string]any {
+	schema["default"] = v
+	return schema
 }
 
 func clObject(props map[string]any) map[string]any {
@@ -202,8 +209,8 @@ func (s clStage) commands(create catalog.Command, objZip bool) []*cobra.Command 
 	list.Response = catalog.Response{Status: 200, Kind: catalog.ResponseList}
 	list.Params = []catalog.Param{
 		{Name: "page-num", Field: "page_num", In: catalog.InQuery, Description: "The page to return, from 1.", Schema: clType("integer")},
-		{Name: "page-size", Field: "page_size", In: catalog.InQuery, Description: "Tasks per page (default 10).", Schema: clType("integer")},
-		{Name: "sort-by", Field: "sort_by", In: catalog.InQuery, Description: "-created_at (newest first, the default) or +created_at.", Schema: clEnum("-created_at", "+created_at")},
+		{Name: "page-size", Field: "page_size", In: catalog.InQuery, Description: "Tasks per page.", Schema: clDefault(clType("integer"), 10)},
+		{Name: "sort-by", Field: "sort_by", In: catalog.InQuery, Description: "-created_at (newest first) or +created_at.", Schema: clDefault(clEnum("-created_at", "+created_at"), "-created_at")},
 	}
 	del := verb("delete", "DELETE", s.httpPath()+"/{id}",
 		"Cancel a "+s.what()+" task: a PENDING one is refunded, an IN_PROGRESS one is not, and a finished one cannot be canceled")
@@ -243,7 +250,7 @@ func clPhoto() []catalog.Param {
 func (p clProduct) prototypeCreate() catalog.Command {
 	params := append(clPhoto(), p.protoParams...)
 	if !p.noRemoveBackground {
-		params = append(params, clParam("remove-background", "remove_background", clType("boolean"), false, "Return the concept image as a transparent PNG (default false)."))
+		params = append(params, clParam("remove-background", "remove_background", clDefault(clType("boolean"), false), false, "Return the concept image as a transparent PNG."))
 	}
 	return clCreate(clStage{p.name, p.label, "prototype"}, "Create a "+p.label+" prototype from a photo",
 		"Makes a "+p.prototype+" from a photo; the build takes this task's id as --input-task-id.", params)
@@ -260,10 +267,7 @@ func (p clProduct) buildCreate() catalog.Command {
 			"Build options as a JSON object with any of "+strings.Join(names, ", ")+" (the API reference gives their ranges)."))
 	}
 	if len(p.formats) > 0 {
-		values := slices.Clone(p.formats)
-		values[0] += " (the default)"
-		params = append(params, clParam("model-format", "output.format", clEnum(p.formats...), false,
-			"The result's format: "+strings.Join(values, ", ")+"."))
+		params = append(params, clParam("model-format", "output.format", clDefault(clEnum(p.formats...), p.formats[0]), false, "The result's format."))
 	}
 	return clCreate(clStage{p.name, p.label, "build"}, "Create a "+p.label+" build from a prototype",
 		"Turns a SUCCEEDED prototype, created through the API with the same key, into a "+p.build+

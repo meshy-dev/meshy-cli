@@ -275,15 +275,73 @@ func addParamFlags(cmd *cobra.Command, c *catalog.Command) []*paramValue {
 		if c.MediaKind(p.Field) != "" {
 			usage += " A local file path works too."
 		}
-		if p.Required {
-			usage += " (required)"
-		}
-		f := cmd.Flags().VarPF(v, p.Name, "", usage)
-		if v.kind == "bool" {
-			f.NoOptDefVal = "true"
-		}
+		cmd.Flags().Var(v, p.Name, usage+flagNotes(c, p))
 	}
 	return values
+}
+
+// Flag help lists up to maxListed allowed values. Of a longer list it shows
+// the first shownOfLong, the number left out and the command that has them.
+const (
+	maxListed   = 15
+	shownOfLong = 8
+)
+
+// flagNotes ends a flag's help with what its schema fixes: whether it is
+// required, the values it takes and its default, as in " (one of: triangle,
+// quad; default triangle)", or "" when it fixes none of them. A range is
+// left to the description: a schema's bounds can be wider than the rule.
+func flagNotes(c *catalog.Command, p *catalog.Param) string {
+	var notes []string
+	if p.Required {
+		notes = append(notes, "required")
+	}
+	enum, label := p.Schema["enum"], "one of: "
+	if items, ok := p.Schema["items"].(map[string]any); ok {
+		enum, label = items["enum"], "any of: "
+	}
+	if values := helpValues(enum); len(values) > 0 {
+		more := ""
+		// Only the catalog's commands are in meshy schema (see apiHelp).
+		if len(values) > maxListed && c.OperationID != "" {
+			more = fmt.Sprintf(" and %d more in meshy schema %s", len(values)-shownOfLong, strings.Join(c.Path, " "))
+			values = values[:shownOfLong]
+		}
+		notes = append(notes, label+strings.Join(values, ", ")+more)
+	}
+	if values := helpValues(p.Schema["default"]); len(values) > 0 {
+		notes = append(notes, "default "+strings.Join(values, ", "))
+	}
+	if len(notes) == 0 {
+		return ""
+	}
+	// No backquotes, as in firstSentence.
+	return " (" + strings.ReplaceAll(strings.Join(notes, "; "), "`", "") + ")"
+}
+
+// helpValues are the values of an enum, or of a default (one value or a
+// list), as they are typed. null is left out: a flag cannot send it.
+func helpValues(v any) []string {
+	list, ok := v.([]any)
+	if !ok {
+		list = []any{v}
+	}
+	var out []string
+	for _, v := range list {
+		switch v := v.(type) {
+		case nil:
+		case string:
+			if v == "" {
+				v = `""`
+			}
+			out = append(out, v)
+		default:
+			if b, err := json.Marshal(v); err == nil {
+				out = append(out, string(b))
+			}
+		}
+	}
+	return out
 }
 
 // paramRequest is the request of c from its arguments and the parameter
@@ -389,6 +447,10 @@ func newParamValue(schema map[string]any) *paramValue {
 
 func (v *paramValue) String() string { return "" }
 func (v *paramValue) Type() string   { return v.kind }
+
+// IsBoolFlag makes a boolean's flag work without a value, and help show
+// that it takes [=true|false].
+func (v *paramValue) IsBoolFlag() bool { return v.kind == "bool" }
 
 func (v *paramValue) Set(s string) error {
 	if v.kind == "list" {
@@ -505,12 +567,11 @@ func clipText(s string, n int) string {
 
 // firstSentence is a description's first sentence, for flag help, without
 // backquotes: pflag would take the first backquoted word for the value's
-// name.
+// name. It ends with its paragraph; a line break inside one is a space.
 func firstSentence(s string) string {
 	s = strings.TrimSpace(strings.ReplaceAll(s, "`", ""))
-	if i := strings.Index(s, "\n"); i >= 0 {
-		s = s[:i]
-	}
+	s, _, _ = strings.Cut(s, "\n\n")
+	s = strings.Join(strings.Fields(s), " ")
 	if i := strings.Index(s, ". "); i >= 0 {
 		s = s[:i+1]
 	}
