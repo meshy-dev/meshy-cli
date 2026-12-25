@@ -117,7 +117,9 @@ The input decides the route: a prompt runs `text-to-3d` in one call, an image
 (a local file or an http(s) URL) runs `image-to-3d`, both with 4K PBR textures
 and a GLB. There is no other judgement: no route picked from what the prompt or
 the image shows, no image step inserted ahead of a prompt. Compose anything
-else from the API commands below.
+else from the API commands below. `make` has no option for the model: for a
+low-poly model, or one to rig or 3D print, use the `create` commands with the
+[model guide](https://docs.meshy.ai/en/api/v2/models).
 
 ```bash
 meshy make "a red sports car" --dry-run            # the request and the estimate, nothing sent

@@ -117,7 +117,7 @@ func decode(t *testing.T, s string) map[string]any {
 
 // textBody is the one-call textured create a prompt sends, the image
 // route's request with a prompt in place of the image.
-const textBody = `{"prompt":"a low-poly fox","should_texture":true,"texture_model":"meshy-7","enable_pbr":true,"texture_resolution":"4k","target_formats":["glb"]}`
+const textBody = `{"prompt":"a lovely baby husky","should_texture":true,"texture_model":"meshy-7","enable_pbr":true,"texture_resolution":"4k","target_formats":["glb"]}`
 
 // A prompt runs one textured text-to-3d task, waits for it, and saves its
 // files.
@@ -125,7 +125,7 @@ func TestMakeTextRunsOneTaskAndSaves(t *testing.T) {
 	s := newMakeServer(t)
 	s.set(textTaskID, "text-to-3d", "SUCCEEDED")
 	dir := outDir(t)
-	r := runEnv(t, s.env(t), "make", "a low-poly fox", "-o", dir, "--format", "json")
+	r := runEnv(t, s.env(t), "make", "a lovely baby husky", "-o", dir, "--format", "json")
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.stdout)
 	}
@@ -190,7 +190,7 @@ func TestMakeTakesAnExistingFileAsTheImage(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	os.WriteFile(filepath.Join(dir, "reference"), pngFile, 0o644)
-	os.WriteFile(filepath.Join(dir, "notes"), []byte("a low-poly fox, please"), 0o644)
+	os.WriteFile(filepath.Join(dir, "notes"), []byte("a lovely baby husky, please"), 0o644)
 	s := newMakeServer(t)
 	s.set(imageTaskID, "image-to-3d", "SUCCEEDED")
 	r := runEnv(t, s.env(t), "make", "reference", "--format", "json")
@@ -219,9 +219,9 @@ func TestMakeTakesAnExistingFileAsTheImage(t *testing.T) {
 	}
 	// With no file to match, it is a prompt, with its spaces trimmed.
 	s.set(textTaskID, "text-to-3d", "SUCCEEDED")
-	r = runEnv(t, s.env(t), "make", " a low-poly fox. ", "--format", "json")
+	r = runEnv(t, s.env(t), "make", " a lovely baby husky. ", "--format", "json")
 	lines, bodies = s.sent(t)
-	if r.code != 0 || len(lines) != 4 || lines[2] != "POST /openapi/v2/text-to-3d" || bodies[1]["prompt"] != "a low-poly fox." {
+	if r.code != 0 || len(lines) != 4 || lines[2] != "POST /openapi/v2/text-to-3d" || bodies[1]["prompt"] != "a lovely baby husky." {
 		t.Errorf("a prompt with spaces and a dot: exit %d, requests %q\n%s", r.code, lines, r.stdout)
 	}
 	if runtime.GOOS == "windows" {
@@ -239,10 +239,22 @@ func TestMakeTakesAnExistingFileAsTheImage(t *testing.T) {
 	}
 }
 
+// make always sends the default model, so its help sends work that needs
+// another one to the create commands and the model guide.
+func TestMakeHelpNamesTheModelGuide(t *testing.T) {
+	r := runEnv(t, map[string]string{}, "make", "--help")
+	if r.code != 0 || !strings.Contains(r.stdout, "make has no option for the model") || !strings.Contains(r.stdout, modelsDocs) {
+		t.Errorf("exit %d\n%s", r.code, r.stdout)
+	}
+	if strings.Contains(r.stdout, "--ai-model") {
+		t.Error("make --help lists --ai-model, but says make has no option for the model")
+	}
+}
+
 // --dry-run prints the request and the estimate, and sends nothing.
 func TestMakeDryRun(t *testing.T) {
 	s := newMakeServer(t)
-	r := runEnv(t, s.env(t), "make", "a low-poly fox", "--dry-run", "--format", "json")
+	r := runEnv(t, s.env(t), "make", "a lovely baby husky", "--dry-run", "--format", "json")
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.stdout)
 	}
@@ -425,7 +437,7 @@ func TestMakeReportsTheTaskWhenItStops(t *testing.T) {
 			if c.down {
 				s.api.srv.Close()
 			}
-			r := runEnv(t, env, append([]string{"make", "a low-poly fox", "--format", "json"}, c.args...)...)
+			r := runEnv(t, env, append([]string{"make", "a lovely baby husky", "--format", "json"}, c.args...)...)
 			out := r.envelope(t)
 			if r.code != c.code || field(out, "error.code") != c.errCode {
 				t.Fatalf("exit %d, error %v; want %d %s", r.code, field(out, "error"), c.code, c.errCode)
