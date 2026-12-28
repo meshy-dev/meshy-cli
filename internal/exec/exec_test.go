@@ -454,6 +454,9 @@ func TestHintForAJournalThatCannotBeWritten(t *testing.T) {
 			if move := strings.HasPrefix(e.Hint, "Set MESHY_STATE_DIR to a directory"); move != tc.move {
 				t.Errorf("hint %q; suggests moving the journal: %v, want %v", e.Hint, move, tc.move)
 			}
+			if tc.move && (!strings.Contains(e.Hint, "for new creates") || !strings.Contains(e.Hint, "keep earlier recorded operation IDs on the original journal")) {
+				t.Errorf("hint %q should scope MESHY_STATE_DIR to new creates and keep earlier IDs on the original journal", e.Hint)
+			}
 			if !tc.move && !strings.Contains(e.Hint, "record of operation "+tc.id) {
 				t.Errorf("hint %q does not name the operation", e.Hint)
 			}
