@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -10,7 +12,6 @@ import (
 	osexec "os/exec"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -142,23 +143,6 @@ func TestPrintedRefreshCommandRunsInCmdAndPowerShell(t *testing.T) {
 	srv.Start()
 	t.Cleanup(srv.Close)
 
-	proxy, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = proxy.Close() })
-	var proxyHits atomic.Int32
-	go func() {
-		for {
-			c, err := proxy.Accept()
-			if err != nil {
-				return
-			}
-			proxyHits.Add(1)
-			_ = c.Close()
-		}
-	}()
-
 	base := srv.URL + "/openapi/v2"
 	e := newAuthEnv(t)
 	e["MESHY_BASE_URL_V2"] = base
@@ -189,8 +173,7 @@ func TestPrintedRefreshCommandRunsInCmdAndPowerShell(t *testing.T) {
 	bin, args := os.Args[0], strings.TrimPrefix(printed, "meshy ")+" --format json"
 	var childEnv []string
 	for _, kv := range os.Environ() {
-		if k := strings.ToUpper(kv); !strings.HasPrefix(k, "MESHY_") && !strings.HasPrefix(k, "DSH_") &&
-			!strings.HasPrefix(k, "HTTP_PROXY=") && !strings.HasPrefix(k, "HTTPS_PROXY=") && !strings.HasPrefix(k, "NO_PROXY=") {
+		if k := strings.ToUpper(kv); !strings.HasPrefix(k, "MESHY_") && !strings.HasPrefix(k, "DSH_") {
 			childEnv = append(childEnv, kv)
 		}
 	}
@@ -199,21 +182,38 @@ func TestPrintedRefreshCommandRunsInCmdAndPowerShell(t *testing.T) {
 			childEnv = append(childEnv, k+"="+v)
 		}
 	}
-	childEnv = append(childEnv, testAsCLI+"=cli", "HTTPS_PROXY=http://"+proxy.Addr().String())
+	childEnv = append(childEnv, testAsCLI+"=cli")
 
 	comspec := cmp.Or(os.Getenv("ComSpec"), "cmd.exe")
 	inCmd := osexec.Command(comspec)
 	inCmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `"` + comspec + `" /d /s /c ""` + bin + `" ` + args + `"`}
 	inPowerShell := osexec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "& '"+bin+"' "+args)
 	for shell, cmd := range map[string]*osexec.Cmd{"cmd": inCmd, "PowerShell": inPowerShell} {
-		before := proxyHits.Load()
+		var stdout, stderr bytes.Buffer
 		cmd.Env = childEnv
-		out, _ := cmd.CombinedOutput()
-		if strings.Contains(string(out), `"usage_error"`) || strings.Contains(string(out), "invalid --base-url-v2") {
-			t.Errorf("%s rejected printed IPv6 --base-url-v2 as usage error:\n%s", shell, out)
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		runErr := cmd.Run()
+		if runErr == nil {
+			t.Fatalf("%s unexpectedly exited 0 under no-network test guard:\nstdout=%s\nstderr=%s", shell, stdout.String(), stderr.String())
 		}
-		if proxyHits.Load() <= before {
-			t.Errorf("%s did not reach catalog refresh fetch (hits=%d before=%d):\n%s", shell, proxyHits.Load(), before, out)
+		var gotEnv map[string]any
+		if err := json.Unmarshal(stdout.Bytes(), &gotEnv); err != nil {
+			t.Fatalf("%s did not print a JSON envelope (%v):\nstdout=%s\nstderr=%s", shell, err, stdout.String(), stderr.String())
+		}
+		if gotCmd := field(gotEnv, "command"); gotCmd != "catalog.refresh" {
+			t.Errorf("%s command = %v, want catalog.refresh\nstdout=%s\nstderr=%s", shell, gotCmd, stdout.String(), stderr.String())
+		}
+		if okField := field(gotEnv, "ok"); okField != false {
+			t.Errorf("%s ok = %v, want false\nstdout=%s", shell, okField, stdout.String())
+		}
+		if code := field(gotEnv, "error.code"); code != "network" {
+			t.Errorf("%s error.code = %v, want network (not a base URL usage error)\nstdout=%s\nstderr=%s", shell, code, stdout.String(), stderr.String())
+		}
+		msg, _ := field(gotEnv, "error.message").(string)
+		const wantBlocked = "fetching the spec failed: https://docs.meshy.ai/api/v2/openapi.json: docs.meshy.ai: no network in tests"
+		if !strings.Contains(msg, wantBlocked) {
+			t.Errorf("%s error.message = %q, want expected no-network spec fetch guard %q\nstdout=%s\nstderr=%s", shell, msg, wantBlocked, stdout.String(), stderr.String())
 		}
 	}
 }
