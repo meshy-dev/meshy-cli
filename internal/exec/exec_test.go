@@ -649,6 +649,9 @@ func TestResponseErrors(t *testing.T) {
 	if typedTask.Hint != "" {
 		t.Errorf("typed task_not_found hint %q, want none", typedTask.Hint)
 	}
+	if got := catalogRefreshCommand("https://user:secret@api.meshy.cn/openapi/v2?token=tok", "work 'cn'", "work 'cn'"); strings.Contains(got, "secret") || strings.Contains(got, "tok") || !strings.Contains(got, "--base-url-v2 https://api.meshy.cn/openapi/v2 --profile ") {
+		t.Errorf("catalogRefreshCommand = %q; want sanitized base and quoted profile without secrets", got)
+	}
 }
 
 func TestRedirectIsNotFollowed(t *testing.T) {
