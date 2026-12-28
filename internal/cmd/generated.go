@@ -121,7 +121,7 @@ const generatedAnnotation = "meshy.operation"
 // group commands, and tasks wait. Of the commands whose response is a
 // stream, tasks stream follows its events; others would need code of their
 // own and are left out.
-func apiCommands(cat *catalog.Catalog) []*cobra.Command {
+func apiCommands(cat *catalog.Catalog, siteFlags ...string) []*cobra.Command {
 	var top []*cobra.Command
 	groups := map[string]*cobra.Command{}
 	group := func(path []string) *cobra.Command {
@@ -147,11 +147,11 @@ func apiCommands(cat *catalog.Catalog) []*cobra.Command {
 		var cmd *cobra.Command
 		switch {
 		case c.Name() == "tasks.stream":
-			cmd = newTasksStreamCommand(c)
+			cmd = newTasksStreamCommand(c, siteFlags...)
 		case c.Response.Kind == catalog.ResponseStream:
 			continue
 		default:
-			cmd = apiCommand(c, &v2Tasks)
+			cmd = apiCommand(c, &v2Tasks, siteFlags...)
 		}
 		if cmd.Annotations == nil {
 			cmd.Annotations = map[string]string{}
@@ -168,8 +168,8 @@ func apiCommands(cat *catalog.Catalog) []*cobra.Command {
 // apiCommand is the command of one API operation: its path parameters are
 // arguments, every other parameter a flag named after its field. src is
 // where the tasks it creates, gets or deletes are read.
-func apiCommand(c *catalog.Command, src *taskSource) *cobra.Command {
-	use, long := apiHelp(c)
+func apiCommand(c *catalog.Command, src *taskSource, siteFlags ...string) *cobra.Command {
+	use, long := apiHelp(c, siteFlags...)
 	cmd := &cobra.Command{
 		Use:   use,
 		Short: c.Summary,
@@ -177,7 +177,7 @@ func apiCommand(c *catalog.Command, src *taskSource) *cobra.Command {
 		Args:  cobra.ExactArgs(len(c.Args)),
 	}
 
-	values := addParamFlags(cmd, c)
+	values := addParamFlags(cmd, c, siteFlags...)
 	dryRun := cmd.Flags().Bool(flagDryRun, false, "print the request that would be sent, and send nothing")
 	var operationID *string
 	var wait *bool
@@ -265,7 +265,7 @@ func apiCommand(c *catalog.Command, src *taskSource) *cobra.Command {
 
 // addParamFlags defines a flag for each of c's parameters and returns what
 // collects each one's values, in c.Params order.
-func addParamFlags(cmd *cobra.Command, c *catalog.Command) []*paramValue {
+func addParamFlags(cmd *cobra.Command, c *catalog.Command, siteFlags ...string) []*paramValue {
 	values := make([]*paramValue, len(c.Params))
 	for i := range c.Params {
 		p := &c.Params[i]
@@ -275,7 +275,7 @@ func addParamFlags(cmd *cobra.Command, c *catalog.Command) []*paramValue {
 		if c.MediaKind(p.Field) != "" {
 			usage += " A local file path works too."
 		}
-		cmd.Flags().Var(v, p.Name, usage+flagNotes(c, p))
+		cmd.Flags().Var(v, p.Name, usage+flagNotes(c, p, siteFlags...))
 	}
 	return values
 }
@@ -287,11 +287,21 @@ const (
 	shownOfLong = 8
 )
 
+// schemaCommand builds the meshy schema lookup command for path, preserving
+// any site-selecting flags (--base-url-v2 / --profile) from the invocation.
+func schemaCommand(path, siteFlags []string) string {
+	prefix := rootName
+	if len(siteFlags) > 0 {
+		prefix += " " + strings.Join(siteFlags, " ")
+	}
+	return prefix + " schema " + strings.Join(path, " ")
+}
+
 // flagNotes ends a flag's help with what its schema fixes: whether it is
 // required, the values it takes and its default, as in " (one of: triangle,
 // quad; default triangle)", or "" when it fixes none of them. A range is
 // left to the description: a schema's bounds can be wider than the rule.
-func flagNotes(c *catalog.Command, p *catalog.Param) string {
+func flagNotes(c *catalog.Command, p *catalog.Param, siteFlags ...string) string {
 	var notes []string
 	if p.Required {
 		notes = append(notes, "required")
@@ -304,7 +314,7 @@ func flagNotes(c *catalog.Command, p *catalog.Param) string {
 		more := ""
 		// Only the catalog's commands are in meshy schema (see apiHelp).
 		if len(values) > maxListed && c.OperationID != "" {
-			more = fmt.Sprintf(" and %d more in meshy schema %s", len(values)-shownOfLong, strings.Join(c.Path, " "))
+			more = fmt.Sprintf(" and %d more in %s", len(values)-shownOfLong, schemaCommand(c.Path, siteFlags))
 			values = values[:shownOfLong]
 		}
 		notes = append(notes, label+strings.Join(values, ", ")+more)
@@ -379,7 +389,7 @@ func paramRequest(cmd *cobra.Command, c *catalog.Command, values []*paramValue, 
 }
 
 // apiHelp is the usage line and long help of an API command.
-func apiHelp(c *catalog.Command) (use, long string) {
+func apiHelp(c *catalog.Command, siteFlags ...string) (use, long string) {
 	words := []string{c.Path[len(c.Path)-1]}
 	for _, a := range c.Args {
 		words = append(words, "<"+a.Name+">")
@@ -414,7 +424,7 @@ func apiHelp(c *catalog.Command) (use, long string) {
 	// Only the catalog's commands, which come from the API spec and so have
 	// an operation id, are in meshy schema.
 	if c.OperationID != "" {
-		long += "\n\nFull parameter descriptions and schemas: meshy schema " + strings.Join(c.Path, " ")
+		long += "\n\nFlag values and defaults below are from the API schema and may depend on mode or other flags; full parameter descriptions and schemas: " + schemaCommand(c.Path, siteFlags)
 	}
 	return strings.Join(words, " "), long
 }

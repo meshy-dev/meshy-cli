@@ -223,3 +223,86 @@ func TestInlineMediaRefuses(t *testing.T) {
 		})
 	}
 }
+
+// A media field that the v2 API explicitly ignores when input_task_id is set
+// is omitted without reading, uploading or size-checking local files; active
+// media fields (missing/blank input_task_id, or non-shadowed fields such as
+// texture_image_url) still enforce the 20 MB image limit, and an explicit
+// empty list [] is preserved for server validation.
+func TestInlineMediaPrecedenceShadowedAndActive(t *testing.T) {
+	dir := t.TempDir()
+	over := filepath.Join(dir, "huge.png")
+	if err := os.WriteFile(over, pngBytes(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(over, 20_000_001); err != nil {
+		t.Fatal(err)
+	}
+
+	cat, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmdOf := func(path ...string) *catalog.Command {
+		t.Helper()
+		c := cat.Find(path)
+		if c == nil {
+			t.Fatalf("catalog lacks %v", path)
+		}
+		return c
+	}
+
+	// Shadowed group: non-blank input_task_id overrides the primary image input.
+	for name, tc := range map[string]struct {
+		cmd   *catalog.Command
+		field string
+		val   any
+	}{
+		"image-to-image reference_image_urls": {cmdOf("image-to-image", "create"), "reference_image_urls", []any{over}},
+		"image-to-3d image_url":               {cmdOf("image-to-3d", "create"), "image_url", over},
+		"multi-image-to-3d image_urls":        {cmdOf("multi-image-to-3d", "create"), "image_urls", []any{over}},
+	} {
+		for _, dryRun := range []bool{true, false} {
+			t.Run("shadowed/"+name, func(t *testing.T) {
+				body := map[string]any{"input_task_id": "0193a1b2-0000-7000-8000-0000000000aa", tc.field: tc.val}
+				if err := InlineMedia(tc.cmd, body, dryRun); err != nil {
+					t.Fatalf("dryRun=%v: shadowed oversized image rejected: %v", dryRun, err)
+				}
+				if _, kept := body[tc.field]; kept {
+					t.Errorf("dryRun=%v: shadowed field %s was not omitted: %v", dryRun, tc.field, body)
+				}
+			})
+		}
+	}
+
+	// Active group: limit still enforced when input_task_id is absent/blank,
+	// or on non-shadowed texture_image_url; explicit empty [] is kept intact.
+	for name, tc := range map[string]struct {
+		cmd  *catalog.Command
+		body map[string]any
+	}{
+		"image-to-image without input_task_id":             {cmdOf("image-to-image", "create"), map[string]any{"reference_image_urls": []any{over}}},
+		"image-to-image with blank input_task_id":          {cmdOf("image-to-image", "create"), map[string]any{"input_task_id": "   ", "reference_image_urls": []any{over}}},
+		"image-to-3d without input_task_id":                {cmdOf("image-to-3d", "create"), map[string]any{"image_url": over}},
+		"image-to-3d non-shadowed texture_image_url":       {cmdOf("image-to-3d", "create"), map[string]any{"input_task_id": "0193a1b2-0000-7000-8000-0000000000aa", "texture_image_url": over}},
+		"multi-image-to-3d non-shadowed texture_image_url": {cmdOf("multi-image-to-3d", "create"), map[string]any{"input_task_id": "0193a1b2-0000-7000-8000-0000000000aa", "texture_image_url": over}},
+	} {
+		t.Run("active/"+name, func(t *testing.T) {
+			err := InlineMedia(tc.cmd, tc.body, true)
+			e, ok := errors.AsType[*output.Error](err)
+			if !ok || e.Code != output.CodeUsage || !strings.Contains(e.Message, "limit of 20 MB") {
+				t.Fatalf("got %v, want usage error for 20 MB limit", err)
+			}
+		})
+	}
+
+	t.Run("explicit empty reference_image_urls is preserved", func(t *testing.T) {
+		body := map[string]any{"input_task_id": "0193a1b2-0000-7000-8000-0000000000aa", "reference_image_urls": []any{}}
+		if err := InlineMedia(cmdOf("image-to-image", "create"), body, true); err != nil {
+			t.Fatal(err)
+		}
+		if v, ok := body["reference_image_urls"].([]any); !ok || len(v) != 0 {
+			t.Errorf("reference_image_urls = %#v, want preserved empty []", body["reference_image_urls"])
+		}
+	})
+}

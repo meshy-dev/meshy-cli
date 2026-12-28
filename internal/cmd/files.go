@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -335,6 +336,46 @@ func baseWord(base string) string {
 		return `"` + base + `"`
 	}
 	return files.ShellWord(base)
+}
+
+// sanitizeBaseURL strips embedded URL userinfo, query parameters and
+// fragments before printing an API base in a lookup or help command.
+func sanitizeBaseURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	return strings.TrimRight(u.String(), "/")
+}
+
+// lookupSiteFlags are the shell-safe site selection flags (--base-url-v2 and
+// --profile) that chose rc's catalog, without any credential or key-file
+// flags. Printed lookup commands carry them so help and schema target the
+// same site the failing invocation used.
+func lookupSiteFlags(rc *runCatalog) []string {
+	if rc == nil {
+		return nil
+	}
+	var flags []string
+	if rc.siteErr == nil && rc.site != nil {
+		switch rc.site.From {
+		case auth.BaseURLFlag, auth.BaseURLEnv, auth.RegionEnv:
+			if clean := sanitizeBaseURL(rc.site.BaseURL); clean != "" {
+				flags = append(flags, auth.BaseURLFlag, baseWord(clean))
+			}
+		}
+	}
+	if p := strings.TrimSpace(rc.siteFlags.profile); p != "" {
+		flags = append(flags, "--profile", files.ShellWord(p))
+	}
+	return flags
 }
 
 // reconcileCommand is the list a create of src whose outcome is unknown is

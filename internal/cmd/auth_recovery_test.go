@@ -17,6 +17,7 @@ import (
 	"github.com/meshy-dev/meshy-cli/internal/auth/oauthtest"
 	"github.com/meshy-dev/meshy-cli/internal/credential"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
+	"github.com/meshy-dev/meshy-cli/internal/files"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
@@ -538,10 +539,12 @@ func TestCreateWaitWhoseRefreshLeftThePre08File(t *testing.T) {
 // key, never a login.
 func TestAPermissionTheCredentialLacks(t *testing.T) {
 	const (
-		body    = `{"type":"permission_denied","code":"scope_not_granted","message":"This credential lacks the permissions the request needs: task:task:read","doc_url":null,"required_scopes":["task:task:read"]}`
-		lacks   = "The login lacks a permission this request needs (task:task:read). "
-		refresh = lacks + "Run meshy catalog refresh, so that a login asks for the permissions of every command, then sign in again and approve them all. "
+		body  = `{"type":"permission_denied","code":"scope_not_granted","message":"This credential lacks the permissions the request needs: task:task:read","doc_url":null,"required_scopes":["task:task:read"]}`
+		lacks = "The login lacks a permission this request needs (task:task:read). "
 	)
+	refreshFor := func(cmd string) string {
+		return lacks + "Run " + cmd + ", so that a login asks for the permissions of every command, then sign in again and approve them all. "
+	}
 	orig := newExecutor
 	t.Cleanup(func() { newExecutor = orig })
 	newExecutor = func(inv *Invocation) *exec.Executor {
@@ -562,19 +565,31 @@ func TestAPermissionTheCredentialLacks(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		setup func(e authEnv)
+		args  []string
 		want  recoveryOf
 	}{
-		"a stored login": {login("default", ""), recoveryOf{exit: 3, action: "login", command: "meshy auth login --region global",
-			hint: refresh + "Run: meshy auth login --region global  (or export MESHY_API_KEY)"}},
-		"a stored login of the China site": {login("work", "cn"), recoveryOf{exit: 3, action: "login", command: "meshy auth login --profile work --region cn",
-			hint: refresh + "Run: meshy auth login --profile work --region cn  (or export MESHY_API_KEY)"}},
+		"a stored login": {login("default", ""), nil, recoveryOf{exit: 3, action: "login", command: "meshy auth login --region global",
+			hint: refreshFor("meshy catalog refresh --base-url-v2 https://api.meshy.ai/openapi/v2") + "Run: meshy auth login --region global  (or export MESHY_API_KEY)"}},
+		"a stored login of the China site": {login("work", "cn"), nil, recoveryOf{exit: 3, action: "login", command: "meshy auth login --profile work --region cn",
+			hint: refreshFor("meshy catalog refresh --base-url-v2 https://api.meshy.cn/openapi/v2 --profile work") + "Run: meshy auth login --profile work --region cn  (or export MESHY_API_KEY)"}},
+		"a China profile selected while global is active": {func(e authEnv) {
+			login("work", "cn")(e)
+			login("default", "")(e) // leaves default (global) active
+		}, []string{"--profile", "work"}, recoveryOf{exit: 3, action: "login", command: "meshy auth login --profile work --region cn",
+			hint: refreshFor("meshy catalog refresh --base-url-v2 https://api.meshy.cn/openapi/v2 --profile work") + "Run: meshy auth login --profile work --region cn  (or export MESHY_API_KEY)"}},
+		"a profile name needing shell quotes": {func(e authEnv) {
+			login("work 'cn'", "cn")(e)
+			login("default", "")(e)
+		}, []string{"--profile", "work 'cn'"}, recoveryOf{exit: 3, action: "login",
+			hint: refreshFor("meshy catalog refresh --base-url-v2 https://api.meshy.cn/openapi/v2 --profile "+files.ShellWord("work 'cn'")) + "Run: meshy auth login --profile work 'cn' --region cn, with the profile name quoted for your shell  (or export MESHY_API_KEY)"}},
 		"a stored login on another API base": {func(e authEnv) {
 			e["MESHY_BASE_URL_V2"] = "https://api.example.test/openapi/v2"
 			login("default", "")(e)
-		}, recoveryOf{exit: 3, action: "login", hint: refresh + "With MESHY_BASE_URL_V2 pointing at the site this login came from, run: meshy auth login"}},
-		"a host app's login": {func(e authEnv) { e["DSH_MESHY_CREDENTIAL"] = "aaa.bbb.ccc" }, recoveryOf{exit: 3, action: "login",
+		}, nil, recoveryOf{exit: 3, action: "login",
+			hint: refreshFor("meshy catalog refresh --base-url-v2 https://api.example.test/openapi/v2") + "With MESHY_BASE_URL_V2 pointing at the site this login came from, run: meshy auth login"}},
+		"a host app's login": {func(e authEnv) { e["DSH_MESHY_CREDENTIAL"] = "aaa.bbb.ccc" }, nil, recoveryOf{exit: 3, action: "login",
 			hint: lacks + "Sign in again in the host app that supplied the credential, and approve every permission it asks for."}},
-		"an API key": {func(e authEnv) { e["MESHY_API_KEY"] = "msy_test_key" }, recoveryOf{exit: 3,
+		"an API key": {func(e authEnv) { e["MESHY_API_KEY"] = "msy_test_key" }, nil, recoveryOf{exit: 3,
 			hint: "The API key lacks a permission this request needs (task:task:read): use a key with that access, or give it to this one with Edit access in the key's menu on the API Keys page (https://www.meshy.ai/developers/keys)."}},
 	} {
 		// tasks stream opens its request apart from every other command.
@@ -582,7 +597,8 @@ func TestAPermissionTheCredentialLacks(t *testing.T) {
 			t.Run(name+", tasks "+verb, func(t *testing.T) {
 				e := newAuthEnv(t)
 				c.setup(e)
-				r, env := e.run(t, "tasks", verb, taskID)
+				args := append([]string{"tasks", verb, taskID}, c.args...)
+				r, env := e.run(t, args...)
 				checkRecovery(t, r, env, c.want)
 				scopes, _ := field(env, "error.details.required_scopes").([]any)
 				if field(env, "error.code") != "auth" || field(env, "error.details.code") != "scope_not_granted" || len(scopes) != 1 || scopes[0] != "task:task:read" {

@@ -39,16 +39,69 @@ var inlineLimits = map[string]inlineLimit{
 
 var urlScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 
+// mediaOverride identifies a media field of an operation that the v2 API
+// explicitly ignores when another field takes precedence.
+type mediaOverride struct {
+	operationID string
+	field       string
+}
+
+// shadowedMedia lists only the media fields with an explicit server-side
+// precedence contract where a non-blank overriding field causes the API to
+// ignore the media input:
+//   - createImageToImageTask: input_task_id overrides reference_image_urls
+//   - createImageTo3DTask: input_task_id overrides image_url
+//   - createMultiImageTo3DTask: input_task_id overrides image_urls
+//
+// Texture inputs (texture_image_url, texture_image_urls) are not shadowed by
+// input_task_id and remain active.
+var shadowedMedia = map[mediaOverride]string{
+	{"createImageToImageTask", "reference_image_urls"}: "input_task_id",
+	{"createImageTo3DTask", "image_url"}:               "input_task_id",
+	{"createMultiImageTo3DTask", "image_urls"}:         "input_task_id",
+}
+
+// isShadowed reports whether field on c is explicitly overridden by a
+// non-blank higher-precedence string field in body. An explicit empty list
+// (e.g. []) is kept so the API's minItems validation still applies.
+func isShadowed(c *catalog.Command, field string, body map[string]any, val any) bool {
+	if c == nil || c.OperationID == "" {
+		return false
+	}
+	winner, ok := shadowedMedia[mediaOverride{c.OperationID, field}]
+	if !ok {
+		return false
+	}
+	s, ok := body[winner].(string)
+	if !ok || strings.TrimSpace(s) == "" {
+		return false
+	}
+	switch v := val.(type) {
+	case string:
+		return v != ""
+	case []any:
+		return len(v) > 0
+	}
+	return false
+}
+
 // InlineMedia rewrites the media fields of a create's body: a value that is
 // a local file path becomes a data URI of the file. An http(s) URL or a
 // data: URI is sent as typed, and so is anything that is not a string; the
 // API checks their formats and sizes. A file over the API's limit for its
-// kind is refused before it is read. With dryRun the file is checked but not
-// read, and its data URI is shown as a placeholder naming the file.
+// kind is refused before it is read. When a higher-precedence field in body
+// explicitly overrides a media field per the v2 contract, that shadowed
+// field is omitted without reading or checking local files. With dryRun the
+// file is checked but not read, and its data URI is shown as a placeholder
+// naming the file.
 func InlineMedia(c *catalog.Command, body map[string]any, dryRun bool) error {
 	for _, m := range c.Media {
 		v, ok := body[m.Field]
 		if !ok {
+			continue
+		}
+		if isShadowed(c, m.Field, body, v) {
+			delete(body, m.Field)
 			continue
 		}
 		label := m.Field

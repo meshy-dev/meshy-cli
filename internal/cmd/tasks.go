@@ -271,9 +271,9 @@ func fetchTask(x *exec.Executor, cred credential.Credential, src *taskSource, id
 
 // newTasksStreamCommand is tasks stream: it follows the task's Server-Sent
 // Events until a final status.
-func newTasksStreamCommand(c *catalog.Command) *cobra.Command {
+func newTasksStreamCommand(c *catalog.Command, siteFlags ...string) *cobra.Command {
 	var timeout, idle float64
-	use, long := apiHelp(c)
+	use, long := apiHelp(c, siteFlags...)
 	cmd := &cobra.Command{
 		Use:   use,
 		Short: c.Summary,
@@ -286,7 +286,7 @@ func newTasksStreamCommand(c *catalog.Command) *cobra.Command {
 			"dropped or went silent, 8 when --timeout passed first, 130 on Ctrl-C.",
 		Args: cobra.ExactArgs(len(c.Args)),
 	}
-	values := addParamFlags(cmd, c)
+	values := addParamFlags(cmd, c, siteFlags...)
 	cmd.Flags().Float64Var(&timeout, flagTimeout, defaultTimeout, "seconds to follow the stream in total; the task keeps running after it")
 	cmd.Flags().Float64Var(&idle, flagIdleTimeout, defaultIdleTimeout, "seconds without any bytes after which the stream is given up")
 	dryRun := cmd.Flags().Bool(flagDryRun, false, "print the request that would be sent, and send nothing")
