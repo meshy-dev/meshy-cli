@@ -245,7 +245,7 @@ func sanitizeBase(base string) string {
 func catalogRefreshCommand(base, profile, explicitProfile string) string {
 	cmd := "meshy catalog refresh"
 	if clean := sanitizeBase(base); clean != "" {
-		cmd += " --base-url-v2 " + files.ShellWord(clean)
+		cmd += " --base-url-v2 " + files.BaseWord(clean)
 	}
 	if p := strings.TrimSpace(profile); p != "" && (p != "default" || strings.TrimSpace(explicitProfile) == "default") {
 		cmd += " --profile " + files.ShellWord(p)
