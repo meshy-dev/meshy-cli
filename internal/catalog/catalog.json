@@ -1,7 +1,7 @@
 {
   "spec": {
-    "version": "v0.403.0+bddef7cf3",
-    "sha256": "4beda46ff5fea47369828dc7308518ece2aa91646ff01c968e1ba1f7082a8ea3"
+    "version": "v0.542.0+523ee910c",
+    "sha256": "4033538b98d5fc4ce31b4eff8e1669bddb2a5d814f03b5a912ef32d93da8a23a"
   },
   "scopes": [
     "account:balance:read",
@@ -321,7 +321,7 @@
           "name": "add-low-poly",
           "field": "add_low_poly",
           "in": "body",
-          "description": "Also make a low-poly model of the result, returned in `output.low_poly`, for 10 more credits, which Meshy refunds if it can't make the low-poly model. Needs Meshy 7.5 (`meshy-7.5`, `latest` or `meshy-standard-latest`, or `ai_model` left out); another model returns 400 (`parameter_invalid_value`, `add_low_poly requires ai_model \"meshy-7.5\"`). On a textured request, `texture_model` `meshy-n1` or `meshy-6-lite` returns 400 (`parameters_conflict`). The low-poly model has UVs and a normal map but no color textures. To color it, send `output.low_poly.id` as `input_task_id` to Retexture. `should_texture`, `should_remesh`, `target_polycount`, `topology`, `target_formats`, `auto_size` and `origin_at` apply only to the main model.",
+          "description": "Also make a low-poly model of the result, returned in `output.low_poly`. It costs extra credits (see https://docs.meshy.ai/api/pricing), which Meshy refunds if it can't make the low-poly model. Needs Meshy 7.5 (`meshy-7.5`, `latest` or `meshy-standard-latest`, or `ai_model` left out); another model returns 400 (`parameter_invalid_value`, `add_low_poly requires ai_model \"meshy-7.5\"`). On a textured request, `texture_model` `meshy-n1` or `meshy-6-lite` returns 400 (`parameters_conflict`). The low-poly model has UVs and a normal map but no color textures. To color it, send `output.low_poly.id` as `input_task_id` to Retexture. `should_texture`, `should_remesh`, `target_polycount`, `topology`, `target_formats`, `auto_size` and `origin_at` apply only to the main model.",
           "schema": {
             "default": false,
             "type": "boolean"
@@ -746,7 +746,7 @@
           "field": "ai_model",
           "in": "body",
           "required": true,
-          "description": "The image model. `nano-banana-2-1` and `nano-banana-3` cost 4 credits per request. `nano-banana-pro` needs a Pro plan or higher (`402` otherwise). `gpt-image-2` is OpenAI GPT Image 2; `gpt-image-2-5-flare` and `gpt-image-2-5-sunburst` are OpenAI GPT Image 2.5; `gpt-image-2-6-flare` and `gpt-image-2-6-sunburst` are OpenAI GPT Image 2.6. Names are case-sensitive; any other value returns `400`.",
+          "description": "The image model. Each model has its own price (see https://docs.meshy.ai/api/pricing). `nano-banana-pro` needs a Pro plan or higher (`402` otherwise). `gpt-image-2` is OpenAI GPT Image 2; `gpt-image-2-5-flare` and `gpt-image-2-5-sunburst` are OpenAI GPT Image 2.5; `gpt-image-2-6-flare` and `gpt-image-2-6-sunburst` are OpenAI GPT Image 2.6. Names are case-sensitive; any other value returns `400`.",
           "schema": {
             "enum": [
               "nano-banana",
@@ -845,10 +845,9 @@
           "name": "reference-image-urls",
           "field": "reference_image_urls",
           "in": "body",
-          "description": "One to five images to work from, used in order. Each must be a JPEG, PNG or WebP file (read from the content, not the extension) of up to 20 MB (20,000,000 bytes), at least 32 pixels on each side. An image that can't be downloaded or isn't supported returns `400` (code `input_download_failed` or `input_file_invalid`; the message names the image and why). An empty array also returns `400`.",
+          "description": "One to five images to work from, used in order, each a public http(s) URL or a base64 data URI (`data:image/png;base64,...`). Each must be a JPEG, PNG or WebP file (read from the content, not the extension) of up to 20 MB (20,000,000 bytes), at least 32 pixels on each side. An image that can't be downloaded or isn't supported returns `400` (code `input_download_failed` or `input_file_invalid`; the message names the image and why). An empty array also returns `400`.",
           "schema": {
             "items": {
-              "description": "A public http(s) URL or a base64 data URI (`data:image/png;base64,...`).",
               "type": "string"
             },
             "maxItems": 5,
@@ -881,7 +880,7 @@
       "method": "POST",
       "http_path": "/v2/model-edit",
       "summary": "Create a Model Edit task",
-      "description": "Reshapes a model as `prompt` describes, around the faces in `selection_face_indices`, or anywhere on the model when it is left out. Send `input_task_id` or `model_url`. Meshy checks the model while it handles the request: a textured model, one over 4,000,000 faces (or, when its size is known up front, over 4,000,000 vertices or 128 MiB of geometry) returns 400 (code `input_file_invalid` for `model_url`, `input_task_unsupported` for `input_task_id`), one it can't read returns 400 (code `input_file_invalid`), and so does a `model_url` file that isn't watertight (the message names `POST /openapi/v2/print/repair` to run first; then send that task as `input_task_id`). A Repair Printability task whose model still has holes, or one Meshy can't measure, returns 400 (code `input_task_unsupported`) and can't be edited; a `model_url` file Meshy can't measure returns 400 (code `input_file_invalid`). Meshy turns the selected faces into a 16 x 16 x 16 grid of cells over the model, as the Meshy web app's editor does, so an edit reaches about one sixteenth of the model's longest side around them; an index that isn't a face of the model, or a selection that covers no cell, returns 400 (code `parameter_out_of_range`). A refused request costs nothing. The task costs 20 credits and is refunded if it fails. When selection processing is busy, the request returns 429 (code `rate_limit_exceeded`, message `Selection processing is busy; try again shortly`); retry after a few seconds. The result is one untextured GLB and a preview image; Meshy regenerates the whole mesh, so its faces are numbered anew. Returns the task object (`type: model-edit`) with 202; read the result with `GET /v2/tasks/{id}`.",
+      "description": "Reshapes a model as `prompt` describes, around the faces in `selection_face_indices`, or anywhere on the model when it is left out. Send `input_task_id` or `model_url`. Meshy checks the model while it handles the request: a textured model, one over 4,000,000 faces (or, when its size is known up front, over 4,000,000 vertices or 128 MiB of geometry) returns 400 (code `input_file_invalid` for `model_url`, `input_task_unsupported` for `input_task_id`), one it can't read returns 400 (code `input_file_invalid`), and so does a `model_url` file that isn't watertight (the message names `POST /openapi/v2/print/repair` to run first; then send that task as `input_task_id`). A Repair Printability task whose model still has holes, or one Meshy can't measure, returns 400 (code `input_task_unsupported`) and can't be edited; a `model_url` file Meshy can't measure returns 400 (code `input_file_invalid`). Meshy turns the selected faces into a 16 x 16 x 16 grid of cells over the model, as the Meshy web app's editor does, so an edit reaches about one sixteenth of the model's longest side around them; an index that isn't a face of the model, or a selection that covers no cell, returns 400 (code `parameter_out_of_range`). A refused request costs nothing. Meshy refunds the task's credits if it fails (see https://docs.meshy.ai/api/pricing). When selection processing is busy, the request returns 429 (code `rate_limit_exceeded`, message `Selection processing is busy; try again shortly`); retry after a few seconds. The result is one untextured GLB and a preview image; Meshy regenerates the whole mesh, so its faces are numbered anew. Returns the task object (`type: model-edit`) with 202; read the result with `GET /v2/tasks/{id}`.",
       "scopes": [
         "task:task:create"
       ],
@@ -999,7 +998,7 @@
           "name": "add-low-poly",
           "field": "add_low_poly",
           "in": "body",
-          "description": "Also make a low-poly model of the result, returned in `output.low_poly`, for 10 more credits, which Meshy refunds if it can't make the low-poly model. Needs Meshy 7.5 (`meshy-7.5`, `latest` or `meshy-standard-latest`, or `ai_model` left out); another model returns 400 (`parameter_invalid_value`, `add_low_poly requires ai_model \"meshy-7.5\"`). On a textured request, `texture_model: meshy-n1` returns 400 (`parameters_conflict`). The low-poly model has UVs and a normal map but no color textures. To color it, send `output.low_poly.id` as `input_task_id` to Retexture. `should_texture`, `should_remesh`, `target_polycount`, `topology`, `target_formats`, `auto_size` and `origin_at` apply only to the main model.",
+          "description": "Also make a low-poly model of the result, returned in `output.low_poly`. It costs extra credits (see https://docs.meshy.ai/api/pricing), which Meshy refunds if it can't make the low-poly model. Needs Meshy 7.5 (`meshy-7.5`, `latest` or `meshy-standard-latest`, or `ai_model` left out); another model returns 400 (`parameter_invalid_value`, `add_low_poly requires ai_model \"meshy-7.5\"`). On a textured request, `texture_model: meshy-n1` returns 400 (`parameters_conflict`). The low-poly model has UVs and a normal map but no color textures. To color it, send `output.low_poly.id` as `input_task_id` to Retexture. `should_texture`, `should_remesh`, `target_polycount`, `topology`, `target_formats`, `auto_size` and `origin_at` apply only to the main model.",
           "schema": {
             "default": false,
             "type": "boolean"
@@ -1097,7 +1096,6 @@
           "description": "One to four images of the same object, each a public http(s) URL or a data URI (`data:image/png;base64,...`). JPEG, PNG, or WebP, each up to 20 MB and at least 32 pixels on each side and at most 178,956,970 pixels (width x height). Put the front view first. With `meshy-7.5` or `latest`, the others can include top and bottom views. Required unless you send `input_task_id`.",
           "schema": {
             "items": {
-              "description": "A public http(s) URL or a data URI.",
               "type": "string"
             },
             "maxItems": 4,
@@ -1302,7 +1300,6 @@
           "description": "One to four images of the object that guide the texture, in the same formats and sizes as `image_urls`. They can differ from `image_urls`. The first image is the main reference. An empty list, or sending it with `texture_prompt` or `texture_image_url`, returns `400`.",
           "schema": {
             "items": {
-              "description": "A public http(s) URL or a data URI.",
               "type": "string"
             },
             "maxItems": 4,
@@ -2487,7 +2484,6 @@
           "description": "One to four reference images of the same object, in the same formats and sizes as `texture_image_url`. The first image is the main reference. Needs `texture_model` `meshy-7` or `meshy-n1`: `meshy-6-lite` returns `400`. An empty list returns `400`.",
           "schema": {
             "items": {
-              "description": "A public http(s) URL or a data URI.",
               "type": "string"
             },
             "maxItems": 4,
@@ -2658,7 +2654,7 @@
       "method": "POST",
       "http_path": "/v2/rigging/check",
       "summary": "Create a Rigging Check task",
-      "description": "Creates a task that checks whether Meshy can rig and animate the model of one of your tasks, and which `animation_type` it fits, from the task's preview image. Returns `202` with the task object (`type` `rig-check`); read the answer in `output` with `GET /v2/tasks/{id}` when the task is SUCCEEDED. The check is optional: a Rigging task doesn't read it.",
+      "description": "Creates a task that checks whether Meshy can rig and animate the model of one of your tasks, and which `animation_type` it fits, from the task's preview image. Returns `202` with the task object (`type` `rig-check`); read the answer in `output` with `GET /v2/tasks/{id}` when the task is SUCCEEDED. The check is optional: a Rigging task doesn't read it. A check fails with `task_error.code` `moderation_blocked` when content moderation blocks the model's preview image, and with `task_error.type` `service_unavailable` when Meshy couldn't check the model; Meshy refunds the credit of a failed one.",
       "scopes": [
         "task:task:create"
       ],
@@ -2746,7 +2742,7 @@
           "name": "input-task-id",
           "field": "input_task_id",
           "in": "body",
-          "description": "A `SUCCEEDED` task of yours, created with the API, that produced a 3D model, such as Text to 3D, Image to 3D, Remesh, Retexture, Convert or Resize. A task that isn't yours or doesn't exist returns 400 (code `input_task_not_found`). A task that hasn't succeeded returns 400 (code `input_task_not_ready`). One with no 3D model of its own, such as Text to Image, Analyze Printability or Rigging Check, or a Multi-Color Print task or a Convert or Resize task made from one, returns 404 (code `input_task_unsupported`), as does one whose files were deleted (code `input_task_expired`). A Convert task, or a Resize task without `auto_size`, is rigged from its model's GLB file, as a `model_url` file is. The model can have at most 380,000 triangles (a quad counts as 2); if it has more, run Remesh with a `target_polycount` of 300,000 or less (150,000 or less with quad `topology`) first. A biped rig of a quad mesh keeps the quads in its FBX files with every `skeleton_template`, the default `mixamo` included. That covers a Meshy T3 Preview model, a mesh remeshed to quads, and a Retexture task that kept their quads. If Meshy can't rig a mesh remeshed to quads with its quads, it rigs the mesh as triangles in the same task. A quadruped rig, and a Convert or Resize task made from a quad mesh, such as Meshy T3 Preview or a quad `topology` Remesh, are rigged as triangles. Required unless `model_url` is sent. You can also send the `id` of a low-poly model, from `output.low_poly` on an Image to 3D, Multi-Image to 3D, or Text to 3D task.",
+          "description": "A `SUCCEEDED` task of yours, created with the API, that produced a 3D model, such as Text to 3D, Image to 3D, Remesh, Retexture, Convert or Resize. A task that isn't yours or doesn't exist returns 400 (code `input_task_not_found`). A task that hasn't succeeded returns 400 (code `input_task_not_ready`). One with no 3D model of its own, such as Text to Image, Analyze Printability or Rigging Check, or a Multi-Color Print task or a Convert or Resize task made from one, returns 404 (code `input_task_unsupported`), as does one whose files were deleted (code `input_task_expired`). A Convert task, or a Resize task without `auto_size`, is rigged from its model's GLB file, as a `model_url` file is. The model can have at most 380,000 triangles (a quad counts as 2); if it has more, run Remesh with a `target_polycount` of 300,000 or less (150,000 or less with quad `topology`) first. A rig of a quad mesh keeps the quads in its FBX files. A biped rig keeps them with every `skeleton_template`, the default `mixamo` included, and a quadruped rig keeps them in its walking and running FBX files too. That covers a Meshy T3 Preview model, a mesh remeshed to quads, and a Retexture task that kept their quads. If Meshy can't keep the quads of a mesh remeshed to quads, or of any quad mesh in a quadruped rig, it rigs the mesh as triangles in the same task. A Convert or Resize task made from a quad mesh, such as Meshy T3 Preview or a quad `topology` Remesh, is rigged as triangles. Required unless `model_url` is sent. You can also send the `id` of a low-poly model, from `output.low_poly` on an Image to 3D, Multi-Image to 3D, or Text to 3D task.",
           "schema": {
             "format": "uuid",
             "type": "string"
@@ -3039,7 +3035,7 @@
           "name": "add-low-poly",
           "field": "add_low_poly",
           "in": "body",
-          "description": "Also make a low-poly model of the result, returned in `output.low_poly`, for 10 more credits, which Meshy refunds if it can't make the low-poly model. One-call and preview tasks only: a refine with it returns 400 (`parameter_invalid_value`, `add_low_poly is not supported for mode=refine`). Needs Meshy 7.5 (`meshy-7.5`, `latest` or `meshy-standard-latest`, or `ai_model` left out); another model returns 400 (`parameter_invalid_value`, `add_low_poly requires ai_model \"meshy-7.5\"`). On a textured one-call task, `texture_model` `meshy-n1` or `meshy-6-lite` returns 400 (`parameters_conflict`). The low-poly model has UVs and a normal map but no color textures. To color it, send `output.low_poly.id` as `input_task_id` to Retexture. `should_texture`, `should_remesh`, `target_polycount`, `topology`, `target_formats`, `auto_size` and `origin_at` apply only to the main model.",
+          "description": "Also make a low-poly model of the result, returned in `output.low_poly`. It costs extra credits (see https://docs.meshy.ai/api/pricing), which Meshy refunds if it can't make the low-poly model. One-call and preview tasks only: a refine with it returns 400 (`parameter_invalid_value`, `add_low_poly is not supported for mode=refine`). Needs Meshy 7.5 (`meshy-7.5`, `latest` or `meshy-standard-latest`, or `ai_model` left out); another model returns 400 (`parameter_invalid_value`, `add_low_poly requires ai_model \"meshy-7.5\"`). On a textured one-call task, `texture_model` `meshy-n1` or `meshy-6-lite` returns 400 (`parameters_conflict`). The low-poly model has UVs and a normal map but no color textures. To color it, send `output.low_poly.id` as `input_task_id` to Retexture. `should_texture`, `should_remesh`, `target_polycount`, `topology`, `target_formats`, `auto_size` and `origin_at` apply only to the main model.",
           "schema": {
             "default": false,
             "type": "boolean"
@@ -3453,7 +3449,7 @@
           "field": "ai_model",
           "in": "body",
           "required": true,
-          "description": "The image model. `nano-banana-2-1` and `nano-banana-3` cost 4 credits per request. `nano-banana-pro` needs a Pro plan or higher (`402` otherwise). `gpt-image-2` is OpenAI GPT Image 2; `gpt-image-2-5-flare` and `gpt-image-2-5-sunburst` are OpenAI GPT Image 2.5; `gpt-image-2-6-flare` and `gpt-image-2-6-sunburst` are OpenAI GPT Image 2.6. Names are case-sensitive; any other value returns `400`.",
+          "description": "The image model. Each model has its own price (see https://docs.meshy.ai/api/pricing). `nano-banana-pro` needs a Pro plan or higher (`402` otherwise). `gpt-image-2` is OpenAI GPT Image 2; `gpt-image-2-5-flare` and `gpt-image-2-5-sunburst` are OpenAI GPT Image 2.5; `gpt-image-2-6-flare` and `gpt-image-2-6-sunburst` are OpenAI GPT Image 2.6. Names are case-sensitive; any other value returns `400`.",
           "schema": {
             "enum": [
               "nano-banana",
@@ -3829,7 +3825,7 @@
       "method": "POST",
       "http_path": "/v2/video-to-motion",
       "summary": "Create a Video to Motion task",
-      "description": "Turns a video of a person moving into a GLB motion clip as long as the video, at 30 frames per second. Meshy downloads and checks the video while it handles the request: a video it can't download returns 400 (code `input_download_failed`), and one outside the limits returns 400 (code `input_file_invalid`), its message naming the limit. Stills from the video blocked by content moderation return 403 (code `moderation_blocked_nsfw`). A refused request costs nothing. The task costs 5 credits per second of video, rounded, and is refunded if it fails. When video processing is busy, the request returns 429 (code `rate_limit_exceeded`, message `Video processing is busy; try again shortly`); retry after a few seconds. Meshy deletes the video when the task finishes. To play the clip on a `biped` rig, pass the task's `id` as `motion_task_id` to `POST /v2/animations`. Returns the task object (`type: video-to-motion`) with 202; read the result with `GET /v2/tasks/{id}`.",
+      "description": "Turns a video of a person moving into a GLB motion clip as long as the video, at 30 frames per second. Meshy downloads and checks the video while it handles the request: a video it can't download returns 400 (code `input_download_failed`), and one outside the limits returns 400 (code `input_file_invalid`), its message naming the limit. Stills from the video blocked by content moderation return 403 (code `moderation_blocked_nsfw`). A refused request costs nothing. The cost grows with the length of the video (see https://docs.meshy.ai/api/pricing), and Meshy refunds the task's credits if it fails. When video processing is busy, the request returns 429 (code `rate_limit_exceeded`, message `Video processing is busy; try again shortly`); retry after a few seconds. Meshy deletes the video when the task finishes. To play the clip on a `biped` rig, pass the task's `id` as `motion_task_id` to `POST /v2/animations`. Returns the task object (`type: video-to-motion`) with 202; read the result with `GET /v2/tasks/{id}`.",
       "scopes": [
         "task:task:create"
       ],
