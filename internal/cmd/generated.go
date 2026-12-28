@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -239,8 +240,27 @@ func apiCommand(c *catalog.Command, src *taskSource, siteFlags ...string) *cobra
 			out := *save
 			o.BeforeSubmit = func() error { return files.Preflight(out, inv.Globals.Workspace) }
 		}
+		var shadowed map[string]any
+		if o.OperationID != "" && !o.DryRun {
+			shadowed = files.ShadowedMedia(c, req.Body)
+		}
 		if err := files.InlineMedia(c, req.Body, o.DryRun); err != nil {
 			return nil, nil, err
+		}
+		if len(shadowed) > 0 {
+			o.LegacyPayload = func() (exec.Call, bool) {
+				legacyBody := maps.Clone(req.Body)
+				if err := files.InlineMediaFields(c, legacyBody, shadowed, false); err != nil {
+					return exec.Call{}, false
+				}
+				legacyReq := req
+				legacyReq.Body = legacyBody
+				legacyCall, err := exec.BuildCall(c, legacyReq)
+				if err != nil {
+					return exec.Call{}, false
+				}
+				return legacyCall, true
+			}
 		}
 		pre := requestWarnings(c, req.Body)
 		x := newExecutor(inv)
