@@ -113,10 +113,12 @@ directory the shell can write:
 export MESHY_STATE_DIR="$PWD/.meshy"    # the records go to .meshy/operations/
 ```
 
-Use an absolute path, and the same one for every `meshy` command of the job: a
-journal knows only the creates recorded in it. `--operation-id` returns a
-recorded outcome, and `meshy operations` finds a record, only in the journal
-that has it, so a create repeated with its `--operation-id` under another
+Use an absolute path for new creates and keep it the same for their follow-up
+commands: a journal knows only the creates recorded in it. Keep any operation
+already recorded in another journal on that original journal (run outside the
+sandbox when it needs write access): `--operation-id` returns a recorded
+outcome, and `meshy operations` finds a record, only in the journal that has
+it, so a create repeated with an earlier `--operation-id` under another
 `MESHY_STATE_DIR` is sent, and charged, again. The records hold no key; keep
 the directory out of version control. Only the journal moves: an OAuth login due
 for a refresh still needs to write `MESHY_CONFIG_DIR`. The CLI up to 1.2.0 reads
