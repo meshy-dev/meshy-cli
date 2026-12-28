@@ -440,6 +440,72 @@ func TestFlagValueErrors(t *testing.T) {
 	}
 }
 
+// Command-level regression for media precedence: when input_task_id overrides
+// an image input per the v2 contract, an oversized local image is skipped and
+// omitted on both --dry-run and real creates; when active (no input_task_id,
+// blank input_task_id, or non-shadowed texture_image_url), the 20 MB check
+// still refuses with exit 2.
+func TestCreateMediaPrecedenceShadowedAndActive(t *testing.T) {
+	over := filepath.Join(t.TempDir(), "over20mb.png")
+	if err := os.WriteFile(over, []byte("\x89PNG\r\n\x1a\n0000"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(over, 20_000_001); err != nil {
+		t.Fatal(err)
+	}
+
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, `{"id":"0193a1b2-0000-7000-8000-000000000099","result":"0193a1b2-0000-7000-8000-000000000099"}`)
+	})
+	env := map[string]string{
+		"MESHY_API_KEY":     "msy_test_key",
+		"MESHY_BASE_URL_V2": a.srv.URL + "/openapi/v2",
+		"MESHY_CATALOG":     "embedded",
+		"MESHY_CONFIG_DIR":  t.TempDir(),
+	}
+
+	// Shadowed: dry-run and real create both succeed and omit reference_image_urls.
+	for _, dry := range []bool{true, false} {
+		args := []string{
+			"image-to-image", "create",
+			"--ai-model", "nano-banana-2",
+			"--prompt", "make it look like clay",
+			"--input-task-id", "0193a1b2-0000-7000-8000-0000000000aa",
+			"--reference-image-urls", over,
+			"--format", "json",
+		}
+		if dry {
+			args = append(args, "--dry-run")
+		}
+		r := runEnv(t, env, args...)
+		if r.code != 0 {
+			t.Fatalf("dry=%v: exit %d\n%s\n%s", dry, r.code, r.stdout, r.stderr)
+		}
+		if dry {
+			if field(r.envelope(t), "result.request.body.reference_image_urls") != nil {
+				t.Errorf("dry-run kept shadowed reference_image_urls: %s", r.stdout)
+			}
+		} else if len(a.got) != 1 || strings.Contains(a.got[0], "reference_image_urls") || !strings.Contains(a.got[0], `"input_task_id":"0193a1b2-0000-7000-8000-0000000000aa"`) {
+			t.Errorf("POST requests = %v; want input_task_id without shadowed reference_image_urls", a.got)
+		}
+	}
+
+	// Active: without input_task_id, blank input_task_id, or non-shadowed texture_image_url -> exit 2.
+	for name, args := range map[string][]string{
+		"image-to-image active reference": {"image-to-image", "create", "--ai-model", "nano-banana-2", "--prompt", "clay", "--reference-image-urls", over, "--dry-run"},
+		"image-to-image blank task id":    {"image-to-image", "create", "--ai-model", "nano-banana-2", "--prompt", "clay", "--input-task-id", " ", "--reference-image-urls", over, "--dry-run"},
+		"image-to-3d active texture":      {"image-to-3d", "create", "--input-task-id", "0193a1b2-0000-7000-8000-0000000000aa", "--texture-image-url", over, "--dry-run"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runEnv(t, env, append(args, "--format", "json")...)
+			if r.code != 2 || field(r.envelope(t), "error.code") != "usage" {
+				t.Errorf("%s: exit %d, stdout %s; want exit 2 usage", name, r.code, r.stdout)
+			}
+		})
+	}
+}
+
 func TestAPIPassthrough(t *testing.T) {
 	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
