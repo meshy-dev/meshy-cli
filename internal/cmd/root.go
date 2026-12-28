@@ -405,7 +405,7 @@ func (inv *Invocation) fail(found *cobra.Command, err error) int {
 		e = output.Classify(err)
 	}
 	if !inv.started && e.Hint == "" {
-		e.Hint = lookupHint(found, err)
+		e.Hint = lookupHint(found, err, lookupSiteFlags(inv.catalog))
 	}
 	if inv.Command == "" {
 		inv.Command = commandName(found)
@@ -427,21 +427,27 @@ func (inv *Invocation) fail(found *cobra.Command, err error) int {
 }
 
 // lookupHint is where to look up what a command line got wrong, when err is
-// an unknown command or flag met at c; "" otherwise.
-func lookupHint(c *cobra.Command, err error) string {
+// an unknown command or flag met at c; "" otherwise. siteFlags preserves the
+// site-selecting flags (--base-url-v2 / --profile) that chose the catalog.
+func lookupHint(c *cobra.Command, err error, siteFlags []string) string {
 	_, flag := errors.AsType[*pflag.NotExistError](err)
 	if c == nil || !flag && !errors.Is(err, errUnknownCommand) {
 		return ""
 	}
-	help := c.CommandPath() + " --help"
+	prefix := rootName
+	if len(siteFlags) > 0 {
+		prefix += " " + strings.Join(siteFlags, " ")
+	}
+	sub := strings.TrimPrefix(c.CommandPath(), rootName)
+	help := prefix + sub + " --help"
 	switch {
 	case !c.HasParent():
-		return "List the commands with: " + help + ", and the API commands with: " + rootName + " schema"
+		return "List the commands with: " + help + ", and the API commands with: " + prefix + " schema"
 	case isGroup(c):
 		return "List its commands with: " + help
 	case c.Annotations[generatedAnnotation] != "":
 		path := strings.TrimPrefix(c.CommandPath(), rootName+" ")
-		return "Look its flags up with: " + rootName + " schema " + path + " (the API's, in full), or: " + help + " (every flag)"
+		return "Look its flags up with: " + prefix + " schema " + path + " (the API's, in full), or: " + help + " (every flag)"
 	}
 	return "List its flags with: " + help
 }

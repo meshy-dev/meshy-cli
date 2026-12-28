@@ -287,8 +287,9 @@ func noJournalHint(operationID string, unrecorded bool) string {
 		return fmt.Sprintf("That journal may already have a record of operation %s, and a journal elsewhere would send this create again: do not set another %s for it. "+
 			"Run this command where that journal can be written (outside the sandbox, if one blocks it).", operationID, operations.StateDirEnv)
 	}
-	return "Set " + operations.StateDirEnv + " to a directory this shell can write, by its absolute path and the same for every meshy command of the job " +
-		"(a journal knows only the creates recorded in it), then run this command again. Or run it outside the sandbox, if one blocks that path."
+	return "Set " + operations.StateDirEnv + " to a directory this shell can write, by its absolute path, for new creates and keep it the same for them " +
+		"(a journal knows only the creates recorded in it; keep earlier recorded operation IDs on the original journal, running outside the sandbox when it needs write access, so replaying them does not charge again), then run this command again. " +
+		"Or run it outside the sandbox, if one blocks that path."
 }
 
 func journalWarning(err error) output.Warning {
