@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -307,36 +306,9 @@ func credentialFlags(inv *Invocation) []string {
 	return flags
 }
 
-// plainWindowsBase is an API base that cmd and PowerShell both read as it
-// is: letters, digits, _ . / : ~ - %, and the brackets of an IPv6 host. A %
-// stays as typed at a cmd prompt unless it and the next one name a variable
-// that is set.
-var plainWindowsBase = regexp.MustCompile(`^[A-Za-z0-9_./:~%\[\]-]+$`)
-
-// cmdVariable is a % pair around a variable every cmd prompt sets, which cmd
-// reads as its value inside double quotes too: %CD%81, an escape of a base,
-// would become the current directory and 81.
-var cmdVariable = regexp.MustCompile(`(?i)%(cd|date|time|random|errorlevel|cmdextversion|cmdcmdline|highestnumanodenumber)(:[^%]*)?%`)
-
-// baseWord is base as a printed command carries it: as files.ShellWord
-// writes it, except on Windows, where the PowerShell quotes ShellWord adds
-// would reach the CLI from cmd as part of the value. There a base
-// plainWindowsBase matches stays bare, and one with & ' ( ) , ; or the like
-// goes in double quotes, which cmd and PowerShell both keep it whole in and
-// the CLI's argument parser takes off. A base with a $ or a backtick, which
-// PowerShell expands in double quotes, with a " or \, which end or escape
-// them, with one PowerShell takes for a " (“ ” „), or with a cmdVariable
-// keeps the PowerShell quotes: no quoting carries it in both.
-func baseWord(base string) string {
-	switch {
-	case filepath.Separator != '\\' || cmdVariable.MatchString(base):
-	case plainWindowsBase.MatchString(base):
-		return base
-	case !strings.ContainsAny(base, "$`\"\\\u201c\u201d\u201e"):
-		return `"` + base + `"`
-	}
-	return files.ShellWord(base)
-}
+// baseWord formats an API base for a printed command line using the shared
+// shell-safe formatter (bare IPv6 and double-quoted cmd-safe bases on Windows).
+func baseWord(base string) string { return files.BaseWord(base) }
 
 // sanitizeBaseURL strips embedded URL userinfo, query parameters and
 // fragments before printing an API base in a lookup or help command.
