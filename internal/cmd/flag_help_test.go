@@ -79,9 +79,18 @@ func TestFlagHelpOfEveryCommand(t *testing.T) {
 				if p.Required && !strings.Contains(line, "(required") {
 					t.Errorf("--%s is required, and help does not say so:\n%s", p.Name, line)
 				}
+				scope := defaultScope(p.Description)
+				enumQual, otherModeNote := enumScope(c, &p, scope, nil)
 				if d, ok := p.Schema["default"]; ok && d != nil {
-					if _, isList := d.([]any); !isList && !strings.HasSuffix(line, fmt.Sprintf("default %v)", d)) {
-						t.Errorf("--%s: help lacks the default %v:\n%s", p.Name, d, line)
+					if _, isList := d.([]any); !isList {
+						wantDef := formatDefaultNote([]string{fmt.Sprint(d)}, scope)
+						if otherModeNote != "" {
+							if !strings.Contains(line, wantDef+"; "+otherModeNote+")") {
+								t.Errorf("--%s: help lacks %q and %q:\n%s", p.Name, wantDef, otherModeNote, line)
+							}
+						} else if !strings.HasSuffix(line, wantDef+")") {
+							t.Errorf("--%s: help lacks %q:\n%s", p.Name, wantDef, line)
+						}
 					}
 				}
 				enum, _ := p.Schema["enum"].([]any)
@@ -91,8 +100,13 @@ func TestFlagHelpOfEveryCommand(t *testing.T) {
 				if len(enum) == 0 {
 					continue
 				}
-				_, listed, ok := strings.Cut(line, " of: ")
+				sep := " of: "
+				if enumQual != "" {
+					sep = " of (for " + enumQual + "): "
+				}
+				_, listed, ok := strings.Cut(line, sep)
 				listed, _, _ = strings.Cut(strings.TrimSuffix(listed, ")"), "; default ")
+				listed, _, _ = strings.Cut(listed, "; for --mode ")
 				listed, _, capped := strings.Cut(listed, " more in meshy schema ")
 				if !ok || capped != (len(enum) > maxListed) {
 					t.Errorf("--%s: %d values, capped %v:\n%s", p.Name, len(enum), capped, line)
@@ -166,6 +180,43 @@ func TestHelpClarifiesSchemaScopeAndKeepsSite(t *testing.T) {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("%s --help lacks generic schema-scope note %q:\n%s", words, want, r.stdout)
 		}
+	}
+
+	// Resize --origin-at qualifies its conditional default inline from the spec description.
+	resizeHelp := runEnv(t, map[string]string{"MESHY_CATALOG": "embedded", "MESHY_CONFIG_DIR": t.TempDir()}, "resize", "create", "--help")
+	if resizeHelp.code != 0 {
+		t.Fatalf("resize create --help: exit %d\n%s", resizeHelp.code, resizeHelp.stderr)
+	}
+	if !strings.Contains(resizeHelp.stdout, "(one of: bottom, center; default bottom only with a size)") {
+		t.Errorf("resize create --help did not qualify --origin-at conditional default inline:\n%s", resizeHelp.stdout)
+	}
+
+	// Text-to-3D --ai-model scopes its inline enum and default to one-call/preview tasks
+	// and points --mode refine users to meshy schema (carrying site flags when present).
+	t23dHelp := runEnv(t, map[string]string{"MESHY_CATALOG": "embedded", "MESHY_CONFIG_DIR": t.TempDir()},
+		"text-to-3d", "create", "--help", "--profile", "cn", "--base-url-v2", "https://api.meshy.cn/openapi/v2")
+	if t23dHelp.code != 0 {
+		t.Fatalf("text-to-3d create --help: exit %d\n%s", t23dHelp.code, t23dHelp.stderr)
+	}
+	t23dFlat := strings.Join(strings.Fields(t23dHelp.stdout), " ")
+	for _, want := range []string{
+		"one of (for one-call and preview tasks): latest,",
+		"default latest for one-call and preview tasks;",
+		"for --mode refine see meshy --base-url-v2 https://api.meshy.cn/openapi/v2 --profile cn schema text-to-3d create)",
+	} {
+		if !strings.Contains(t23dFlat, want) {
+			t.Errorf("text-to-3d create --help missing inline refine/mode scope %q:\n%s", want, t23dHelp.stdout)
+		}
+	}
+
+	// Unqualified flags on other commands keep normal inline enums and defaults.
+	i23dHelp := runEnv(t, map[string]string{"MESHY_CATALOG": "embedded", "MESHY_CONFIG_DIR": t.TempDir()}, "image-to-3d", "create", "--help")
+	if i23dHelp.code != 0 {
+		t.Fatalf("image-to-3d create --help: exit %d\n%s", i23dHelp.code, i23dHelp.stderr)
+	}
+	i23dFlat := strings.Join(strings.Fields(i23dHelp.stdout), " ")
+	if !strings.Contains(i23dFlat, "(one of: latest,") || !strings.Contains(i23dFlat, "; default latest)") {
+		t.Errorf("image-to-3d create --help lost normal --ai-model enum/default:\n%s", i23dHelp.stdout)
 	}
 
 	r := runEnv(t, map[string]string{"MESHY_CATALOG": "embedded", "MESHY_CONFIG_DIR": t.TempDir()},
