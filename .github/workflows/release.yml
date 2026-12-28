@@ -24,7 +24,10 @@ name: release
 # stops when the published spec cannot be read: start it again once the docs
 # site answers. For a release that cannot wait, tick allow-stale-spec: in
 # either case the run then only warns. So does a run for a commit already
-# tagged, whose copy can no longer change.
+# tagged, whose copy can no longer change. Before the tag exists, rerunning
+# only failed jobs reuses an earlier plan without re-checking the spec, so
+# the npm job refuses to tag unless plan checked the spec in the same run
+# attempt (choose "Re-run all jobs" instead) or allow-stale-spec was ticked.
 #
 # Release one version per dist-tag at a time: once a newer version's run has
 # started, do not rerun an older one. Its rerun would publish the packages it
@@ -57,6 +60,7 @@ jobs:
     outputs:
       version: ${{ steps.plan.outputs.version }}
       dist-tag: ${{ steps.plan.outputs.dist-tag }}
+      spec-checked-attempt: ${{ steps.spec-check.outputs.attempt }}
     steps:
       - uses: actions/checkout@v7
 
@@ -94,6 +98,10 @@ jobs:
         env:
           ALLOW_STALE: ${{ inputs.allow-stale-spec || steps.plan.outputs.tagged != '' }}
         run: go run ./cmd/check-spec -allow-stale="$ALLOW_STALE"
+
+      - name: Record spec check attempt
+        id: spec-check
+        run: echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
       - run: go vet ./...
       - run: go test ./...
@@ -143,6 +151,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.plan.outputs.version }}
           DIST_TAG: ${{ needs.plan.outputs.dist-tag }}
+          ALLOW_STALE: ${{ inputs.allow-stale-spec }}
+          SPEC_CHECKED_ATTEMPT: ${{ needs.plan.outputs.spec-checked-attempt }}
         run: |
           tag="v$VERSION"
           tarballs=(packages/tarballs/platforms/*.tgz "packages/tarballs/meshy-cli-$VERSION.tgz" "packages/tarballs/meshy-ai-cli-$VERSION.tgz")
@@ -173,6 +183,10 @@ jobs:
             fi
             echo "$tag already tags $GITHUB_SHA; resuming"
           else
+            if [ "$ALLOW_STALE" != true ] && [ "$SPEC_CHECKED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
+              echo "::error::embedded API spec was checked in attempt ${SPEC_CHECKED_ATTEMPT:-unknown}, not this retry (attempt $GITHUB_RUN_ATTEMPT); choose 'Re-run all jobs' so the spec check runs again before tagging $tag (or start a new run with allow-stale-spec)"
+              exit 1
+            fi
             for tarball in "${tarballs[@]}"; do
               name="$(package_name "$tarball")"
               found="$(on_npm "$name")"
