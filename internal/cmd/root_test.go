@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
+	"github.com/meshy-dev/meshy-cli/internal/files"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 	"github.com/meshy-dev/meshy-cli/internal/version"
 )
@@ -194,6 +195,78 @@ func TestUnknownCommandOrFlagSaysWhereToLook(t *testing.T) {
 			t.Errorf("meshy schema does not know %q", got)
 		}
 	}
+}
+
+// Flag and command lookup hints keep the site and profile that chose the
+// catalog (even when written after the unknown flag), shell-quote unsafe
+// values, and never leak credentials or key files.
+func TestLookupHintPreservesSiteAndEscapesSafely(t *testing.T) {
+	cn := withField(t, "v-cn-lookup", "", "")
+	gadget := map[string]any{}
+	for k, v := range cn["paths"].(map[string]any)["/v2/remesh"].(map[string]any)["post"].(map[string]any) {
+		gadget[k] = v
+	}
+	gadget["operationId"] = "createGadgetTask"
+	cn["paths"].(map[string]any)["/v2/gadgets"] = map[string]any{"post": gadget}
+	ts := newTwoSites(t, withField(t, "v-ai-lookup", "", ""), cn)
+	ts.cache(t, "global")
+	ts.cache(t, "cn")
+
+	for name, args := range map[string][]string{
+		"profile before unknown flag": {"--profile", "cn", "gadgets", "create", "--finsih", "matte"},
+		"profile after unknown flag":  {"gadgets", "create", "--finsih", "matte", "--profile", "cn"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runEnv(t, ts.env, append(args, "--format", "json")...)
+			want := "Look its flags up with: meshy --profile cn schema gadgets create (the API's, in full), or: meshy --profile cn gadgets create --help (every flag)"
+			if got := field(r.envelope(t), "error.hint"); r.code != output.ExitUsage || got != want {
+				t.Errorf("%v: exit %d, hint %v; want %q", args, r.code, got, want)
+			}
+		})
+	}
+
+	t.Run("shell-quoted profile and base URL without credential leak", func(t *testing.T) {
+		env := map[string]string{
+			"MESHY_CATALOG":    "embedded",
+			"MESHY_CONFIG_DIR": t.TempDir(),
+			"MESHY_API_KEY":    "msy_secret_do_not_leak",
+		}
+		profile := "work 'cn'"
+		base := "https://api.example.test/openapi/v2"
+		r := runEnv(t, env,
+			"remesh", "create", "--no-such-flag",
+			"--profile", profile,
+			"--base-url-v2", base,
+			"--api-key-file", "/tmp/my-secret.env",
+			"--format", "json",
+		)
+		hint, _ := field(r.envelope(t), "error.hint").(string)
+		wantPrefix := "meshy --base-url-v2 " + baseWord(base) + " --profile " + files.ShellWord(profile)
+		want := "Look its flags up with: " + wantPrefix + " schema remesh create (the API's, in full), or: " + wantPrefix + " remesh create --help (every flag)"
+		if r.code != output.ExitUsage || hint != want {
+			t.Errorf("exit %d, hint %q; want %q", r.code, hint, want)
+		}
+		for _, secret := range []string{"msy_secret_do_not_leak", "my-secret.env", "--api-key-file"} {
+			if strings.Contains(hint, secret) {
+				t.Errorf("hint leaked %q: %q", secret, hint)
+			}
+		}
+	})
+
+	t.Run("base URL carrying credentials is never echoed", func(t *testing.T) {
+		env := map[string]string{"MESHY_CATALOG": "embedded", "MESHY_CONFIG_DIR": t.TempDir()}
+		r := runEnv(t, env,
+			"remesh", "create", "--no-such-flag",
+			"--base-url-v2", "https://user:secret-pass@api.example.test/openapi/v2?token=secret-tok",
+			"--format", "json",
+		)
+		hint, _ := field(r.envelope(t), "error.hint").(string)
+		for _, secret := range []string{"secret-pass", "secret-tok", "user:"} {
+			if strings.Contains(hint, secret) || strings.Contains(r.stderr, secret) {
+				t.Errorf("leaked %q in hint %q / stderr %q", secret, hint, r.stderr)
+			}
+		}
+	})
 }
 
 // A run that fails before its action still prints in a valid typed --format.

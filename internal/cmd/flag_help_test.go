@@ -147,6 +147,53 @@ func TestFlagNotes(t *testing.T) {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
 		}
 	}
+	if got := flagNotes(api, &catalog.Param{Schema: map[string]any{"enum": many(16)}}, "--profile", "cn"); !strings.Contains(got, "and 8 more in meshy --profile cn schema gadgets create") {
+		t.Errorf("flagNotes with site flags = %q", got)
+	}
+}
+
+// Generic API help notes that flag enums and defaults come from the API
+// schema and may depend on mode or other flags, points to meshy schema with
+// the same site flags, and leaves request serialization and enum handling
+// unchanged (omitted flags stay omitted; refine-only models still send).
+func TestHelpClarifiesSchemaScopeAndKeepsSite(t *testing.T) {
+	for _, words := range []string{"resize create", "text-to-3d create"} {
+		r := runEnv(t, map[string]string{"MESHY_CATALOG": "embedded", "MESHY_CONFIG_DIR": t.TempDir()}, append(strings.Fields(words), "--help")...)
+		if r.code != 0 {
+			t.Fatalf("%s --help: exit %d\n%s", words, r.code, r.stderr)
+		}
+		want := "Flag values and defaults below are from the API schema and may depend on mode or other flags; full parameter descriptions and schemas: meshy schema " + words
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("%s --help lacks generic schema-scope note %q:\n%s", words, want, r.stdout)
+		}
+	}
+
+	r := runEnv(t, map[string]string{"MESHY_CATALOG": "embedded", "MESHY_CONFIG_DIR": t.TempDir()},
+		"tasks", "list", "--help", "--profile", "cn", "--base-url-v2", "https://api.meshy.cn/openapi/v2")
+	if r.code != 0 {
+		t.Fatalf("tasks list --help with site flags: exit %d\n%s", r.code, r.stderr)
+	}
+	wantSchema := "meshy --base-url-v2 https://api.meshy.cn/openapi/v2 --profile cn schema tasks list"
+	if !strings.Contains(r.stdout, wantSchema) {
+		t.Errorf("tasks list --help did not preserve site flags in schema link %q:\n%s", wantSchema, r.stdout)
+	}
+	if !strings.Contains(r.stdout, "more in "+wantSchema+")") {
+		t.Errorf("tasks list --help did not preserve site flags in overflow enum note:\n%s", r.stdout)
+	}
+
+	// Unset flags are still omitted and refine-only models (meshy-n1) are still sent.
+	dry := runEnv(t, map[string]string{"MESHY_CATALOG": "embedded", "MESHY_CONFIG_DIR": t.TempDir()},
+		"text-to-3d", "create", "--mode", "refine", "--preview-task-id", "p1", "--ai-model", "meshy-n1", "--dry-run", "--format", "json")
+	if dry.code != 0 {
+		t.Fatalf("refine meshy-n1 --dry-run: exit %d\n%s\n%s", dry.code, dry.stdout, dry.stderr)
+	}
+	env := dry.envelope(t)
+	if got := field(env, "result.request.body.ai_model"); got != "meshy-n1" {
+		t.Errorf("refine ai_model = %v, want meshy-n1", got)
+	}
+	if field(env, "result.request.body.origin_at") != nil {
+		t.Errorf("omitted flag leaked into body: %v", field(env, "result.request.body"))
+	}
 }
 
 func TestFirstSentence(t *testing.T) {

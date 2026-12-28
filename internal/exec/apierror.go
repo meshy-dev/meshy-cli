@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/meshy-dev/meshy-cli/apiv2/client"
 	"github.com/meshy-dev/meshy-cli/internal/credential"
+	"github.com/meshy-dev/meshy-cli/internal/files"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
@@ -179,7 +181,7 @@ func forbiddenHint(e *output.Error, c Call, cred credential.Credential, body *cl
 			e.Hint = "This API key is limited to some permissions, and the Creative Lab API takes a key with full access: run the command again with one (" + apiKeysPage + ")."
 		case cred.Kind == credential.OAuth:
 			e.Recovery = &output.Recovery{Action: "login"}
-			e.Hint = scopeLoginHint(cred, body.RequiredScopes, "Run: meshy auth login")
+			e.Hint = scopeLoginHint(cred, body.RequiredScopes, "meshy catalog refresh", "Run: meshy auth login")
 		default:
 			e.Hint = "The API key lacks " + missing(body.RequiredScopes) + ": use a key with that access, or give it to this one with Edit access in the key's menu on the API Keys page (" + apiKeysPage + ")."
 		}
@@ -206,14 +208,49 @@ func missing(scopes []string) string {
 // scopeLoginHint is what a login refused for its permissions tells the
 // caller: how to sign in again with them. A login asks for what the copy of
 // the API reference lists, so that is fetched first, and holds what the
-// approval kept. signIn is how to sign the stored login in again; a host
+// approval kept. refreshCmd refreshes the catalog of the site that refused
+// the request; signIn is how to sign the stored login in again; a host
 // app's login is made in that app.
-func scopeLoginHint(cred credential.Credential, scopes []string, signIn string) string {
+func scopeLoginHint(cred credential.Credential, scopes []string, refreshCmd, signIn string) string {
 	lead := "The login lacks " + missing(scopes) + ". "
 	if cred.Source == credential.SourceHost {
 		return lead + "Sign in again in the host app that supplied the credential, and approve every permission it asks for."
 	}
-	return lead + "Run meshy catalog refresh, so that a login asks for the permissions of every command, then sign in again and approve them all. " + signIn
+	if refreshCmd == "" {
+		refreshCmd = "meshy catalog refresh"
+	}
+	return lead + "Run " + refreshCmd + ", so that a login asks for the permissions of every command, then sign in again and approve them all. " + signIn
+}
+
+// sanitizeBase strips any embedded URL credentials, query or fragment from an
+// API base before printing it in a hint.
+func sanitizeBase(base string) string {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return ""
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return ""
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	return strings.TrimRight(u.String(), "/")
+}
+
+// catalogRefreshCommand builds the catalog refresh command for the site and
+// profile that received a permission refusal, with shell-safe quoting and
+// without leaking any credential material.
+func catalogRefreshCommand(base, profile, explicitProfile string) string {
+	cmd := "meshy catalog refresh"
+	if clean := sanitizeBase(base); clean != "" {
+		cmd += " --base-url-v2 " + files.ShellWord(clean)
+	}
+	if p := strings.TrimSpace(profile); p != "" && (p != "default" || strings.TrimSpace(explicitProfile) == "default") {
+		cmd += " --profile " + files.ShellWord(p)
+	}
+	return cmd
 }
 
 // ResponseError is ResponseError for a response to a request x sent: the
@@ -235,7 +272,7 @@ func (x *Executor) ResponseError(c Call, resp *Response, cred credential.Credent
 	case e.Recovery.Action == "login" && cred.Source != credential.SourceHost && x.Relogin != nil:
 		command, signIn := x.Relogin(base, cred.Profile)
 		e.Recovery.Command = command
-		e.Hint = scopeLoginHint(cred, client.ParseError(resp).RequiredScopes, signIn)
+		e.Hint = scopeLoginHint(cred, client.ParseError(resp).RequiredScopes, catalogRefreshCommand(base, cred.Profile, x.Profile), signIn)
 	}
 	return e
 }
