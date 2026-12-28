@@ -161,6 +161,7 @@ func TestPrintedRefreshCommandRunsInCmdAndPowerShell(t *testing.T) {
 
 	base := srv.URL + "/openapi/v2"
 	e := newAuthEnv(t)
+	e["MESHY_BASE_URL_V2"] = base
 	now := time.Now()
 	if _, err := e.store(t).SaveProfile(t.Context(), "default", auth.Profile{
 		Kind: auth.KindOAuth, AccessToken: "at_1", RefreshToken: "rt_1",
@@ -168,7 +169,6 @@ func TestPrintedRefreshCommandRunsInCmdAndPowerShell(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	e["MESHY_BASE_URL_V2"] = base
 	r, env := e.run(t, "tasks", "list")
 	if r.code == 0 {
 		t.Fatalf("expected 403 error, got exit 0\n%s", r.stdout)
