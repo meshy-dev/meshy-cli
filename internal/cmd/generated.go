@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -238,8 +240,27 @@ func apiCommand(c *catalog.Command, src *taskSource, siteFlags ...string) *cobra
 			out := *save
 			o.BeforeSubmit = func() error { return files.Preflight(out, inv.Globals.Workspace) }
 		}
+		var shadowed map[string]any
+		if o.OperationID != "" && !o.DryRun {
+			shadowed = files.ShadowedMedia(c, req.Body)
+		}
 		if err := files.InlineMedia(c, req.Body, o.DryRun); err != nil {
 			return nil, nil, err
+		}
+		if len(shadowed) > 0 {
+			o.LegacyPayload = func() (exec.Call, bool) {
+				legacyBody := maps.Clone(req.Body)
+				if err := files.InlineMediaFields(c, legacyBody, shadowed, false); err != nil {
+					return exec.Call{}, false
+				}
+				legacyReq := req
+				legacyReq.Body = legacyBody
+				legacyCall, err := exec.BuildCall(c, legacyReq)
+				if err != nil {
+					return exec.Call{}, false
+				}
+				return legacyCall, true
+			}
 		}
 		pre := requestWarnings(c, req.Body)
 		x := newExecutor(inv)
@@ -297,6 +318,58 @@ func schemaCommand(path, siteFlags []string) string {
 	return prefix + " schema " + strings.Join(path, " ")
 }
 
+var (
+	// defaultScopePattern matches spec sentences that explicitly state where a
+	// schema default applies, such as "The default applies only with a size."
+	// or "The `latest` default applies to one-call and preview tasks."
+	defaultScopePattern = regexp.MustCompile(`(?i)\bthe\s+(?:[a-z0-9_.-]+\s+)?default\s+applies\s+([^.\n]+)`)
+	// enumOmittedPattern matches spec prose explicitly stating that the schema
+	// enum omits values accepted in another mode (for example refine).
+	enumOmittedPattern = regexp.MustCompile(`(?i)\bwhich this list leaves out\b`)
+)
+
+func normalizedDescription(desc string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(desc, "`", "")), " ")
+}
+
+func defaultScope(desc string) string {
+	m := defaultScopePattern.FindStringSubmatch(normalizedDescription(desc))
+	if len(m) < 2 {
+		return ""
+	}
+	return strings.TrimSpace(m[1])
+}
+
+func formatDefaultNote(vals []string, scope string) string {
+	note := "default " + strings.Join(vals, ", ")
+	if scope == "" {
+		return note
+	}
+	if strings.HasPrefix(strings.ToLower(scope), "to ") {
+		return note + " for " + strings.TrimSpace(scope[3:])
+	}
+	return note + " " + scope
+}
+
+func enumScope(c *catalog.Command, p *catalog.Param, scope string, siteFlags []string) (qualifier, otherModeNote string) {
+	norm := normalizedDescription(p.Description)
+	if !enumOmittedPattern.MatchString(norm) {
+		return "", ""
+	}
+	if strings.HasPrefix(strings.ToLower(scope), "to ") {
+		qualifier = strings.TrimSpace(scope[3:])
+	}
+	if mode := c.Param("mode"); mode != nil && slices.Contains(helpValues(mode.Schema["enum"]), "refine") &&
+		strings.Contains(strings.ToLower(norm), "refine") {
+		if c.OperationID != "" {
+			otherModeNote = "for --mode refine see " + schemaCommand(c.Path, siteFlags)
+		} else {
+			otherModeNote = "for --mode refine see full description"
+		}
+	}
+	return qualifier, otherModeNote
+}
+
 // flagNotes ends a flag's help with what its schema fixes: whether it is
 // required, the values it takes and its default, as in " (one of: triangle,
 // quad; default triangle)", or "" when it fixes none of them. A range is
@@ -306,9 +379,11 @@ func flagNotes(c *catalog.Command, p *catalog.Param, siteFlags ...string) string
 	if p.Required {
 		notes = append(notes, "required")
 	}
-	enum, label := p.Schema["enum"], "one of: "
+	scope := defaultScope(p.Description)
+	enumQual, otherModeNote := enumScope(c, p, scope, siteFlags)
+	enum, label := p.Schema["enum"], "one of"
 	if items, ok := p.Schema["items"].(map[string]any); ok {
-		enum, label = items["enum"], "any of: "
+		enum, label = items["enum"], "any of"
 	}
 	if values := helpValues(enum); len(values) > 0 {
 		more := ""
@@ -317,10 +392,17 @@ func flagNotes(c *catalog.Command, p *catalog.Param, siteFlags ...string) string
 			more = fmt.Sprintf(" and %d more in %s", len(values)-shownOfLong, schemaCommand(c.Path, siteFlags))
 			values = values[:shownOfLong]
 		}
-		notes = append(notes, label+strings.Join(values, ", ")+more)
+		prefix := label + ": "
+		if enumQual != "" {
+			prefix = label + " (for " + enumQual + "): "
+		}
+		notes = append(notes, prefix+strings.Join(values, ", ")+more)
 	}
 	if values := helpValues(p.Schema["default"]); len(values) > 0 {
-		notes = append(notes, "default "+strings.Join(values, ", "))
+		notes = append(notes, formatDefaultNote(values, scope))
+	}
+	if otherModeNote != "" {
+		notes = append(notes, otherModeNote)
 	}
 	if len(notes) == 0 {
 		return ""

@@ -157,3 +157,27 @@ func TestSafeName(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatBaseWord(t *testing.T) {
+	cases := []struct {
+		name    string
+		base    string
+		windows bool
+		want    string
+	}{
+		{"windows ipv6 bare", "http://[::1]:8080/openapi/v2", true, "http://[::1]:8080/openapi/v2"},
+		{"windows percent escape bare", "http://[::1]:8080/proxy/QA%20team%2C1/openapi/v2", true, "http://[::1]:8080/proxy/QA%20team%2C1/openapi/v2"},
+		{"windows ampersand double quoted", "http://[::1]:8080/proxy/R&D's,1/openapi/v2", true, `"http://[::1]:8080/proxy/R&D's,1/openapi/v2"`},
+		{"windows cmd var single quoted", "http://[::1]:8080/proxy/%CD%81/openapi/v2", true, "'http://[::1]:8080/proxy/%CD%81/openapi/v2'"},
+		{"windows typographic quote single quoted", "http://[::1]:8080/proxy/\u201cteam\u201d/openapi/v2", true, "'http://[::1]:8080/proxy/\u201cteam\u201d/openapi/v2'"},
+		{"posix ipv6 single quoted", "http://[::1]:8080/openapi/v2", false, "'http://[::1]:8080/openapi/v2'"},
+		{"posix plain bare", "https://api.meshy.cn/openapi/v2", false, "https://api.meshy.cn/openapi/v2"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatBaseWord(tc.base, tc.windows); got != tc.want {
+				t.Errorf("formatBaseWord(%q, windows=%v) = %q, want %q", tc.base, tc.windows, got, tc.want)
+			}
+		})
+	}
+}

@@ -61,28 +61,111 @@ var shadowedMedia = map[mediaOverride]string{
 	{"createMultiImageTo3DTask", "image_urls"}:         "input_task_id",
 }
 
-// isShadowed reports whether field on c is explicitly overridden by a
-// non-blank higher-precedence string field in body. An explicit empty list
-// (e.g. []) is kept so the API's minItems validation still applies.
-func isShadowed(c *catalog.Command, field string, body map[string]any, val any) bool {
+// shadowState reports whether field on c is explicitly overridden by a
+// non-blank higher-precedence string field in body.
+//   - shadowed is true when val is a non-empty string or a non-empty []any of
+//     strings: the field can be omitted without reading local files.
+//   - malformedList is true when the overriding field is present and val is a
+//     []any containing at least one non-string entry: the field must stay in
+//     body (without reading any local files) so request validation rejects it
+//     before sending.
+//
+// An explicit empty list ([]) returns (false, false) so minItems validation
+// still applies.
+func shadowState(c *catalog.Command, field string, body map[string]any, val any) (shadowed, malformedList bool) {
 	if c == nil || c.OperationID == "" {
-		return false
+		return false, false
 	}
 	winner, ok := shadowedMedia[mediaOverride{c.OperationID, field}]
 	if !ok {
-		return false
+		return false, false
 	}
 	s, ok := body[winner].(string)
 	if !ok || strings.TrimSpace(s) == "" {
-		return false
+		return false, false
 	}
 	switch v := val.(type) {
 	case string:
-		return v != ""
+		return v != "", false
 	case []any:
-		return len(v) > 0
+		if len(v) == 0 {
+			return false, false
+		}
+		for _, item := range v {
+			if _, ok := item.(string); !ok {
+				return false, true
+			}
+		}
+		return true, false
 	}
-	return false
+	return false, false
+}
+
+// ShadowedMedia returns a copy of the validly typed media fields in body that
+// InlineMedia will omit because a higher-precedence field overrides them.
+func ShadowedMedia(c *catalog.Command, body map[string]any) map[string]any {
+	var out map[string]any
+	for _, m := range c.Media {
+		v, ok := body[m.Field]
+		if !ok {
+			continue
+		}
+		shadowed, _ := shadowState(c, m.Field, body, v)
+		if !shadowed {
+			continue
+		}
+		if out == nil {
+			out = map[string]any{}
+		}
+		if list, ok := v.([]any); ok {
+			cp := make([]any, len(list))
+			copy(cp, list)
+			out[m.Field] = cp
+		} else {
+			out[m.Field] = v
+		}
+	}
+	return out
+}
+
+// InlineMediaFields restores fields into body and inlines only those media
+// fields (enforcing size limits before reading any local file). Used lazily to
+// reproduce a pre-pruning legacy payload digest for --operation-id replay.
+func InlineMediaFields(c *catalog.Command, body, fields map[string]any, dryRun bool) error {
+	for _, m := range c.Media {
+		v, ok := fields[m.Field]
+		if !ok {
+			continue
+		}
+		label := m.Field
+		if p := c.Param(m.Field); p != nil {
+			label = "--" + p.Name
+		}
+		switch v := v.(type) {
+		case string:
+			s, err := inline(v, m.Kind, label, dryRun)
+			if err != nil {
+				return err
+			}
+			body[m.Field] = s
+		case []any:
+			cp := make([]any, len(v))
+			copy(cp, v)
+			for i, item := range cp {
+				s, ok := item.(string)
+				if !ok {
+					continue
+				}
+				s, err := inline(s, m.Kind, fmt.Sprintf("%s (item %d)", label, i+1), dryRun)
+				if err != nil {
+					return err
+				}
+				cp[i] = s
+			}
+			body[m.Field] = cp
+		}
+	}
+	return nil
 }
 
 // InlineMedia rewrites the media fields of a create's body: a value that is
@@ -91,17 +174,22 @@ func isShadowed(c *catalog.Command, field string, body map[string]any, val any) 
 // API checks their formats and sizes. A file over the API's limit for its
 // kind is refused before it is read. When a higher-precedence field in body
 // explicitly overrides a media field per the v2 contract, that shadowed
-// field is omitted without reading or checking local files. With dryRun the
-// file is checked but not read, and its data URI is shown as a placeholder
-// naming the file.
+// field is omitted without reading or checking local files (malformed lists
+// containing non-string entries are left intact for request validation without
+// reading any local files). With dryRun the file is checked but not read, and
+// its data URI is shown as a placeholder naming the file.
 func InlineMedia(c *catalog.Command, body map[string]any, dryRun bool) error {
 	for _, m := range c.Media {
 		v, ok := body[m.Field]
 		if !ok {
 			continue
 		}
-		if isShadowed(c, m.Field, body, v) {
+		shadowed, malformedList := shadowState(c, m.Field, body, v)
+		if shadowed {
 			delete(body, m.Field)
+			continue
+		}
+		if malformedList {
 			continue
 		}
 		label := m.Field

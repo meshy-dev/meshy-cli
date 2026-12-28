@@ -305,4 +305,27 @@ func TestInlineMediaPrecedenceShadowedAndActive(t *testing.T) {
 			t.Errorf("reference_image_urls = %#v, want preserved empty []", body["reference_image_urls"])
 		}
 	})
+
+	t.Run("malformed shadowed image list with non-string entry is preserved without reading files", func(t *testing.T) {
+		for name, list := range map[string][]any{
+			"single null":        {nil},
+			"string and null":    {"https://example.com/a.png", nil},
+			"oversized and null": {over, nil},
+			"integer item":       {123},
+		} {
+			t.Run(name, func(t *testing.T) {
+				body := map[string]any{
+					"input_task_id": "0193a1b2-0000-7000-8000-0000000000aa",
+					"image_urls":    list,
+				}
+				if err := InlineMedia(cmdOf("multi-image-to-3d", "create"), body, false); err != nil {
+					t.Fatalf("unexpected inline error (should defer malformed list to request validation without reading files): %v", err)
+				}
+				got, ok := body["image_urls"].([]any)
+				if !ok || len(got) != len(list) {
+					t.Fatalf("image_urls = %#v, want malformed list preserved for request validation", body["image_urls"])
+				}
+			})
+		}
+	})
 }

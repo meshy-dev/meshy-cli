@@ -131,6 +131,11 @@ type Options struct {
 	// a create whose outcome is unknown points to; it is asked for once the
 	// credential is resolved. nil is meshy tasks list.
 	Reconcile func() string
+	// LegacyPayload, when set, lazily builds the pre-pruning Call that an
+	// older CLI version would have hashed into the operations journal when
+	// shadowed media fields were still included. Used only when an existing
+	// journal record for --operation-id differs solely in its payload digest.
+	LegacyPayload func() (Call, bool)
 }
 
 func (o Options) reconcile() string {

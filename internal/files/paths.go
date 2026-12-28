@@ -199,6 +199,15 @@ func CheckFileName(outputPath string) error {
 var (
 	plainWord        = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
 	plainWindowsWord = regexp.MustCompile(`^[A-Za-z0-9_./:\\-]+$`)
+	// plainWindowsBase is an API base that cmd and PowerShell both read as it
+	// is: letters, digits, _ . / : ~ - %, and the brackets of an IPv6 host. A %
+	// stays as typed at a cmd prompt unless it and the next one name a variable
+	// that is set.
+	plainWindowsBase = regexp.MustCompile(`^[A-Za-z0-9_./:~%\[\]-]+$`)
+	// cmdVariable is a % pair around a variable every cmd prompt sets, which cmd
+	// reads as its value inside double quotes too: %CD%81, an escape of a base,
+	// would become the current directory and 81.
+	cmdVariable = regexp.MustCompile(`(?i)%(cd|date|time|random|errorlevel|cmdextversion|cmdcmdline|highestnumanodenumber)(:[^%]*)?%`)
 )
 
 // powerShellQuotes doubles each character PowerShell takes for a single
@@ -211,7 +220,11 @@ var powerShellQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", 
 // which take everything literally. On Windows the shell is PowerShell, where
 // a quote inside single quotes is doubled; elsewhere it is a POSIX shell.
 func ShellWord(s string) string {
-	if filepath.Separator == '\\' {
+	return formatShellWord(s, filepath.Separator == '\\')
+}
+
+func formatShellWord(s string, windows bool) string {
+	if windows {
 		if s != "" && plainWindowsWord.MatchString(s) {
 			return s
 		}
@@ -221,6 +234,30 @@ func ShellWord(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// BaseWord is base as a printed command carries it: as ShellWord writes it,
+// except on Windows, where the PowerShell quotes ShellWord adds would reach
+// the CLI from cmd as part of the value. There a base plainWindowsBase matches
+// stays bare, and one with & ' ( ) , ; or the like goes in double quotes,
+// which cmd and PowerShell both keep it whole in and the CLI's argument parser
+// takes off. A base with a $ or a backtick, which PowerShell expands in double
+// quotes, with a " or \, which end or escape them, with one PowerShell takes
+// for a " (“ ” „), or with a cmdVariable keeps the PowerShell quotes: no
+// quoting carries it in both.
+func BaseWord(base string) string {
+	return formatBaseWord(base, filepath.Separator == '\\')
+}
+
+func formatBaseWord(base string, windows bool) string {
+	switch {
+	case !windows || cmdVariable.MatchString(base):
+	case plainWindowsBase.MatchString(base):
+		return base
+	case !strings.ContainsAny(base, "$`\"\\\u201c\u201d\u201e"):
+		return `"` + base + `"`
+	}
+	return formatShellWord(base, windows)
 }
 
 func pathError(action, path string, err error) *output.Error {

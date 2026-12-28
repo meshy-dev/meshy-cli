@@ -52,7 +52,7 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 		id = newOperationID()
 	}
 	origin := credential.Origin(base)
-	identity := func(cred credential.Credential) operations.Identity {
+	identityFor := func(cred credential.Credential, target Call) operations.Identity {
 		fingerprint, verified := cred.Identity(origin)
 		return operations.Identity{
 			Resource:              c.Name(),
@@ -60,8 +60,25 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 			APIOrigin:             origin,
 			CredentialFingerprint: fingerprint,
 			CredentialVerified:    verified,
-			PayloadFingerprint:    payloadFingerprint(call),
+			PayloadFingerprint:    payloadFingerprint(target),
 		}
+	}
+	identity := func(cred credential.Credential) operations.Identity {
+		return identityFor(cred, call)
+	}
+	findLegacy := func(cred credential.Credential, cause error) (*operations.Record, bool) {
+		if o.LegacyPayload == nil || !isPayloadOnlyConflict(cause) {
+			return nil, false
+		}
+		legacyCall, ok := o.LegacyPayload()
+		if !ok {
+			return nil, false
+		}
+		legacyOld, legacyErr := store.Find(id, identityFor(cred, legacyCall))
+		if legacyErr != nil || legacyOld == nil {
+			return nil, false
+		}
+		return legacyOld, true
 	}
 	// cred is what the run would send, not yet refreshed when the source is
 	// a credential.Peeker. The journal decides an --operation-id first,
@@ -84,6 +101,11 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 	}
 	if operationID != "" {
 		old, err := store.Find(id, identity(cred))
+		if err != nil {
+			if legacyOld, ok := findLegacy(cred, err); ok {
+				old, err = legacyOld, nil
+			}
+		}
 		if err != nil {
 			return nil, nil, localIO(err)
 		}
@@ -108,6 +130,11 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 		}
 	}
 	rec, existing, err := store.Begin(id, identity(cred))
+	if err != nil {
+		if legacyOld, ok := findLegacy(cred, err); ok {
+			rec, existing, err = legacyOld, true, nil
+		}
+	}
 	if err != nil {
 		return nil, nil, localIO(err)
 	}
@@ -338,4 +365,20 @@ func optional(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// isPayloadOnlyConflict reports whether err is an operation_conflict whose
+// sole mismatch is the request payload fingerprint (credential, origin,
+// resource, and operation id all matched).
+func isPayloadOnlyConflict(err error) bool {
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok || e.Code != output.CodeOperationConflict {
+		return false
+	}
+	res, ok := e.Result.(map[string]any)
+	if !ok {
+		return false
+	}
+	differs, ok := res["conflict"].([]string)
+	return ok && len(differs) == 1 && differs[0] == "payload"
 }
