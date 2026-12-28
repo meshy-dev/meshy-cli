@@ -10,8 +10,12 @@ import (
 	osexec "os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
+
+	"github.com/meshy-dev/meshy-cli/internal/auth"
 )
 
 // A command printed with a base MESHY_BASE_URL_V2 chose runs as printed in
@@ -113,5 +117,103 @@ func TestAPrintedBaseRunsInCmdAndPowerShell(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A catalog refresh command printed for a 403 permission refusal on an IPv6
+// API base runs as printed in both cmd and PowerShell without failing base
+// URL parsing: cmd receives the IPv6 brackets bare, never wrapped in
+// PowerShell single quotes.
+func TestPrintedRefreshCommandRunsInCmdAndPowerShell(t *testing.T) {
+	l, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("no IPv6 loopback on the CI runner, so this would pass unseen: %v", err)
+		}
+		t.Skipf("no IPv6 loopback: %v", err)
+	}
+	const body = `{"type":"permission_denied","code":"scope_not_granted","message":"lacks","doc_url":null,"required_scopes":["task:task:read"]}`
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, body)
+	}))
+	srv.Listener = l
+	srv.Start()
+	t.Cleanup(srv.Close)
+
+	proxy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = proxy.Close() })
+	var proxyHits atomic.Int32
+	go func() {
+		for {
+			c, err := proxy.Accept()
+			if err != nil {
+				return
+			}
+			proxyHits.Add(1)
+			_ = c.Close()
+		}
+	}()
+
+	base := srv.URL + "/openapi/v2"
+	e := newAuthEnv(t)
+	now := time.Now()
+	if _, err := e.store(t).SaveProfile(t.Context(), "default", auth.Profile{
+		Kind: auth.KindOAuth, AccessToken: "at_1", RefreshToken: "rt_1",
+		LoginID: "login-1", UserID: "user-1", IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(time.Hour).UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e["MESHY_BASE_URL_V2"] = base
+	r, env := e.run(t, "tasks", "list")
+	if r.code == 0 {
+		t.Fatalf("expected 403 error, got exit 0\n%s", r.stdout)
+	}
+	hint, _ := field(env, "error.hint").(string)
+	_, afterRun, ok := strings.Cut(hint, "Run ")
+	if !ok {
+		t.Fatalf("error.hint = %q, want catalog refresh command", hint)
+	}
+	printed, _, ok := strings.Cut(afterRun, ", so that")
+	if !ok {
+		t.Fatalf("error.hint = %q, want catalog refresh command before ', so that'", hint)
+	}
+	if want := "meshy catalog refresh --base-url-v2 " + base; printed != want {
+		t.Fatalf("printed refresh command = %q, want %q", printed, want)
+	}
+
+	bin, args := os.Args[0], strings.TrimPrefix(printed, "meshy ")+" --format json"
+	var childEnv []string
+	for _, kv := range os.Environ() {
+		if k := strings.ToUpper(kv); !strings.HasPrefix(k, "MESHY_") && !strings.HasPrefix(k, "DSH_") &&
+			!strings.HasPrefix(k, "HTTP_PROXY=") && !strings.HasPrefix(k, "HTTPS_PROXY=") && !strings.HasPrefix(k, "NO_PROXY=") {
+			childEnv = append(childEnv, kv)
+		}
+	}
+	for k, v := range e {
+		if k != "MESHY_BASE_URL_V2" {
+			childEnv = append(childEnv, k+"="+v)
+		}
+	}
+	childEnv = append(childEnv, testAsCLI+"=cli", "HTTPS_PROXY=http://"+proxy.Addr().String())
+
+	comspec := cmp.Or(os.Getenv("ComSpec"), "cmd.exe")
+	inCmd := osexec.Command(comspec)
+	inCmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `"` + comspec + `" /d /s /c ""` + bin + `" ` + args + `"`}
+	inPowerShell := osexec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "& '"+bin+"' "+args)
+	for shell, cmd := range map[string]*osexec.Cmd{"cmd": inCmd, "PowerShell": inPowerShell} {
+		before := proxyHits.Load()
+		cmd.Env = childEnv
+		out, _ := cmd.CombinedOutput()
+		if strings.Contains(string(out), `"usage_error"`) || strings.Contains(string(out), "invalid --base-url-v2") {
+			t.Errorf("%s rejected printed IPv6 --base-url-v2 as usage error:\n%s", shell, out)
+		}
+		if proxyHits.Load() <= before {
+			t.Errorf("%s did not reach catalog refresh fetch (hits=%d before=%d):\n%s", shell, proxyHits.Load(), before, out)
+		}
 	}
 }

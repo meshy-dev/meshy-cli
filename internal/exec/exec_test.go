@@ -21,6 +21,7 @@ import (
 
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/credential"
+	"github.com/meshy-dev/meshy-cli/internal/files"
 	"github.com/meshy-dev/meshy-cli/internal/operations"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
@@ -651,6 +652,9 @@ func TestResponseErrors(t *testing.T) {
 	}
 	if got := catalogRefreshCommand("https://user:secret@api.meshy.cn/openapi/v2?token=tok", "work 'cn'", "work 'cn'"); strings.Contains(got, "secret") || strings.Contains(got, "tok") || !strings.Contains(got, "--base-url-v2 https://api.meshy.cn/openapi/v2 --profile ") {
 		t.Errorf("catalogRefreshCommand = %q; want sanitized base and quoted profile without secrets", got)
+	}
+	if want := "meshy catalog refresh --base-url-v2 " + files.BaseWord("http://[::1]:8080/openapi/v2"); catalogRefreshCommand("http://[::1]:8080/openapi/v2", "", "") != want {
+		t.Errorf("IPv6 refresh command = %q, want %q", catalogRefreshCommand("http://[::1]:8080/openapi/v2", "", ""), want)
 	}
 }
 
