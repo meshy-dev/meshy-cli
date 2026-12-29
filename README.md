@@ -116,11 +116,11 @@ stderr.
    code expires after about 10 minutes. If it succeeded, go back to step 2.
    If it failed (the code expired, or the user declined), tell the user, and
    sign in again only if they ask.
-4. **Estimate.** `meshy make "a low-poly fox" --dry-run --format json` sends
-   nothing. Tell the user `result.estimated_credits`, and wait for their
+4. **Estimate.** `meshy make "a lovely baby husky" --dry-run --format json`
+   sends nothing. Tell the user `result.estimated_credits`, and wait for their
    go-ahead before spending.
 5. **Run,** refusing an estimate above the one the user approved:
-   `meshy make "a low-poly fox" -o fox/ --max-credits 30 --format json`.
+   `meshy make "a lovely baby husky" -o husky/ --max-credits 30 --format json`.
    Check `ok` or the exit code, then read the task id in
    `result.submission.task_id` and the saved files in
    `result.downloads.files[].path`.

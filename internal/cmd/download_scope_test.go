@@ -296,7 +296,7 @@ func TestMakeWithoutTheModelLinkFails(t *testing.T) {
 		`"input":{"target_formats":["glb"]},"output":` + strings.ReplaceAll(withheldOutput, "https://f.test", s.files.srv.URL) + `}`
 	s.mu.Unlock()
 	dir := outDir(t)
-	r := runEnv(t, s.env(t), "make", "a low-poly fox", "-o", dir, "--format", "json")
+	r := runEnv(t, s.env(t), "make", "a lovely baby husky", "-o", dir, "--format", "json")
 	env := r.envelope(t)
 	msg, _ := field(env, "error.message").(string)
 	if r.code != output.ExitGeneric || field(env, "error.code") != "server" ||
@@ -325,7 +325,7 @@ func TestMakeWithALoginWithoutTheDownloadScope(t *testing.T) {
 	storeLogin(t, e, accessToken(t, true, "openid task:task:read task:task:create"))
 
 	dir := outDir(t)
-	r, env := e.run(t, "make", "a low-poly fox", "-o", dir)
+	r, env := e.run(t, "make", "a lovely baby husky", "-o", dir)
 	hint, _ := field(env, "error.hint").(string)
 	if r.code != output.ExitAuth || field(env, "error.recovery.action") != "login" || field(env, "result.task_id") != fileTaskID {
 		t.Fatalf("exit %d\n%s", r.code, r.stdout)

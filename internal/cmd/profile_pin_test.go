@@ -86,7 +86,7 @@ func TestPrintedCommandsKeepTheRunsProfile(t *testing.T) {
 			printed: []string{"error.recovery.command"},
 		},
 		"a make whose outcome is unknown": {
-			args: []string{"make", "a low-poly fox"},
+			args: []string{"make", "a lovely baby husky"},
 			answer: func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusBadGateway)
 			},

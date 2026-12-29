@@ -35,6 +35,7 @@ import (
 const (
 	flagMaxCredits = "max-credits"
 	pricingDocs    = "https://docs.meshy.ai/en/api/pricing"
+	modelsDocs     = "https://docs.meshy.ai/en/api/v2/models"
 )
 
 // Credit estimates of the create make sends, from the price list at
@@ -137,7 +138,9 @@ func newMakeCommand() *cobra.Command {
 		Long: "Generate a textured 3D model from a prompt or an image, as one create: a prompt runs one\n" +
 			"text-to-3d task, an image (a local file or an http(s) URL) one image-to-3d task, both with 4K PBR\n" +
 			"textures and a GLB. make waits for the task, and -o saves its files. To compose anything else,\n" +
-			"use the API commands (meshy schema lists them).\n\n" +
+			"use the API commands (meshy schema lists them). make has no option for the model: for a low-poly\n" +
+			"model, or one to rig or 3D print, use the create commands with the model guide,\n" +
+			modelsDocs + ".\n\n" +
 			"Billing: may spend credits; --dry-run shows the request and the estimate and sends nothing,\n" +
 			"and --max-credits refuses a run whose estimate is higher. A create whose outcome is unknown,\n" +
 			"or that may have taken effect, is never sent again.\n\n" +
@@ -154,8 +157,8 @@ func newMakeCommand() *cobra.Command {
 			"the login lacks the permission to download files (sign in again, then save the task's files as the\n" +
 			"error's hint says, without running make again), and 9 when the account's plan does not download\n" +
 			"the model (meshy download --help).",
-		Example: "  meshy make \"a low-poly fox\" --dry-run\n" +
-			"  meshy make \"a low-poly fox\" -o fox.glb\n" +
+		Example: "  meshy make \"a lovely baby husky\" --dry-run\n" +
+			"  meshy make \"a lovely baby husky\" -o husky.glb\n" +
 			"  meshy make ./photo.png -o out/ --max-credits 30",
 		Args: cobra.ExactArgs(1),
 	}
