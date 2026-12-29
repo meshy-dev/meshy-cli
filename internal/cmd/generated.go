@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -121,7 +122,7 @@ const generatedAnnotation = "meshy.operation"
 // group commands, and tasks wait. Of the commands whose response is a
 // stream, tasks stream follows its events; others would need code of their
 // own and are left out.
-func apiCommands(cat *catalog.Catalog) []*cobra.Command {
+func apiCommands(cat *catalog.Catalog, siteFlags ...string) []*cobra.Command {
 	var top []*cobra.Command
 	groups := map[string]*cobra.Command{}
 	group := func(path []string) *cobra.Command {
@@ -147,11 +148,11 @@ func apiCommands(cat *catalog.Catalog) []*cobra.Command {
 		var cmd *cobra.Command
 		switch {
 		case c.Name() == "tasks.stream":
-			cmd = newTasksStreamCommand(c)
+			cmd = newTasksStreamCommand(c, siteFlags...)
 		case c.Response.Kind == catalog.ResponseStream:
 			continue
 		default:
-			cmd = apiCommand(c, &v2Tasks)
+			cmd = apiCommand(c, &v2Tasks, siteFlags...)
 		}
 		if cmd.Annotations == nil {
 			cmd.Annotations = map[string]string{}
@@ -168,8 +169,8 @@ func apiCommands(cat *catalog.Catalog) []*cobra.Command {
 // apiCommand is the command of one API operation: its path parameters are
 // arguments, every other parameter a flag named after its field. src is
 // where the tasks it creates, gets or deletes are read.
-func apiCommand(c *catalog.Command, src *taskSource) *cobra.Command {
-	use, long := apiHelp(c)
+func apiCommand(c *catalog.Command, src *taskSource, siteFlags ...string) *cobra.Command {
+	use, long := apiHelp(c, siteFlags...)
 	cmd := &cobra.Command{
 		Use:   use,
 		Short: c.Summary,
@@ -177,7 +178,7 @@ func apiCommand(c *catalog.Command, src *taskSource) *cobra.Command {
 		Args:  cobra.ExactArgs(len(c.Args)),
 	}
 
-	values := addParamFlags(cmd, c)
+	values := addParamFlags(cmd, c, siteFlags...)
 	dryRun := cmd.Flags().Bool(flagDryRun, false, "print the request that would be sent, and send nothing")
 	var operationID *string
 	var wait *bool
@@ -265,7 +266,7 @@ func apiCommand(c *catalog.Command, src *taskSource) *cobra.Command {
 
 // addParamFlags defines a flag for each of c's parameters and returns what
 // collects each one's values, in c.Params order.
-func addParamFlags(cmd *cobra.Command, c *catalog.Command) []*paramValue {
+func addParamFlags(cmd *cobra.Command, c *catalog.Command, siteFlags ...string) []*paramValue {
 	values := make([]*paramValue, len(c.Params))
 	for i := range c.Params {
 		p := &c.Params[i]
@@ -275,15 +276,144 @@ func addParamFlags(cmd *cobra.Command, c *catalog.Command) []*paramValue {
 		if c.MediaKind(p.Field) != "" {
 			usage += " A local file path works too."
 		}
-		if p.Required {
-			usage += " (required)"
-		}
-		f := cmd.Flags().VarPF(v, p.Name, "", usage)
-		if v.kind == "bool" {
-			f.NoOptDefVal = "true"
-		}
+		cmd.Flags().Var(v, p.Name, usage+flagNotes(c, p, siteFlags...))
 	}
 	return values
+}
+
+// Flag help lists up to maxListed allowed values. Of a longer list it shows
+// the first shownOfLong, the number left out and the command that has them.
+const (
+	maxListed   = 15
+	shownOfLong = 8
+)
+
+// schemaCommand builds the meshy schema lookup command for path, preserving
+// any site-selecting flags (--base-url-v2 / --profile) from the invocation.
+func schemaCommand(path, siteFlags []string) string {
+	prefix := rootName
+	if len(siteFlags) > 0 {
+		prefix += " " + strings.Join(siteFlags, " ")
+	}
+	return prefix + " schema " + strings.Join(path, " ")
+}
+
+var (
+	// defaultScopePattern matches spec sentences that explicitly state where a
+	// schema default applies, such as "The default applies only with a size."
+	// or "The `latest` default applies to one-call and preview tasks."
+	defaultScopePattern = regexp.MustCompile(`(?i)\bthe\s+(?:[a-z0-9_.-]+\s+)?default\s+applies\s+([^.\n]+)`)
+	// enumOmittedPattern matches spec prose explicitly stating that the schema
+	// enum omits values accepted in another mode (for example refine).
+	enumOmittedPattern = regexp.MustCompile(`(?i)\bwhich this list leaves out\b`)
+)
+
+func normalizedDescription(desc string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(desc, "`", "")), " ")
+}
+
+func defaultScope(desc string) string {
+	m := defaultScopePattern.FindStringSubmatch(normalizedDescription(desc))
+	if len(m) < 2 {
+		return ""
+	}
+	return strings.TrimSpace(m[1])
+}
+
+func formatDefaultNote(vals []string, scope string) string {
+	note := "default " + strings.Join(vals, ", ")
+	if scope == "" {
+		return note
+	}
+	if strings.HasPrefix(strings.ToLower(scope), "to ") {
+		return note + " for " + strings.TrimSpace(scope[3:])
+	}
+	return note + " " + scope
+}
+
+func enumScope(c *catalog.Command, p *catalog.Param, scope string, siteFlags []string) (qualifier, otherModeNote string) {
+	norm := normalizedDescription(p.Description)
+	if !enumOmittedPattern.MatchString(norm) {
+		return "", ""
+	}
+	if strings.HasPrefix(strings.ToLower(scope), "to ") {
+		qualifier = strings.TrimSpace(scope[3:])
+	}
+	if mode := c.Param("mode"); mode != nil && slices.Contains(helpValues(mode.Schema["enum"]), "refine") &&
+		strings.Contains(strings.ToLower(norm), "refine") {
+		if c.OperationID != "" {
+			otherModeNote = "for --mode refine see " + schemaCommand(c.Path, siteFlags)
+		} else {
+			otherModeNote = "for --mode refine see full description"
+		}
+	}
+	return qualifier, otherModeNote
+}
+
+// flagNotes ends a flag's help with what its schema fixes: whether it is
+// required, the values it takes and its default, as in " (one of: triangle,
+// quad; default triangle)", or "" when it fixes none of them. A range is
+// left to the description: a schema's bounds can be wider than the rule.
+func flagNotes(c *catalog.Command, p *catalog.Param, siteFlags ...string) string {
+	var notes []string
+	if p.Required {
+		notes = append(notes, "required")
+	}
+	scope := defaultScope(p.Description)
+	enumQual, otherModeNote := enumScope(c, p, scope, siteFlags)
+	enum, label := p.Schema["enum"], "one of"
+	if items, ok := p.Schema["items"].(map[string]any); ok {
+		enum, label = items["enum"], "any of"
+	}
+	if values := helpValues(enum); len(values) > 0 {
+		more := ""
+		// Only the catalog's commands are in meshy schema (see apiHelp).
+		if len(values) > maxListed && c.OperationID != "" {
+			more = fmt.Sprintf(" and %d more in %s", len(values)-shownOfLong, schemaCommand(c.Path, siteFlags))
+			values = values[:shownOfLong]
+		}
+		prefix := label + ": "
+		if enumQual != "" {
+			prefix = label + " (for " + enumQual + "): "
+		}
+		notes = append(notes, prefix+strings.Join(values, ", ")+more)
+	}
+	if values := helpValues(p.Schema["default"]); len(values) > 0 {
+		notes = append(notes, formatDefaultNote(values, scope))
+	}
+	if otherModeNote != "" {
+		notes = append(notes, otherModeNote)
+	}
+	if len(notes) == 0 {
+		return ""
+	}
+	// No backquotes, as in firstSentence.
+	return " (" + strings.ReplaceAll(strings.Join(notes, "; "), "`", "") + ")"
+}
+
+// helpValues are the values of an enum, or of a default (one value or a
+// list), as they are typed. null is left out: a flag cannot send it.
+func helpValues(v any) []string {
+	list, ok := v.([]any)
+	if !ok {
+		list = []any{v}
+	}
+	var out []string
+	for _, v := range list {
+		switch v := v.(type) {
+		case nil:
+		case string:
+			if v == "" {
+				v = `""`
+			}
+			out = append(out, v)
+		default:
+			if b, err := json.Marshal(v); err == nil {
+				out = append(out, string(b))
+			}
+		}
+	}
+	return out
 }
 
 // paramRequest is the request of c from its arguments and the parameter
@@ -321,7 +451,7 @@ func paramRequest(cmd *cobra.Command, c *catalog.Command, values []*paramValue, 
 }
 
 // apiHelp is the usage line and long help of an API command.
-func apiHelp(c *catalog.Command) (use, long string) {
+func apiHelp(c *catalog.Command, siteFlags ...string) (use, long string) {
 	words := []string{c.Path[len(c.Path)-1]}
 	for _, a := range c.Args {
 		words = append(words, "<"+a.Name+">")
@@ -356,7 +486,7 @@ func apiHelp(c *catalog.Command) (use, long string) {
 	// Only the catalog's commands, which come from the API spec and so have
 	// an operation id, are in meshy schema.
 	if c.OperationID != "" {
-		long += "\n\nFull parameter descriptions and schemas: meshy schema " + strings.Join(c.Path, " ")
+		long += "\n\nFlag values and defaults below are from the API schema and may depend on mode or other flags; full parameter descriptions and schemas: " + schemaCommand(c.Path, siteFlags)
 	}
 	return strings.Join(words, " "), long
 }
@@ -389,6 +519,10 @@ func newParamValue(schema map[string]any) *paramValue {
 
 func (v *paramValue) String() string { return "" }
 func (v *paramValue) Type() string   { return v.kind }
+
+// IsBoolFlag makes a boolean's flag work without a value, and help show
+// that it takes [=true|false].
+func (v *paramValue) IsBoolFlag() bool { return v.kind == "bool" }
 
 func (v *paramValue) Set(s string) error {
 	if v.kind == "list" {
@@ -505,12 +639,11 @@ func clipText(s string, n int) string {
 
 // firstSentence is a description's first sentence, for flag help, without
 // backquotes: pflag would take the first backquoted word for the value's
-// name.
+// name. It ends with its paragraph; a line break inside one is a space.
 func firstSentence(s string) string {
 	s = strings.TrimSpace(strings.ReplaceAll(s, "`", ""))
-	if i := strings.Index(s, "\n"); i >= 0 {
-		s = s[:i]
-	}
+	s, _, _ = strings.Cut(s, "\n\n")
+	s = strings.Join(strings.Fields(s), " ")
 	if i := strings.Index(s, ". "); i >= 0 {
 		s = s[:i+1]
 	}

@@ -53,15 +53,14 @@ each reference the same way: `meshy skills read meshy-cli/references/setup.md`.
 ## Read every result as JSON
 
 Add `--format json` to every command. stdout then carries exactly one `meshy.cli/v2` envelope:
-`ok`, `result`, `error`, `warnings`. Progress and messages go to stderr. `ok: true` and exit 0
-mean the command did what it was asked (a save from a task that has not succeeded is the
-exception: see *Wait for tasks*); otherwise `error.code` names the class of failure,
-`error.recovery` says what to do next (with a `command` to run when there is one; a sign-in,
-`action: "login"`, only as [Auth](references/auth.md) says: section 1 for a stored login, section 2
-for an `auth login` whose code expired or was denied), and `result`
-still carries what must not be lost, such as the id of a task already created. Keep task ids,
-operation ids and saved paths from every envelope. [Output](references/output.md) has the
-fields and the exit codes.
+`ok`, `result`, `error`, `warnings`. Progress and messages go to stderr. `ok: true` and exit 0 mean
+the command did what it was asked (a save from a task that has not succeeded is the exception: see
+*Wait for tasks*); otherwise `error.code` names the class of failure, `error.recovery` says what to
+do next (with a `command` to run when there is one; a sign-in, `action: "login"`, only as
+[Auth](references/auth.md) says: section 1 for a stored login, section 2 for an `auth login` whose
+code expired or was denied), and `result` still carries what must not be lost, such as the id of a
+task already created. Keep task ids, operation ids and saved paths from every envelope.
+[Output](references/output.md) has the fields and the exit codes.
 
 ## Look commands up instead of guessing
 
@@ -74,8 +73,10 @@ meshy tasks wait --help
 - `meshy schema` lists the API commands this run has, and whether each may charge (`billing`).
   `meshy schema COMMAND` gives one command's flags, their JSON Schemas, the request and the
   response. Read it before using a flag you have not used in this session.
-- `meshy COMMAND --help` documents every command, the hand-written ones too: `make`,
-  `download`, `tasks wait`, `auth login`, `inspect`, `mesh`, `slicer`, `view`, `creative-lab`.
+- `meshy COMMAND --help` documents every command, the hand-written ones too: `make`, `download`,
+  `tasks wait`, `auth login`, `inspect`, `mesh`, `slicer`, `view`, `creative-lab`. An API flag's
+  line ends with its allowed values (the first 8 of a list longer than 15) and its default; limits,
+  a default that depends on another flag, and flags that exclude each other are in `schema`.
 - The API commands are built from the API reference Meshy publishes, so they gain flags and
   commands without a CLI upgrade; `meshy catalog status --format json` names the reference this
   run used. A flag refused as unknown (exit 2, `usage`) is not tried again as it is: look it up.
@@ -89,11 +90,10 @@ meshy make "a red sports car" --dry-run --format json
 meshy balance get --format json
 ```
 
-- What spends: `make`, every API command whose `billing` is `may-charge` in `meshy schema`
-  (the `… create` commands), the Creative Lab `create` commands, which `schema` does not list
-  (their `--help` says `Billing: may spend credits`), and a request other than `GET` through
-  `meshy api` can. Reads,
-  lists, waits, downloads, `--dry-run`, `schema` and the local helpers are free.
+- What spends: `make`, every API command whose `billing` is `may-charge` in `meshy schema` (the
+  `… create` commands), the Creative Lab `create` commands, which `schema` does not list (their
+  `--help` says `Billing: may spend credits`), and a request other than `GET` through `meshy api`
+  can. Reads, lists, waits, downloads, `--dry-run`, `schema` and the local helpers are free.
 - `--dry-run` prints the request and sends nothing. `make --dry-run` also returns
   `estimated_credits`, and `make --max-credits N` refuses to start above N. Other prices are in
   the published list, <https://docs.meshy.ai/en/api/pricing>; quote it as an estimate.

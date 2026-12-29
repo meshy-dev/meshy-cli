@@ -214,7 +214,7 @@ func executeCatalog(ctx context.Context, o Options, rc *runCatalog, retried bool
 		// either.
 		rc = loadRunCatalogFor(o, f, true)
 	}
-	inv, found, err := start(ctx, o, rc, retried, append(builtins(), apiCommands(rc.catalog())...))
+	inv, found, err := start(ctx, o, rc, retried, append(builtins(), apiCommands(rc.catalog(), lookupSiteFlags(rc)...)...))
 	if !retried && inv.unknownMet(found, err) {
 		level := slog.LevelWarn
 		if inv.Globals.Debug || debugAsked(o.Args) {
@@ -231,7 +231,7 @@ func executeCatalog(ctx context.Context, o Options, rc *runCatalog, retried bool
 		}
 		if inv.unknownHelp {
 			// Nothing new: show the help the first run held back.
-			inv, found, err = start(ctx, o, rc, true, append(builtins(), apiCommands(rc.catalog())...))
+			inv, found, err = start(ctx, o, rc, true, append(builtins(), apiCommands(rc.catalog(), lookupSiteFlags(rc)...)...))
 		}
 	}
 	return inv.finish(found, err)

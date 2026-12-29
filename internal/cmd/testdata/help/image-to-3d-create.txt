@@ -1,0 +1,35 @@
+      --add-low-poly[=true|false]              Also make a low-poly model of the result, returned in output.low_poly. (default false)
+      --ai-model string                        Pick the model from what the user is making. (one of: latest, meshy-standard-latest, meshy-7.5, meshy-7.1, meshy-6, meshy-6-lite, meshy-t2.5, meshy-t2, meshy-t3-preview, meshy-smart-topology-latest; default latest)
+      --auto-polycount[=true|false]            Let Meshy choose the face count from the input image, within the model's range. (default false)
+      --auto-size[=true|false]                 Estimate the object's real-world height and scale the model to it. (default false)
+      --decimation-mode int                    Adaptive face count, from 1 (ultra) to 4 (low). (one of: 1, 2, 3, 4)
+      --dry-run[=true|false]                   print the request that would be sent, and send nothing
+      --enable-pbr[=true|false]                Also generate metallic, roughness, and normal maps. (default false)
+      --geometry-resolution string             Geometry detail. (one of: standard, 2k, 4k; default standard)
+  -h, --help[=true|false]                      help for create
+      --image-enhancement[=true|false]         Clean up the input image first. (default true)
+      --image-url string                       The image to turn into a model, as a public http(s) URL or a data URI (data:image/png;base64,...). A local file path works too.
+      --input-task-id string                   A SUCCEEDED Text to Image or Image to Image task of yours, created with the API, that produced exactly one image.
+      --low-poly-detail string                 How many faces the low-poly model keeps: high more, low fewer. (one of: high, low; default low)
+      --low-poly-target-formats list           File formats of the low-poly model. (any of: glb, fbx, usdz; default glb)
+      --metadata string                        Your own key-value pairs to store with the task, as comma-separated key=value pairs in the W3C Baggage format, for example user=alex@example.com,team=fab.
+      --moderation[=true|false]                Screen the input image, texture_image_url, and texture_prompt for harmful content before generating. (default false)
+      --multi-view-thumbnails[=true|false]     Also render front, right, back, and left previews, as output.thumbnail_urls. (default false)
+      --operation-id string                    local journal id of this create (letters, digits, '.', '_', '-'): running it again with the same id and request returns the recorded outcome instead of creating again
+      --origin-at string                       Where the origin goes when auto_size is true. (one of: bottom, center; default bottom)
+  -o, --output string                          with --wait: save the task's files once it SUCCEEDED: in this directory, with a meta.json sidecar, or, for a path ending in an extension (car.glb), the one file of that format; run one download at a time into a directory, and leave it and --workspace in place while it runs; when the API sent no link to the task's files, a login asks it for the model's (the GLB, or the format the path names), and saving fails, with nothing saved, when that is refused or the credential is an API key, unless the path names a file the API did link, such as a .png for the preview
+      --pose-mode string                       Generate a character in a pose. (one of: a-pose, t-pose)
+      --remove-lighting[=true|false]           Remove highlights and shadows from the base color texture. (default true)
+      --save-pre-remeshed-model[=true|false]   Also keep the GLB from before the remesh, as output.model_urls.pre_remeshed_glb. (default false)
+      --should-remesh[=true|false]             Whether to remesh the model after generation.
+      --should-texture[=true|false]            Whether to generate textures. (default true)
+      --target-formats list                    The files to produce. (any of: glb, obj, fbx, stl, usdz, 3mf; default glb)
+      --target-polycount int                   For a game asset at a set face count, use a Smart Topology model (meshy-smart-topology-latest, or meshy-t2.5 for a character to rig) instead of a remesh of a standard model.
+      --texture-image-url string               An image that guides the texture, as a public http(s) URL or a data URI, in the same formats and sizes as image_url. A local file path works too.
+      --texture-model string                   The model that textures the 3D model, in the same task. (one of: meshy-7, meshy-n1, meshy-6-lite)
+      --texture-prompt string                  Text that guides the texture, up to 800 characters.
+      --texture-resolution string              Base color texture size. (one of: 2k, 4k, 8k; default 2k)
+      --thumbnail-resolution int               The width and height, in pixels, of the task's preview images: 512 or 1024. (one of: 512, 1024; default 512)
+      --timeout float                          with --wait: seconds to wait (0 = a single query); the task keeps running after it, and the API advises allowing up to 60 min (default 600)
+      --topology string                        Mesh topology of the remeshed model, or of the meshy-t3-preview mesh. (one of: triangle, quad)
+      --wait[=true|false]                      after the create, wait for the task to reach a final status (as tasks wait does)

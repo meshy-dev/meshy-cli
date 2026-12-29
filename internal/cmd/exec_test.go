@@ -26,7 +26,7 @@ import (
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
-var update = flag.Bool("update", false, "rewrite the golden envelopes under testdata/exec")
+var update = flag.Bool("update", false, "rewrite the golden files under testdata")
 
 // api is a mock v2 API for CLI runs.
 type api struct {
@@ -112,21 +112,30 @@ func golden(t *testing.T, name string, r run, env map[string]string, srv string)
 		got = strings.ReplaceAll(got, jsonString(dir), "$CONFIG")
 		got = strings.ReplaceAll(got, dir, "$CONFIG")
 	}
-	path := filepath.Join("testdata", "exec", name+".json")
+	if d := goldenDiff(t, filepath.Join("testdata", "exec", name+".json"), got); d != "" {
+		t.Errorf("exit %d: %s\nstderr:\n%s", r.code, d, r.stderr)
+	}
+}
+
+// goldenDiff says how got differs from the golden file at path, "" when it
+// does not; with -update it writes the file instead.
+func goldenDiff(t *testing.T, path, got string) string {
+	t.Helper()
 	if *update {
 		os.MkdirAll(filepath.Dir(path), 0o755)
 		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		return
+		return ""
 	}
 	want, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("%v (run go test ./internal/cmd -run %s -update)", err, t.Name())
 	}
 	if got != strings.ReplaceAll(string(want), "\r\n", "\n") {
-		t.Errorf("%s differs (exit %d):\n--- got\n%s--- want\n%s\nstderr:\n%s", path, r.code, got, want, r.stderr)
+		return fmt.Sprintf("%s differs:\n--- got\n%s--- want\n%s", path, got, want)
 	}
+	return ""
 }
 
 // jsonString is how a path appears inside a JSON string (Windows
