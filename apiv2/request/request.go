@@ -4,11 +4,12 @@
 //
 // The checks are the ones a client can make without the server: a
 // required parameter is there and not empty, each value has the JSON type
-// its schema asks for (nested objects and arrays included), and at most
-// one parameter of each exclusive group is sent. A value outside an enum is
-// not refused, only reported: the server decides, so a value it learned
-// after the spec was read still works. Every other keyword (minimum,
-// maxLength, format, …) is left to the server.
+// its schema asks for (nested objects and arrays included), at most one
+// parameter of each exclusive group is sent, and at least one of each
+// one-of group is. A value outside an enum is not refused, only reported:
+// the server decides, so a value it learned after the spec was read still
+// works. Every other keyword (minimum, maxLength, format, …) is left to the
+// server.
 package request
 
 import (
@@ -74,13 +75,16 @@ const (
 	WrongType Kind = "wrong_type"
 	// Exclusive: more than one parameter of an exclusive group is sent.
 	Exclusive Kind = "exclusive"
+	// OneOf: no parameter of a one-of group is sent.
+	OneOf Kind = "one_of"
 )
 
 // Problem is one reason a call is refused before it is sent.
 type Problem struct {
 	Kind Kind
 	// Params are the parameters it is about: one, or for Exclusive each
-	// one of the group that was sent, in the group's order.
+	// one of the group that was sent and for OneOf the whole group, in the
+	// group's order.
 	Params []spec.Param
 	// Message says what is wrong in words, without naming the parameter
 	// (WrongType's names the place inside the value, as "items[0]: ").
@@ -95,12 +99,14 @@ type Warning struct {
 }
 
 // Check checks v against params (an operation's, as spec.Operation.Params
-// lists them) and the exclusive groups, each a list of wire names of query,
-// header or body parameters of which a call may send at most one. The
-// problems come in the order of params, each parameter's in the order
-// found, then the groups'. A call with no problem may still have
-// warnings.
-func Check(params []spec.Param, exclusive [][]string, v Values) ([]Problem, []Warning) {
+// lists them) and two kinds of group, each a list of wire names of query,
+// header or body parameters: a call may send at most one of an exclusive
+// group and must send at least one of a one-of group. Exactly one is a group
+// given as both. A one-of group that names a parameter not in params is not
+// checked. The problems come in the order of params, each parameter's in the
+// order found, then the exclusive groups', then the one-of groups'. A call
+// with no problem may still have warnings.
+func Check(params []spec.Param, exclusive, oneOf [][]string, v Values) ([]Problem, []Warning) {
 	var problems []Problem
 	var warnings []Warning
 	for _, p := range params {
@@ -129,25 +135,40 @@ func Check(params []spec.Param, exclusive [][]string, v Values) ([]Problem, []Wa
 		}
 	}
 	for _, group := range exclusive {
-		var sent []spec.Param
-		for _, name := range group {
-			i := slices.IndexFunc(params, func(p spec.Param) bool { return p.In != spec.InPath && p.Name == name })
-			if i < 0 {
-				continue
-			}
-			if x, ok := lookup(v, params[i]); ok && isSent(x) {
-				sent = append(sent, params[i])
-			}
+		if _, sent := groupParams(params, group, v, isSent); len(sent) > 1 {
+			problems = append(problems, Problem{Kind: Exclusive, Params: sent, Message: "send at most one of " + joinNames(sent)})
 		}
-		if len(sent) > 1 {
-			names := make([]string, len(sent))
-			for i, p := range sent {
-				names[i] = p.Name
-			}
-			problems = append(problems, Problem{Kind: Exclusive, Params: sent, Message: "send at most one of " + strings.Join(names, ", ")})
+	}
+	for _, group := range oneOf {
+		if known, sent := groupParams(params, group, v, isInput); len(sent) == 0 && len(known) == len(group) {
+			problems = append(problems, Problem{Kind: OneOf, Params: known, Message: "send one of " + joinNames(known)})
 		}
 	}
 	return problems, warnings
+}
+
+// groupParams are the parameters a group names that are in params, and those
+// of them whose value in v counts as sent.
+func groupParams(params []spec.Param, group []string, v Values, counts func(any) bool) (known, sent []spec.Param) {
+	for _, name := range group {
+		i := slices.IndexFunc(params, func(p spec.Param) bool { return p.In != spec.InPath && p.Name == name })
+		if i < 0 {
+			continue
+		}
+		known = append(known, params[i])
+		if x, ok := lookup(v, params[i]); ok && counts(x) {
+			sent = append(sent, params[i])
+		}
+	}
+	return known, sent
+}
+
+func joinNames(ps []spec.Param) string {
+	names := make([]string, len(ps))
+	for i, p := range ps {
+		names[i] = p.Name
+	}
+	return strings.Join(names, ", ")
 }
 
 // isSent says whether a value counts as sent for an exclusive group: null and
@@ -159,6 +180,17 @@ func isSent(v any) bool {
 		return strings.TrimSpace(s) != ""
 	}
 	return v != nil
+}
+
+// isInput says whether a value counts as sent for a one-of group: as isSent,
+// but an empty list does not either, since it gives the API nothing to work
+// on. Beside another field of an exclusive group it does count: the API
+// refuses some lists for being empty.
+func isInput(v any) bool {
+	if list, ok := v.([]any); ok {
+		return len(list) > 0
+	}
+	return isSent(v)
 }
 
 // lookup is the value of a query, header or body parameter; a dotted body

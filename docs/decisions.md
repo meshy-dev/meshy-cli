@@ -184,7 +184,7 @@ D-097 and D-098 are the entries below.
 ## D-018 Engineering limits
 
 *Partly superseded by D-106: the Go CLI takes an SSE event up to 16 MiB. The Go
-CLI also reads a local media file of up to 200 MiB to send inline.*
+CLI also takes a local media file of up to the API's limit for it (D-121).*
 
 - Media 50 MiB, task JSON 16 MiB, SSE event 1 MiB, download/OBJ 2 GiB, 5 redirects,
   preflight 10 s, download 300 s, lock wait 10 s. Enforced while reading, never by
@@ -1791,6 +1791,9 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 
 ## D-096 Relief: one v1 resource, a depth map asset, and the API's rules checked before the request
 
+*Partly superseded by D-121: a local photo over 20 MB is refused before it is
+sent.*
+
 - `relief` is a task resource on `/openapi/v1/relief` with the full verb set
   and task type `relief`. Its `image_url` takes the photo formats the API
   accepts (JPG/JPEG, PNG, WebP), the same list as the Creative Lab photos
@@ -2974,3 +2977,72 @@ a refused image `validation` (exit 4), with a hint.*
   holds each flag to one line with its values and default, and those to 400
   characters. The description before them has no limit: its length is the
   API reference's.
+
+## D-121 A create without its input, or with a file over the API's limit, is refused before it is sent
+
+- The API reference marks a field required only when every request needs it.
+  Where a create takes one of several inputs, the rule is in the
+  descriptions alone, so `image-to-3d create --dry-run` with no input
+  passed, and a run was refused by the API. The overlay already listed
+  groups of which a request may send at most one (`exclusive`); it now also
+  lists groups of which a request must send at least one (`one_of`). A group
+  in both takes exactly one. A request with none of a group is a usage error
+  (exit 2) that names the flags, and `meshy schema` shows both lists.
+- The groups, each from what the reference says of the request or of its
+  fields:
+
+  | Command | A request sends |
+  |---|---|
+  | `image-to-3d create` | `image_url` or `input_task_id`; with both, the API uses the task |
+  | `multi-image-to-3d create` | `image_urls` or `input_task_id`; with both, the API uses the task |
+  | `image-to-image create` | `reference_image_urls` or `input_task_id`; with both, the API uses the task |
+  | `text-to-3d create` | `prompt` (one call, or a preview) or `preview_task_id` (a refine) |
+  | `convert`, `model-edit`, `print analyze`, `print multi-color`, `print repair`, `remesh`, `resize`, `retexture`, `rigging` and `uv-unwrap create` | exactly one of `input_task_id` and `model_url` |
+  | `resize create` | also at least one of `resize_height`, `resize_longest_side`, `auto_size` and `origin_at`, and not both `resize_height` and `resize_longest_side` |
+  | `retexture create` | also exactly one of `texture_prompt`, `texture_image_url` and `multiview_image_urls` |
+  | `animations create` | exactly one of `action_id`, `action_ids` and `motion_task_id` |
+
+- A group is listed only when the API refuses a request with none of it
+  whatever else the request holds. A field needed only with some value of
+  another is left to the API: `texture_model` unless `should_texture` is
+  false, the prompt of a split by parts or by color, which of `prompt` and
+  `preview_task_id` a `mode` needs. So is a value that asks for nothing
+  (`auto_size: false` as the only size), and `auto_size` beside
+  `resize_height` or `resize_longest_side`: the API refuses that pair when
+  `auto_size` is true and takes it when it is false.
+- Null and a blank string count as not sent in both kinds of group; zero and
+  false count as sent (action 0 is an animation). An empty list is no input,
+  so it does not satisfy a `one_of` group. In an `exclusive` group it counts
+  as sent, as before: the API refuses an empty `multiview_image_urls`, so
+  `retexture create` with a prompt and `[]` stays a usage error.
+- A fetched reference (D-103) may give a create a new input this release
+  does not know, and a request with only that input must not be refused.
+  When a fetched operation has a body field the built-in command lacks, its
+  `one_of` groups are dropped, with a note in `meshy catalog status`, and
+  the API decides. `exclusive` groups stay: a new field does not make two
+  of the old ones acceptable.
+- A local file was refused over 200 MiB, whatever it held, so a 150 MiB
+  model was read, encoded and sent only for the API to refuse it. The limit
+  is now the API's for the kind of file: 20 MB for an image (a Creative Lab
+  photo too), 100 MB for a model, 200 MB for a video. The error names it and
+  what to do: a public URL for a model, which the API takes up to 400 MB that
+  way; a smaller file for an image or a video, whose limit is the same by
+  URL. The reference gives the image and video limits in bytes (20,000,000
+  and 200,000,000), and does not say which 100 MB a model's is: the CLI takes
+  the larger reading, 100 MiB, and leaves the difference to the API rather
+  than refuse a file it takes. The size of a `data:` URI given as such, and
+  of a URL's file, is the API's to check, as before.
+- These limits are in the code, not read from the descriptions, which are
+  prose. A test compares them with the description of every media flag, so a
+  spec refresh that moves one fails until the code follows. A CLI older than
+  such a change refuses a file the API came to take; its URL still works.
+- `--dry-run` has `result.note`: the request was checked on this machine
+  only, and the API may still refuse it. The note of `make --dry-run` ends
+  with the same sentence.
+- What changes for a script: a create that the API answered with a 400
+  (`validation`, exit 4) for a missing input or an oversized local file, and
+  a dry run of one, which exited 0, now exit 2 (`usage`) with nothing sent.
+- Reviewer check: a create whose reference says "send one of" has its group
+  in `overlay/cli.yaml` and in `TestEmbeddedOneOfGroups`, which sends each
+  member of a group alone and none of it; the limits are held by
+  `TestInlineMediaHoldsTheAPILimits` and `TestInlineLimitsAreTheReferences`.

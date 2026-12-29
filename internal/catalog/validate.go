@@ -29,13 +29,13 @@ type Problem struct {
 
 // Validate checks req against the command before anything is sent, with
 // apiv2/request's checks. It refuses a request with a missing or empty
-// required parameter, a value of the wrong JSON type, or two parameters of
-// an exclusive group; the error is an *output.Error with code usage whose
-// details list every problem, named by flag or argument. A value outside
-// the known values of an enum is not refused: it comes back as a warning
-// and is sent as is.
+// required parameter, a value of the wrong JSON type, two parameters of an
+// exclusive group, or none of a one-of group; the error is an *output.Error
+// with code usage whose details list every problem, named by flag or
+// argument. A value outside the known values of an enum is not refused: it
+// comes back as a warning and is sent as is.
 func (c *Command) Validate(req Request) ([]output.Warning, error) {
-	found, unknown := request.Check(c.SpecParams(), c.Exclusive, req)
+	found, unknown := request.Check(c.SpecParams(), c.Exclusive, c.OneOf, req)
 	labels := map[string]string{}
 	for _, a := range c.Args {
 		labels[a.In+" "+a.Field] = "<" + a.Name + ">"
@@ -49,15 +49,16 @@ func (c *Command) Validate(req Request) ([]output.Warning, error) {
 
 	var problems []Problem
 	for _, f := range found {
-		if f.Kind == request.Exclusive {
-			sent := make([]string, len(f.Params))
+		if f.Kind == request.Exclusive || f.Kind == request.OneOf {
+			names := make([]string, len(f.Params))
 			for i, p := range f.Params {
-				sent[i] = label(p)
+				names[i] = label(p)
 			}
-			problems = append(problems, Problem{
-				Param:   strings.Join(sent, ", "),
-				Message: "send at most one of " + strings.Join(sent, ", "),
-			})
+			flags, count := strings.Join(names, ", "), "at most one of "
+			if f.Kind == request.OneOf {
+				count = "one of "
+			}
+			problems = append(problems, Problem{Param: flags, Message: "send " + count + flags})
 			continue
 		}
 		problems = append(problems, Problem{Param: label(f.Params[0]), Message: f.Message})

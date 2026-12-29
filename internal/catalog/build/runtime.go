@@ -357,18 +357,17 @@ func runtimeOverlay(o *overlay, cmds []catalog.Command, baseByID map[string]*cat
 			continue
 		}
 		op := o.Operations[id]
-		for _, group := range op.Exclusive {
-			var missing []string
-			for _, field := range group {
-				if c.Param(field) == nil {
-					missing = append(missing, field)
-				}
+		for _, p := range applyGroups(c, id, "exclusive", op.Exclusive, &c.Exclusive) {
+			drop(id, c.Name(), "%s", p)
+		}
+		// A body field this release does not know may be another way to give
+		// the input, so the API decides whether one is missing.
+		if added := addedBodyFields(c, baseByID[id]); len(added) == 0 {
+			for _, p := range applyGroups(c, id, "one_of", op.OneOf, &c.OneOf) {
+				drop(id, c.Name(), "%s", p)
 			}
-			if len(missing) > 0 || len(group) < 2 {
-				drop(id, c.Name(), "the exclusive group %v is not applied: %s has no %s", group, c.Name(), strings.Join(missing, ", "))
-				continue
-			}
-			c.Exclusive = append(c.Exclusive, slices.Clone(group))
+		} else if len(op.OneOf) > 0 {
+			drop(id, c.Name(), "%s has body fields this release does not know (%s), so whether one of %v is sent is left to the API", c.Name(), strings.Join(added, ", "), op.OneOf)
 		}
 		for _, p := range applyBilling(c, op.Billing) {
 			drop(id, c.Name(), "%s", p)
@@ -410,4 +409,16 @@ func runtimeResponseScopes(doc *spec.Document, o *overlay, operationScopes []str
 	}
 	slices.Sort(out)
 	return out
+}
+
+// addedBodyFields are the body fields of c that the built-in command does not
+// have, all of them when there is none.
+func addedBodyFields(c, builtin *catalog.Command) []string {
+	var added []string
+	for _, p := range c.Params {
+		if p.In == catalog.InBody && (builtin == nil || builtin.Param(p.Field) == nil) {
+			added = append(added, p.Field)
+		}
+	}
+	return added
 }

@@ -229,8 +229,18 @@ first 8 and how many more there are), and `meshy schema <command>` gives each
 one's full description and JSON Schema: every value, the range of a number,
 and a default that depends on another flag. Values the CLI does not
 know yet are still sent: the API decides. A create sends only the flags you
-give, so the API's defaults apply to the rest; `--dry-run` prints the request
-and sends nothing.
+give, so the API's defaults apply to the rest.
+
+Some creates take one of several inputs: an image or the task that made one, a
+model or the task that made one. `meshy schema <command>` lists such flags in
+`one_of` (a request needs at least one of each group) and `exclusive` (at most
+one). A create that breaks either rule is a usage error (exit 2) before
+anything is sent.
+
+`--dry-run` prints the request and sends nothing. The request is checked on
+your machine only (required flags, these groups, value types, local files), as
+`result.note` says: the API may still refuse it, for example over a value, an
+input it cannot read or your plan.
 
 ### Where the commands come from
 
@@ -367,10 +377,18 @@ Flags that take an image, a model or a video (`--image-url`, `--image-urls`,
 `data:` URI or a local file path. A local file is sent inline as a `data:`
 URI; `--dry-run` shows a placeholder naming the file. `meshy schema
 <command>` gives each flag's full description, with the formats and sizes the
-API takes; a local file over 200 MiB is refused before it is read, so give its
-URL instead. Sending a file inline takes about six times its size in memory,
-about 1.2 GB for a 200 MB video; on a machine with little memory, give a large
-file's URL too.
+API takes. A local file over the API's limit is a usage error (exit 2) before
+it is read:
+
+| File | Largest local file | Larger |
+|---|---|---|
+| model | 100 MB | give a public http(s) URL: the API takes a file of up to 400 MB that way |
+| image | 20 MB | make it smaller: the limit is the same for a URL |
+| video | 200 MB | make it shorter or smaller: the limit is the same for a URL |
+
+Sending a file inline takes about six times its size in memory, about 1.2 GB
+for a 200 MB video; on a machine with little memory, give a large file's URL
+too.
 
 ## Saving files
 

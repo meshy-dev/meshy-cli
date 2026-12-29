@@ -16,24 +16,180 @@ import (
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
-// MaxInlineBytes bounds a local file the CLI reads to send inline. It is
-// not an API limit: the API's own limits, in each media flag's description,
-// are all at or below it (the largest, a video for video-to-motion, is
-// 200,000,000 bytes), and the API enforces them. It only keeps the CLI from
-// reading a file far larger than any request the API takes.
-const MaxInlineBytes = 200 << 20
+// inlineLimit is the most the API takes of a file sent inline.
+type inlineLimit struct {
+	bytes int64
+	// text is the limit as the API reference writes it.
+	text string
+	// instead is what to do with a larger file.
+	instead string
+}
+
+// inlineLimits are the API's limits by what the file holds, counted on the
+// file itself, not on its longer base64 text. Every media flag of a kind has
+// the same one (TestInlineLimitsAreTheReferences). The reference gives an
+// image's and a video's in bytes too; it does not say whether a model's
+// 100 MB is 100,000,000 bytes or 100 MiB, so a file between the two is left
+// to the API. An image and a video have the same limit by URL.
+var inlineLimits = map[string]inlineLimit{
+	catalog.MediaImage: {20_000_000, "20 MB", "the limit is the same for a URL, so make the image smaller"},
+	catalog.MediaModel: {100 << 20, "100 MB", "give a public http(s) URL instead, which can be of a file of up to 400 MB"},
+	catalog.MediaVideo: {200_000_000, "200 MB", "the limit is the same for a URL, so make the video shorter or smaller"},
+}
 
 var urlScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+
+// mediaOverride identifies a media field of an operation that the v2 API
+// explicitly ignores when another field takes precedence.
+type mediaOverride struct {
+	operationID string
+	field       string
+}
+
+// shadowedMedia lists only the media fields with an explicit server-side
+// precedence contract where a non-blank overriding field causes the API to
+// ignore the media input:
+//   - createImageToImageTask: input_task_id overrides reference_image_urls
+//   - createImageTo3DTask: input_task_id overrides image_url
+//   - createMultiImageTo3DTask: input_task_id overrides image_urls
+//
+// Texture inputs (texture_image_url, texture_image_urls) are not shadowed by
+// input_task_id and remain active.
+var shadowedMedia = map[mediaOverride]string{
+	{"createImageToImageTask", "reference_image_urls"}: "input_task_id",
+	{"createImageTo3DTask", "image_url"}:               "input_task_id",
+	{"createMultiImageTo3DTask", "image_urls"}:         "input_task_id",
+}
+
+// shadowState reports whether field on c is explicitly overridden by a
+// non-blank higher-precedence string field in body.
+//   - shadowed is true when val is a non-empty string or a non-empty []any of
+//     strings: the field can be omitted without reading local files.
+//   - malformedList is true when the overriding field is present and val is a
+//     []any containing at least one non-string entry: the field must stay in
+//     body (without reading any local files) so request validation rejects it
+//     before sending.
+//
+// An explicit empty list ([]) returns (false, false) so minItems validation
+// still applies.
+func shadowState(c *catalog.Command, field string, body map[string]any, val any) (shadowed, malformedList bool) {
+	if c == nil || c.OperationID == "" {
+		return false, false
+	}
+	winner, ok := shadowedMedia[mediaOverride{c.OperationID, field}]
+	if !ok {
+		return false, false
+	}
+	s, ok := body[winner].(string)
+	if !ok || strings.TrimSpace(s) == "" {
+		return false, false
+	}
+	switch v := val.(type) {
+	case string:
+		return v != "", false
+	case []any:
+		if len(v) == 0 {
+			return false, false
+		}
+		for _, item := range v {
+			if _, ok := item.(string); !ok {
+				return false, true
+			}
+		}
+		return true, false
+	}
+	return false, false
+}
+
+// ShadowedMedia returns a copy of the validly typed media fields in body that
+// InlineMedia will omit because a higher-precedence field overrides them.
+func ShadowedMedia(c *catalog.Command, body map[string]any) map[string]any {
+	var out map[string]any
+	for _, m := range c.Media {
+		v, ok := body[m.Field]
+		if !ok {
+			continue
+		}
+		shadowed, _ := shadowState(c, m.Field, body, v)
+		if !shadowed {
+			continue
+		}
+		if out == nil {
+			out = map[string]any{}
+		}
+		if list, ok := v.([]any); ok {
+			cp := make([]any, len(list))
+			copy(cp, list)
+			out[m.Field] = cp
+		} else {
+			out[m.Field] = v
+		}
+	}
+	return out
+}
+
+// InlineMediaFields restores fields into body and inlines only those media
+// fields (enforcing size limits before reading any local file). Used lazily to
+// reproduce a pre-pruning legacy payload digest for --operation-id replay.
+func InlineMediaFields(c *catalog.Command, body, fields map[string]any, dryRun bool) error {
+	for _, m := range c.Media {
+		v, ok := fields[m.Field]
+		if !ok {
+			continue
+		}
+		label := m.Field
+		if p := c.Param(m.Field); p != nil {
+			label = "--" + p.Name
+		}
+		switch v := v.(type) {
+		case string:
+			s, err := inline(v, m.Kind, label, dryRun)
+			if err != nil {
+				return err
+			}
+			body[m.Field] = s
+		case []any:
+			cp := make([]any, len(v))
+			copy(cp, v)
+			for i, item := range cp {
+				s, ok := item.(string)
+				if !ok {
+					continue
+				}
+				s, err := inline(s, m.Kind, fmt.Sprintf("%s (item %d)", label, i+1), dryRun)
+				if err != nil {
+					return err
+				}
+				cp[i] = s
+			}
+			body[m.Field] = cp
+		}
+	}
+	return nil
+}
 
 // InlineMedia rewrites the media fields of a create's body: a value that is
 // a local file path becomes a data URI of the file. An http(s) URL or a
 // data: URI is sent as typed, and so is anything that is not a string; the
-// API checks formats and sizes. With dryRun the file is checked but not
-// read, and its data URI is shown as a placeholder naming the file.
+// API checks their formats and sizes. A file over the API's limit for its
+// kind is refused before it is read. When a higher-precedence field in body
+// explicitly overrides a media field per the v2 contract, that shadowed
+// field is omitted without reading or checking local files (malformed lists
+// containing non-string entries are left intact for request validation without
+// reading any local files). With dryRun the file is checked but not read, and
+// its data URI is shown as a placeholder naming the file.
 func InlineMedia(c *catalog.Command, body map[string]any, dryRun bool) error {
 	for _, m := range c.Media {
 		v, ok := body[m.Field]
 		if !ok {
+			continue
+		}
+		shadowed, malformedList := shadowState(c, m.Field, body, v)
+		if shadowed {
+			delete(body, m.Field)
+			continue
+		}
+		if malformedList {
 			continue
 		}
 		label := m.Field
@@ -75,6 +231,7 @@ func inline(value, kind, label string, dryRun bool) (string, error) {
 		return "", output.Errorf(output.CodeUsage, "%s: a %s: URL cannot be sent; give an http(s) URL, a data: URI or a local file path", label, scheme)
 	}
 
+	limit, limited := inlineLimits[kind]
 	fi, err := os.Stat(value)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -83,8 +240,9 @@ func inline(value, kind, label string, dryRun bool) (string, error) {
 		return "", pathError("read", value, err)
 	case !fi.Mode().IsRegular():
 		return "", output.Errorf(output.CodeUsage, "%s: %s is not a regular file", label, value)
-	case fi.Size() > MaxInlineBytes:
-		return "", output.Errorf(output.CodeUsage, "%s: %s is %d bytes, more than the CLI sends inline (%d); give a public http(s) URL to it instead", label, value, fi.Size(), MaxInlineBytes)
+	case limited && fi.Size() > limit.bytes:
+		return "", output.Errorf(output.CodeUsage, "%s: %s is %d bytes, over the API's limit of %s for an inline %s; %s",
+			label, value, fi.Size(), limit.text, kind, limit.instead)
 	}
 	content, err := readFile(value, dryRun)
 	if err != nil {

@@ -133,6 +133,13 @@
           "motion_task_id"
         ]
       ],
+      "one_of": [
+        [
+          "action_id",
+          "action_ids",
+          "motion_task_id"
+        ]
+      ],
       "billing": "may-charge",
       "hint": "Animates a character that rigging create rigged: pass that task's id as --rig-task-id. Pick library animations with meshy animations library list, or play a text-to-motion clip with --motion-task-id. Each animation in a task is charged.",
       "response": {
@@ -284,6 +291,12 @@
       ],
       "body_description": "Send `input_task_id` or `model_url`; sending both returns `400` (`parameters_conflict`). `target_formats` is required.",
       "exclusive": [
+        [
+          "input_task_id",
+          "model_url"
+        ]
+      ],
+      "one_of": [
         [
           "input_task_id",
           "model_url"
@@ -709,6 +722,12 @@
         }
       ],
       "body_description": "Image to 3D request. Send `image_url` or `input_task_id`. If you send both, `input_task_id` is used; if you send neither, the request returns `400`.",
+      "one_of": [
+        [
+          "image_url",
+          "input_task_id"
+        ]
+      ],
       "billing": "may-charge",
       "hint": "For one image of an object; for several views of the same object use multi-image-to-3d create. To build on a text-to-image or image-to-image result, pass its task id as --input-task-id instead of downloading the image.",
       "media": [
@@ -857,6 +876,12 @@
         }
       ],
       "body_description": "Image to Image request. Send `reference_image_urls` or `input_task_id`; sending neither returns `400` (`Either reference_image_urls or input_task_id must be provided`). If you send both, `input_task_id` is used and `reference_image_urls` is ignored.",
+      "one_of": [
+        [
+          "reference_image_urls",
+          "input_task_id"
+        ]
+      ],
       "billing": "may-charge",
       "hint": "Edits or combines reference images. To turn the result into a model, pass this task's id as --input-task-id to image-to-3d create.",
       "media": [
@@ -957,6 +982,12 @@
       ],
       "body_description": "Send `input_task_id` or `model_url`; sending both returns `400` (`parameters_conflict`), and neither returns `400` (`parameter_missing`).",
       "exclusive": [
+        [
+          "input_task_id",
+          "model_url"
+        ]
+      ],
+      "one_of": [
         [
           "input_task_id",
           "model_url"
@@ -1379,6 +1410,12 @@
         }
       ],
       "body_description": "Multi-Image to 3D request. Send `image_urls` or `input_task_id`. If you send both, `input_task_id` is used; if you send neither, the request returns `400`. Send at most one of `texture_prompt`, `texture_image_url`, and `texture_image_urls`.",
+      "one_of": [
+        [
+          "image_urls",
+          "input_task_id"
+        ]
+      ],
       "billing": "may-charge",
       "hint": "For several views of the same object; for a single image use image-to-3d create.",
       "media": [
@@ -1498,6 +1535,12 @@
         [
           "intended_print_height_mm",
           "intended_print_longest_side_mm"
+        ]
+      ],
+      "one_of": [
+        [
+          "input_task_id",
+          "model_url"
         ]
       ],
       "billing": "none",
@@ -1620,6 +1663,12 @@
       ],
       "body_description": "Multi-Color Print request. Send `input_task_id` or `model_url`. Sending both returns `400` (`parameters_conflict`). Sending neither returns `400` with code `parameter_missing`.",
       "exclusive": [
+        [
+          "input_task_id",
+          "model_url"
+        ]
+      ],
+      "one_of": [
         [
           "input_task_id",
           "model_url"
@@ -1750,6 +1799,12 @@
         [
           "intended_print_height_mm",
           "intended_print_longest_side_mm"
+        ]
+      ],
+      "one_of": [
+        [
+          "input_task_id",
+          "model_url"
         ]
       ],
       "billing": "may-charge",
@@ -2299,6 +2354,12 @@
           "model_url"
         ]
       ],
+      "one_of": [
+        [
+          "input_task_id",
+          "model_url"
+        ]
+      ],
       "billing": "may-charge",
       "hint": "Lowers the face count or changes the topology, for example before rigging create or uv-unwrap create; pass the result on with --input-task-id. For a real-world size, run resize create on the result.",
       "media": [
@@ -2408,6 +2469,22 @@
         [
           "input_task_id",
           "model_url"
+        ],
+        [
+          "resize_height",
+          "resize_longest_side"
+        ]
+      ],
+      "one_of": [
+        [
+          "input_task_id",
+          "model_url"
+        ],
+        [
+          "resize_height",
+          "resize_longest_side",
+          "auto_size",
+          "origin_at"
         ]
       ],
       "billing": "may-charge",
@@ -2622,6 +2699,17 @@
           "multiview_image_urls"
         ]
       ],
+      "one_of": [
+        [
+          "input_task_id",
+          "model_url"
+        ],
+        [
+          "texture_prompt",
+          "texture_image_url",
+          "multiview_image_urls"
+        ]
+      ],
       "billing": "may-charge",
       "hint": "Gives an existing model new textures: pass a Meshy task's id as --input-task-id, or the model itself as --model-url.",
       "media": [
@@ -2791,6 +2879,12 @@
       ],
       "body_description": "Send `input_task_id` or `model_url`; sending both returns `400` (`parameters_conflict`).",
       "exclusive": [
+        [
+          "input_task_id",
+          "model_url"
+        ]
+      ],
+      "one_of": [
         [
           "input_task_id",
           "model_url"
@@ -3416,6 +3510,12 @@
         }
       ],
       "body_description": "One body for three kinds of task. `mode` and `should_texture` pick one:\n\n- One call: omit `mode`. `prompt` is required. `should_texture` (default `true`) picks a\n  textured model, which needs `texture_model`, or the mesh only (`false`).\n- Preview: `mode: preview`. `prompt` is required.\n- Refine: `mode: refine`. `preview_task_id` is required.\n\nA textured one-call request without `texture_model` returns `400` (`parameter_missing`).\n`should_texture` and `texture_model` sent with `mode` are ignored. On a refine or one-call\ntask, sending both `texture_prompt` and `texture_image_url` returns `400`.\n\nEach field says which kinds of task use it. A field another kind doesn't use is\nignored, except where its description says it returns `400`. A one-call request\nwith a field Text to 3D doesn't define returns `400` (`parameter_unknown`). With\n`mode`, such a field is ignored.",
+      "one_of": [
+        [
+          "prompt",
+          "preview_task_id"
+        ]
+      ],
       "billing": "may-charge",
       "hint": "Leave out --mode for one call that returns a finished model; --mode makes a preview and a refine in two steps. Add --wait -o <dir> to get the files in the same run.",
       "media": [
@@ -3797,6 +3897,12 @@
       ],
       "body_description": "Send `input_task_id` or `model_url`; sending both returns `400` (`parameters_conflict`).",
       "exclusive": [
+        [
+          "input_task_id",
+          "model_url"
+        ]
+      ],
+      "one_of": [
         [
           "input_task_id",
           "model_url"

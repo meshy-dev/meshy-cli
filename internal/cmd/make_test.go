@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/meshy-dev/meshy-cli/internal/exec"
 )
 
 const (
@@ -273,7 +275,7 @@ func TestMakeDryRun(t *testing.T) {
 		!reflect.DeepEqual(field(env, "result.request.body"), decode(t, textBody)) {
 		t.Errorf("request %v", field(env, "result.request"))
 	}
-	if !strings.Contains(field(env, "result.note").(string), pricingDocs) {
+	if note := field(env, "result.note").(string); !strings.Contains(note, pricingDocs) || !strings.HasSuffix(note, exec.PlanNote) {
 		t.Errorf("note %v", field(env, "result.note"))
 	}
 

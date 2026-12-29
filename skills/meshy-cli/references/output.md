@@ -88,7 +88,8 @@ before reading them.
 - A list: `result.data` and `result.has_more`; ask for the next `--page-num` while `has_more` is
   `true`.
 - A dry run (`--dry-run`): `result.dry_run: true` and `result.request` (`method`, `url`,
-  `body`), the request that would have gone out. `make --dry-run` adds `estimated_credits`.
+  `body`), the request that would have gone out, checked by the CLI and not by the API.
+  `make --dry-run` adds `estimated_credits`.
 - `meshy auth status`: `authenticated`, `source`, `kind`, `account`, `profile`, `base_url`,
   `profiles`, `active_profile` ([auth.md](auth.md)).
 - `meshy auth whoami`: what the site says now of the credential in use: `sub` (the account id),

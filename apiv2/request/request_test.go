@@ -36,7 +36,10 @@ var params = []spec.Param{
 	{Name: "options.lod", In: spec.InBody, Schema: obj{"type": "boolean"}},
 }
 
-var exclusive = [][]string{{"image_url", "model_url"}}
+var (
+	exclusive = [][]string{{"image_url", "model_url"}}
+	oneOf     = [][]string{{"image_url", "model_url", "tags"}}
+)
 
 func values() Values {
 	return Values{
@@ -68,14 +71,14 @@ func TestCheckAccepts(t *testing.T) {
 	v.Body["image_url"] = "https://x"
 	v.Body["model_url"] = "  " // blank: not sent, for the exclusive group
 	v.Body["options"] = obj{"format": "glb", "faces": []any{json.Number("1"), 2, int64(3), 4.0}, "lod": true}
-	problems, warnings := Check(params, exclusive, v)
+	problems, warnings := Check(params, exclusive, nil, v)
 	if len(problems) != 0 || len(warnings) != 0 {
 		t.Fatalf("problems %q, warnings %+v", summary(problems), warnings)
 	}
 	// A number may be sent where a number is asked for in any Go type.
 	for _, n := range []any{json.Number("1.5"), 1.5, float32(1.5), 2, int8(2), uint64(2)} {
 		v.Body["ratio"] = n
-		if problems, _ := Check(params, nil, v); len(problems) != 0 {
+		if problems, _ := Check(params, nil, nil, v); len(problems) != 0 {
 			t.Errorf("ratio %T(%v): %q", n, n, summary(problems))
 		}
 	}
@@ -89,7 +92,7 @@ func TestCheckRefuses(t *testing.T) {
 		"ratio":     "wide",
 		"options":   obj{"faces": []any{json.Number("1.5")}, "lod": "yes"},
 	}}
-	problems, _ := Check(params, exclusive, v)
+	problems, _ := Check(params, exclusive, nil, v)
 	want := []string{
 		"missing id: missing",
 		`wrong_type page_size: want integer, got the string "10"`,
@@ -108,7 +111,7 @@ func TestCheckRefuses(t *testing.T) {
 	v = values()
 	delete(v.Body, "prompt")
 	v.Path["id"] = ""
-	problems, _ = Check(params, nil, v)
+	problems, _ = Check(params, nil, nil, v)
 	want = []string{"missing id: missing", "missing prompt: missing; it is required"}
 	if got := summary(problems); !slices.Equal(got, want) {
 		t.Fatalf("problems\n%q\nwant\n%q", got, want)
@@ -116,7 +119,7 @@ func TestCheckRefuses(t *testing.T) {
 	v = values()
 	v.Body["options"] = nil
 	v.Query["page_size"] = nil
-	problems, _ = Check(params, nil, v)
+	problems, _ = Check(params, nil, nil, v)
 	want = []string{"wrong_type page_size: must not be null", "wrong_type options: must not be null"}
 	if got := summary(problems); !slices.Equal(got, want) {
 		t.Fatalf("null: %q, want %q", got, want)
@@ -128,7 +131,7 @@ func TestCheckWarnsOnUnknownValues(t *testing.T) {
 	v := values()
 	v.Body["mode"] = "draft"
 	v.Body["options"] = obj{"format": "obj"}
-	problems, warnings := Check(params, nil, v)
+	problems, warnings := Check(params, nil, nil, v)
 	if len(problems) != 0 {
 		t.Fatalf("problems %q", summary(problems))
 	}
@@ -242,5 +245,54 @@ func TestCall(t *testing.T) {
 	v.Body["ratio"] = math.NaN()
 	if _, err := Call("POST", "/v2/things/{id}", params, v); err == nil {
 		t.Fatal("a body JSON cannot encode is an error")
+	}
+}
+
+// A one-of group needs one of its parameters, wherever it goes; a value the
+// API reads as not sent is not one, and any other value is.
+func TestCheckOneOf(t *testing.T) {
+	missing := []string{"one_of image_url,model_url,tags: send one of image_url, model_url, tags"}
+	cases := map[string]struct {
+		set  func(v Values)
+		want []string
+	}{
+		"none":            {func(v Values) {}, missing},
+		"null":            {func(v Values) { v.Body["image_url"] = nil }, append([]string{"wrong_type image_url: must not be null"}, missing...)},
+		"a blank string":  {func(v Values) { v.Body["image_url"] = " " }, missing},
+		"an empty list":   {func(v Values) { v.Query["tags"] = []any{} }, missing},
+		"one":             {func(v Values) { v.Body["model_url"] = "https://h.test/m.glb" }, nil},
+		"one in a query":  {func(v Values) { v.Query["tags"] = []any{"a"} }, nil},
+		"two, both taken": {func(v Values) { v.Body["model_url"], v.Query["tags"] = "https://h.test/m.glb", []any{"a"} }, nil},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			v := values()
+			c.set(v)
+			problems, _ := Check(params, nil, oneOf, v)
+			if got := summary(problems); !slices.Equal(got, c.want) {
+				t.Errorf("problems %q, want %q", got, c.want)
+			}
+		})
+	}
+
+	// Zero and false are values: action 0 is one.
+	number := []spec.Param{{Name: "action_id", In: spec.InBody, Schema: obj{"type": "integer"}}, {Name: "auto", In: spec.InBody, Schema: obj{"type": "boolean"}}}
+	for _, body := range []obj{{"action_id": 0}, {"auto": false}} {
+		if problems, _ := Check(number, nil, [][]string{{"action_id", "auto"}}, Values{Body: body}); len(problems) != 0 {
+			t.Errorf("%v: %q", body, summary(problems))
+		}
+	}
+	// A group that names a parameter the operation lacks cannot be judged.
+	if problems, _ := Check(params, nil, [][]string{{"image_url", "gone"}}, values()); len(problems) != 0 {
+		t.Errorf("a group with an unknown name: %q", summary(problems))
+	}
+	// An empty list is no input, but beside a value it is one too many of an
+	// exclusive group.
+	v := values()
+	v.Body["image_url"], v.Query["tags"] = "https://h.test/a.png", []any{}
+	both := [][]string{{"image_url", "tags"}}
+	problems, _ := Check(params, both, both, v)
+	if got, want := summary(problems), []string{"exclusive image_url,tags: send at most one of image_url, tags"}; !slices.Equal(got, want) {
+		t.Errorf("an empty list beside a value: %q, want %q", got, want)
 	}
 }

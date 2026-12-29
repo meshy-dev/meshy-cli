@@ -131,6 +131,11 @@ type Options struct {
 	// a create whose outcome is unknown points to; it is asked for once the
 	// credential is resolved. nil is meshy tasks list.
 	Reconcile func() string
+	// LegacyPayload, when set, lazily builds the pre-pruning Call that an
+	// older CLI version would have hashed into the operations journal when
+	// shadowed media fields were still included. Used only when an existing
+	// journal record for --operation-id differs solely in its payload digest.
+	LegacyPayload func() (Call, bool)
 }
 
 func (o Options) reconcile() string {
@@ -145,7 +150,11 @@ func (o Options) reconcile() string {
 type Plan struct {
 	DryRun  bool        `json:"dry_run"`
 	Request PlanRequest `json:"request"`
+	Note    string      `json:"note"`
 }
+
+// PlanNote says what a dry run did not check.
+const PlanNote = "Checked on this machine only: the API has not seen this request and may still refuse it."
 
 // PlanRequest is a request that was not sent.
 type PlanRequest struct {
@@ -263,7 +272,7 @@ func planOf(call Call, target string) Plan {
 	if call.Body != nil {
 		body = call.Body
 	}
-	return Plan{DryRun: true, Request: PlanRequest{Method: call.Method, URL: target, Headers: headers, Body: body}}
+	return Plan{DryRun: true, Request: PlanRequest{Method: call.Method, URL: target, Headers: headers, Body: body}, Note: PlanNote}
 }
 
 // isInterrupt reports whether err is the run's context ending (Ctrl-C or a

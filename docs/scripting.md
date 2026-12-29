@@ -117,6 +117,7 @@ one; `error.hint` says the same for a person.
 - **A create sends one request** and returns the task the API accepted
   (`result.task`, `result.submission.task_id`). `--wait` then waits for it, as
   `meshy tasks wait` does; `--dry-run` prints the request and sends nothing.
+  A dry run that exits 0 passed the CLI's own checks, not the API's.
 - **It is not sent again when its outcome is unknown.** Before it goes out,
   the create is recorded in a local journal (`<MESHY_CONFIG_DIR>/operations/`,
   or `<MESHY_STATE_DIR>/operations/` when set; `DSH_MESHY_STATE_DIR` is an

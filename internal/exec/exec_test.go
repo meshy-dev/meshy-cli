@@ -684,7 +684,7 @@ func TestDryRunSendsNothingAndNeedsNoKey(t *testing.T) {
 	}
 	p := res.(Plan)
 	if !p.DryRun || p.Request.Method != "POST" || p.Request.URL != f.srv.URL+"/openapi/v2/rigging" ||
-		p.Request.Headers["X-Meshy-Metadata"] != "user=a" || string(p.Request.Body) != `{"height_meters":1.8,"model_url":"https://example.com/a.glb"}` {
+		p.Request.Headers["X-Meshy-Metadata"] != "user=a" || string(p.Request.Body) != `{"height_meters":1.8,"model_url":"https://example.com/a.glb"}` || p.Note != PlanNote {
 		t.Errorf("plan %+v", p)
 	}
 	if recs := journal(t, x); len(recs) != 0 {

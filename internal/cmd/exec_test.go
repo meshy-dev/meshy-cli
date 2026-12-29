@@ -3,6 +3,9 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -22,7 +25,9 @@ import (
 
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/catalog/build"
+	"github.com/meshy-dev/meshy-cli/internal/credential"
 	"github.com/meshy-dev/meshy-cli/internal/exec"
+	"github.com/meshy-dev/meshy-cli/internal/operations"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
@@ -417,6 +422,12 @@ func TestFlagValueErrors(t *testing.T) {
 		"text after a JSON array":   {"convert", "create", "--model-url", "https://assets.test/m.glb", "--target-formats", `["glb"]]`},
 		"two exclusive fields":      {"rigging", "create", "--model-url", "https://assets.test/m.glb", "--input-task-id", "t"},
 		"both models to edit":       {"model-edit", "create", "--prompt", "taller", "--model-url", "https://assets.test/m.glb", "--input-task-id", "t"},
+		"no input":                  {"image-to-3d", "create", "--texture-model", "meshy-7", "--dry-run"},
+		"a blank input":             {"image-to-3d", "create", "--image-url", "", "--texture-model", "meshy-7", "--dry-run"},
+		"an empty list of images":   {"multi-image-to-3d", "create", "--image-urls", "[]", "--texture-model", "meshy-7", "--dry-run"},
+		"a prompt and no views":     {"retexture", "create", "--input-task-id", "t", "--texture-model", "meshy-7", "--texture-prompt", "a", "--multiview-image-urls", "[]", "--dry-run"},
+		"two sizes to resize to":    {"resize", "create", "--input-task-id", "t", "--resize-height", "1", "--resize-longest-side", "2", "--dry-run"},
+		"no size to resize to":      {"resize", "create", "--input-task-id", "t"},
 		"missing argument":          {"tasks", "get"},
 		"blank operation id":        {"remesh", "create", "--model-url", "https://assets.test/m.glb", "--operation-id", " "},
 		"operation id with a space": {"remesh", "create", "--model-url", "https://assets.test/m.glb", "--operation-id", "draft batch"},
@@ -431,6 +442,278 @@ func TestFlagValueErrors(t *testing.T) {
 				t.Errorf("exit %d: %s", r.code, r.stdout)
 			}
 		})
+	}
+}
+
+// Command-level regression for media precedence: when input_task_id overrides
+// an image input per the v2 contract, an oversized local image is skipped and
+// omitted on both --dry-run and real creates; when active (no input_task_id,
+// blank input_task_id, or non-shadowed texture_image_url), the 20 MB check
+// still refuses with exit 2.
+func TestCreateMediaPrecedenceShadowedAndActive(t *testing.T) {
+	over := filepath.Join(t.TempDir(), "over20mb.png")
+	if err := os.WriteFile(over, []byte("\x89PNG\r\n\x1a\n0000"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(over, 20_000_001); err != nil {
+		t.Fatal(err)
+	}
+
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, `{"id":"0193a1b2-0000-7000-8000-000000000099","result":"0193a1b2-0000-7000-8000-000000000099"}`)
+	})
+	env := map[string]string{
+		"MESHY_API_KEY":     "msy_test_key",
+		"MESHY_BASE_URL_V2": a.srv.URL + "/openapi/v2",
+		"MESHY_CATALOG":     "embedded",
+		"MESHY_CONFIG_DIR":  t.TempDir(),
+	}
+
+	// Shadowed: dry-run and real create both succeed and omit reference_image_urls.
+	for _, dry := range []bool{true, false} {
+		args := []string{
+			"image-to-image", "create",
+			"--ai-model", "nano-banana-2",
+			"--prompt", "make it look like clay",
+			"--input-task-id", "0193a1b2-0000-7000-8000-0000000000aa",
+			"--reference-image-urls", over,
+			"--format", "json",
+		}
+		if dry {
+			args = append(args, "--dry-run")
+		}
+		r := runEnv(t, env, args...)
+		if r.code != 0 {
+			t.Fatalf("dry=%v: exit %d\n%s\n%s", dry, r.code, r.stdout, r.stderr)
+		}
+		if dry {
+			if field(r.envelope(t), "result.request.body.reference_image_urls") != nil {
+				t.Errorf("dry-run kept shadowed reference_image_urls: %s", r.stdout)
+			}
+		} else if len(a.got) != 1 || strings.Contains(a.got[0], "reference_image_urls") || !strings.Contains(a.got[0], `"input_task_id":"0193a1b2-0000-7000-8000-0000000000aa"`) {
+			t.Errorf("POST requests = %v; want input_task_id without shadowed reference_image_urls", a.got)
+		}
+	}
+
+	// Active: without input_task_id, blank input_task_id, or non-shadowed texture_image_url -> exit 2.
+	for name, args := range map[string][]string{
+		"image-to-image active reference": {"image-to-image", "create", "--ai-model", "nano-banana-2", "--prompt", "clay", "--reference-image-urls", over, "--dry-run"},
+		"image-to-image blank task id":    {"image-to-image", "create", "--ai-model", "nano-banana-2", "--prompt", "clay", "--input-task-id", " ", "--reference-image-urls", over, "--dry-run"},
+		"image-to-3d active texture":      {"image-to-3d", "create", "--input-task-id", "0193a1b2-0000-7000-8000-0000000000aa", "--texture-image-url", over, "--dry-run"},
+		"multi-image malformed null list": {"multi-image-to-3d", "create", "--input-task-id", "0193a1b2-0000-7000-8000-0000000000aa", "--image-urls", "[null]", "--dry-run"},
+		"multi-image malformed mixed":     {"multi-image-to-3d", "create", "--input-task-id", "0193a1b2-0000-7000-8000-0000000000aa", "--image-urls", fmt.Sprintf("[%q,null]", over), "--dry-run"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runEnv(t, env, append(args, "--format", "json")...)
+			if r.code != 2 || field(r.envelope(t), "error.code") != "usage" {
+				t.Errorf("%s: exit %d, stdout %s; want exit 2 usage", name, r.code, r.stdout)
+			}
+		})
+	}
+}
+
+// Legacy --operation-id replay compatibility for shadowed media fields:
+// a journal entry recorded by an older CLI version (which hashed the unpruned
+// body containing both input_task_id and the shadowed image input) must still
+// replay without sending a second POST when invoked with the exact same flags,
+// while any change to effective parameters, credential, resource, or shadowed
+// value is still rejected as operation_conflict, and oversized shadowed local
+// files are never read.
+func TestShadowedMediaLegacyOperationReplay(t *testing.T) {
+	dir := t.TempDir()
+	small := filepath.Join(dir, "small.png")
+	smallBytes := []byte("\x89PNG\r\n\x1a\n0000")
+	if err := os.WriteFile(small, smallBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	over := filepath.Join(dir, "huge.png")
+	if err := os.WriteFile(over, smallBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(over, 20_000_001); err != nil {
+		t.Fatal(err)
+	}
+
+	var posts int
+	a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		posts++
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, `{"id":"0193a1b2-0000-7000-8000-000000000088","result":"0193a1b2-0000-7000-8000-000000000088"}`)
+	})
+	cfgDir := t.TempDir()
+	baseURL := a.srv.URL + "/openapi/v2"
+	env := map[string]string{
+		"MESHY_API_KEY":     "msy_test_key",
+		"MESHY_BASE_URL_V2": baseURL,
+		"MESHY_CATALOG":     "embedded",
+		"MESHY_CONFIG_DIR":  cfgDir,
+	}
+
+	cat, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgCmd := cat.Find([]string{"image-to-3d", "create"})
+	if imgCmd == nil {
+		t.Fatal("missing image-to-3d create")
+	}
+
+	legacyDigest := func(c *catalog.Command, body map[string]any) string {
+		call, err := exec.BuildCall(c, catalog.Request{
+			Path: map[string]string{}, Query: map[string]any{}, Header: map[string]any{}, Body: body,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(struct {
+			Method string              `json:"method"`
+			Path   string              `json:"path"`
+			Query  string              `json:"query"`
+			Header map[string][]string `json:"header"`
+			Body   json.RawMessage     `json:"body"`
+		}{call.Method, call.Path, call.Query.Encode(), map[string][]string{}, call.Body})
+		sum := sha256.Sum256(b)
+		return hex.EncodeToString(sum[:])
+	}
+
+	origin := credential.Origin(baseURL)
+	credFP, verified := (credential.Credential{Kind: credential.APIKey, Secret: "msy_test_key", Source: credential.SourceEnv}).Identity(origin)
+	if !verified {
+		t.Fatal("expected verified credential identity")
+	}
+	store := &operations.Store{Root: filepath.Join(cfgDir, "operations"), PID: os.Getpid(), CLIVersion: "1.2.0"}
+	seedLegacy := func(opID, taskID string, body map[string]any) {
+		t.Helper()
+		_, existing, err := store.Begin(opID, operations.Identity{
+			Resource:              imgCmd.Name(),
+			Endpoint:              imgCmd.HTTPPath,
+			APIOrigin:             origin,
+			CredentialFingerprint: credFP,
+			CredentialVerified:    true,
+			PayloadFingerprint:    legacyDigest(imgCmd, body),
+		})
+		if err != nil || existing {
+			t.Fatalf("seed Begin(%s): existing=%v err=%v", opID, existing, err)
+		}
+		if _, err := store.Update(opID, operations.Patch{State: operations.Accepted, TaskID: taskID, HTTPStatus: http.StatusAccepted}); err != nil {
+			t.Fatalf("seed Update(%s): %v", opID, err)
+		}
+	}
+
+	const inputTID = "0193a1b2-0000-7000-8000-0000000000aa"
+	const legacyTaskURL = "0193a1b2-0000-7000-8000-000000000077"
+	const legacyTaskFile = "0193a1b2-0000-7000-8000-000000000078"
+
+	// 1. Seed a legacy record with URL image_url, and one with inlined small local image_url.
+	seedLegacy("legacy-url", legacyTaskURL, map[string]any{
+		"input_task_id": inputTID,
+		"image_url":     "https://example.com/photo.png",
+	})
+	seedLegacy("legacy-file", legacyTaskFile, map[string]any{
+		"input_task_id": inputTID,
+		"image_url":     "data:image/png;base64," + base64.StdEncoding.EncodeToString(smallBytes),
+	})
+
+	// Exact same flags replay without sending any POST.
+	for name, tc := range map[string]struct {
+		args   []string
+		taskID string
+	}{
+		"legacy URL replay": {
+			[]string{"image-to-3d", "create", "--operation-id", "legacy-url", "--input-task-id", inputTID, "--image-url", "https://example.com/photo.png", "--format", "json"},
+			legacyTaskURL,
+		},
+		"legacy local file replay": {
+			[]string{"image-to-3d", "create", "--operation-id", "legacy-file", "--input-task-id", inputTID, "--image-url", small, "--format", "json"},
+			legacyTaskFile,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runEnv(t, env, tc.args...)
+			if r.code != 0 {
+				t.Fatalf("exit %d\n%s\n%s", r.code, r.stdout, r.stderr)
+			}
+			envJSON := r.envelope(t)
+			if field(envJSON, "result.submission.replayed") != true || field(envJSON, "result.submission.task_id") != tc.taskID {
+				t.Fatalf("expected replay of %s, got: %s", tc.taskID, r.stdout)
+			}
+			if posts != 0 {
+				t.Fatalf("expected 0 POSTs on replay, got %d", posts)
+			}
+		})
+	}
+
+	// Different effective parameter, different shadowed value, different credential,
+	// different resource, or oversized shadowed file against existing record -> MUST conflict with 0 POSTs.
+	for name, tc := range map[string]struct {
+		extraEnv map[string]string
+		args     []string
+		conflict string
+	}{
+		"different input_task_id": {
+			nil,
+			[]string{"image-to-3d", "create", "--operation-id", "legacy-url", "--input-task-id", "0193a1b2-0000-7000-8000-0000000000bb", "--image-url", "https://example.com/photo.png"},
+			"payload",
+		},
+		"extra effective flag enable-pbr": {
+			nil,
+			[]string{"image-to-3d", "create", "--operation-id", "legacy-url", "--input-task-id", inputTID, "--image-url", "https://example.com/photo.png", "--enable-pbr"},
+			"payload",
+		},
+		"different shadowed image URL": {
+			nil,
+			[]string{"image-to-3d", "create", "--operation-id", "legacy-url", "--input-task-id", inputTID, "--image-url", "https://example.com/other.png"},
+			"payload",
+		},
+		"different credential": {
+			map[string]string{"MESHY_API_KEY": "msy_other_key"},
+			[]string{"image-to-3d", "create", "--operation-id", "legacy-url", "--input-task-id", inputTID, "--image-url", "https://example.com/photo.png"},
+			"credential",
+		},
+		"different resource": {
+			nil,
+			[]string{"multi-image-to-3d", "create", "--operation-id", "legacy-url", "--input-task-id", inputTID, "--image-urls", "https://example.com/photo.png"},
+			"resource",
+		},
+		"oversized shadowed file on conflicting record does not read or submit": {
+			nil,
+			[]string{"image-to-3d", "create", "--operation-id", "legacy-url", "--input-task-id", inputTID, "--image-url", over},
+			"payload",
+		},
+	} {
+		t.Run("reject/"+name, func(t *testing.T) {
+			runE := map[string]string{}
+			for k, v := range env {
+				runE[k] = v
+			}
+			for k, v := range tc.extraEnv {
+				runE[k] = v
+			}
+			r := runEnv(t, runE, append(tc.args, "--format", "json")...)
+			if r.code == 0 {
+				t.Fatalf("expected operation_conflict, got exit 0:\n%s", r.stdout)
+			}
+			envJSON := r.envelope(t)
+			if field(envJSON, "error.code") != string(output.CodeOperationConflict) {
+				t.Fatalf("error.code = %v, want %s\n%s", field(envJSON, "error.code"), output.CodeOperationConflict, r.stdout)
+			}
+			if !strings.Contains(fmt.Sprint(field(envJSON, "result.conflict")), tc.conflict) {
+				t.Fatalf("conflict = %v, want %s\n%s", field(envJSON, "result.conflict"), tc.conflict, r.stdout)
+			}
+			if posts != 0 {
+				t.Fatalf("expected 0 POSTs on conflict, got %d", posts)
+			}
+		})
+	}
+
+	// Brand-new --operation-id with oversized shadowed local file still succeeds without reading the file and omits image_url.
+	r := runEnv(t, env, "image-to-3d", "create", "--operation-id", "fresh-over", "--input-task-id", inputTID, "--image-url", over, "--format", "json")
+	if r.code != 0 || posts != 1 {
+		t.Fatalf("fresh-over: exit %d posts %d\n%s\n%s", r.code, posts, r.stdout, r.stderr)
+	}
+	if strings.Contains(a.got[0], "image_url") {
+		t.Fatalf("fresh-over sent shadowed image_url: %s", a.got[0])
 	}
 }
 

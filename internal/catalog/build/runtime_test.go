@@ -144,6 +144,32 @@ func TestRuntimeFollowsTheSpec(t *testing.T) {
 		}
 	})
 
+	// A field this release does not know may be another way to give the
+	// input, so the API decides whether one is missing; the rest of the
+	// overlay stays. A new header or query parameter is no input.
+	t.Run("added input", func(t *testing.T) {
+		s := fixture()
+		createProps(s)["model_file_id"] = obj{"type": "string", "description": "An uploaded model."}
+		cat, r := runtime(t, s, fixtureOverlay, base)
+		c := cat.Find([]string{"widgets", "create"})
+		if len(c.OneOf) != 0 || len(c.Exclusive) != 1 || !hasNote(r, NoteOverlayDropped, "does not know (model_file_id)") {
+			t.Fatalf("one_of %v, exclusive %v, notes %+v", c.OneOf, c.Exclusive, r.Notes)
+		}
+		if _, err := c.Validate(catalog.Request{Body: obj{"count": 1, "model_file_id": "f1"}}); err != nil {
+			t.Errorf("the new input alone: %v", err)
+		}
+	})
+	t.Run("added header", func(t *testing.T) {
+		s := fixture()
+		op := create(s)
+		params, _ := op["parameters"].([]any)
+		op["parameters"] = append(slices.Clone(params), obj{"name": "X-Meshy-Locale", "in": "header", "schema": obj{"type": "string"}})
+		cat, _ := runtime(t, s, fixtureOverlay, base)
+		if c := cat.Find([]string{"widgets", "create"}); len(c.OneOf) != 1 || c.Param("X-Meshy-Locale") == nil {
+			t.Fatalf("one_of %v, params %+v", c.OneOf, c.Params)
+		}
+	})
+
 	t.Run("added operation", func(t *testing.T) {
 		s := fixture()
 		paths(s)["/v2/gadgets"] = obj{"post": obj{
@@ -187,11 +213,11 @@ func TestRuntimeFollowsTheSpec(t *testing.T) {
 		if c.Param("model") == nil || c.Param("model_url") != nil {
 			t.Fatalf("params = %+v", c.Params)
 		}
-		// The overlay's media and exclusive entries name the old field.
-		if len(c.Media) != 0 || len(c.Exclusive) != 0 {
-			t.Fatalf("media %v, exclusive %v", c.Media, c.Exclusive)
+		// The overlay's media and group entries name the old field.
+		if len(c.Media) != 0 || len(c.Exclusive) != 0 || len(c.OneOf) != 0 {
+			t.Fatalf("media %v, exclusive %v, one_of %v", c.Media, c.Exclusive, c.OneOf)
 		}
-		if !hasNote(r, NoteOverlayDropped, "media field model_url") || !hasNote(r, NoteOverlayDropped, "exclusive group [model_url input_task_id]") {
+		if !hasNote(r, NoteOverlayDropped, "media field model_url") || !hasNote(r, NoteOverlayDropped, "exclusive field model_url") {
 			t.Fatalf("notes = %+v", r.Notes)
 		}
 		// The rest of the overlay still applies.

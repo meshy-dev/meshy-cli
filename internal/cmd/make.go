@@ -235,7 +235,7 @@ func makeDryRun(ctx context.Context, cat *catalog.Catalog, x *exec.Executor, pla
 	}
 	return makeDryRunResult{
 		DryRun: true, Route: plan.route, Command: plan.command(), EstimatedCredits: plan.credits, Request: r.(exec.Plan).Request,
-		Note: "Estimates only: prices are at " + pricingDocs + ", and `meshy balance get` shows your balance.",
+		Note: "Estimates only: prices are at " + pricingDocs + ", and `meshy balance get` shows your balance. " + exec.PlanNote,
 	}, warnings, nil
 }
 

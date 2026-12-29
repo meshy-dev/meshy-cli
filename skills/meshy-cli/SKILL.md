@@ -94,10 +94,10 @@ meshy balance get --format json
   `… create` commands), the Creative Lab `create` commands, which `schema` does not list (their
   `--help` says `Billing: may spend credits`), and a request other than `GET` through `meshy api`
   can. Reads, lists, waits, downloads, `--dry-run`, `schema` and the local helpers are free.
-- `--dry-run` prints the request and sends nothing. `make --dry-run` also returns
-  `estimated_credits`, and `make --max-credits N` refuses to start above N. Other prices are in
-  the published list, <https://docs.meshy.ai/en/api/pricing>; quote it as an estimate.
-  `meshy balance get` reports the balance, never a price.
+- `--dry-run` prints the request, checked by the CLI alone, and sends nothing: the API may still
+  refuse it. `make --dry-run` also returns `estimated_credits`, and `make --max-credits N` refuses
+  to start above N. Other prices are in the published list, <https://docs.meshy.ai/en/api/pricing>;
+  quote it as an estimate. `meshy balance get` reports the balance, never a price.
 - Spend only what the request covers. When it says nothing about cost, show the estimate and
   ask before the first paid command. A skill built on this one may set its own budget rules:
   follow those.

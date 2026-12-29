@@ -3,9 +3,12 @@ package catalog
 import (
 	"encoding/json"
 	"errors"
+	"maps"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/meshy-dev/meshy-cli/apiv2/spec"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
 
@@ -143,6 +146,27 @@ func TestValidateRefuses(t *testing.T) {
 	}
 }
 
+// A one-of group none of whose flags is given is refused by naming all of
+// them.
+func TestValidateOneOf(t *testing.T) {
+	c := testCommand()
+	c.OneOf = [][]string{{"model_url", "input_task_id"}}
+	_, err := c.Validate(valid())
+	e, ok := errors.AsType[*output.Error](err)
+	if !ok || e.Code != output.CodeUsage {
+		t.Fatalf("Validate error = %v, want a usage error", err)
+	}
+	want := Problem{"--model-url, --input-task-id", "send one of --model-url, --input-task-id"}
+	if got := e.Details.(map[string]any)["problems"].([]Problem); len(got) != 1 || got[0] != want {
+		t.Errorf("problems = %v, want %v", got, want)
+	}
+	r := valid()
+	r.Body["input_task_id"] = "t0"
+	if _, err := c.Validate(r); err != nil {
+		t.Errorf("one of the group: %v", err)
+	}
+}
+
 // Known values are a hint: a value outside them is sent with a warning, so a
 // model or format added to the API after this release still works.
 func TestValidateWarnsOnUnknownValues(t *testing.T) {
@@ -214,6 +238,102 @@ func TestEmbeddedCatalogValidates(t *testing.T) {
 	i23 := cat.Find([]string{"image-to-3d", "create"})
 	if _, err := i23.Validate(Request{Body: obj{"image_url": "https://x/a.png", "should_texture": false, "texture_prompt": "wood", "texture_image_url": "https://x/b.png"}}); err != nil {
 		t.Fatalf("image-to-3d without texturing: Validate = %v", err)
+	}
+}
+
+// The creates that need one of several inputs, and what one of each takes:
+// a request with none of a group is refused, and one with any single member
+// of it is not, whichever that is.
+func TestEmbeddedOneOfGroups(t *testing.T) {
+	cat, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := []string{"input_task_id", "model_url"}
+	want := map[string][][]string{
+		"animations.create":        {{"action_id", "action_ids", "motion_task_id"}},
+		"convert.create":           {model},
+		"image-to-3d.create":       {{"image_url", "input_task_id"}},
+		"image-to-image.create":    {{"reference_image_urls", "input_task_id"}},
+		"model-edit.create":        {model},
+		"multi-image-to-3d.create": {{"image_urls", "input_task_id"}},
+		"print.analyze.create":     {model},
+		"print.multi-color.create": {model},
+		"print.repair.create":      {model},
+		"remesh.create":            {model},
+		"resize.create":            {model, {"resize_height", "resize_longest_side", "auto_size", "origin_at"}},
+		"retexture.create":         {model, {"texture_prompt", "texture_image_url", "multiview_image_urls"}},
+		"rigging.create":           {model},
+		"text-to-3d.create":        {{"prompt", "preview_task_id"}},
+		"uv-unwrap.create":         {model},
+	}
+	value := func(p *Param) any {
+		switch spec.Types(p.Schema)[0] {
+		case "integer", "number":
+			return 0
+		case "boolean":
+			return true
+		case "array":
+			if items, _ := p.Schema["items"].(map[string]any); items["type"] == "integer" {
+				return []any{0}
+			}
+			return []any{"x"}
+		}
+		return "x"
+	}
+	for _, c := range cat.Commands {
+		if !reflect.DeepEqual(c.OneOf, want[c.Name()]) {
+			t.Errorf("%s: one_of %v, want %v", c.Name(), c.OneOf, want[c.Name()])
+		}
+		delete(want, c.Name())
+		if len(c.OneOf) == 0 {
+			continue
+		}
+		// full has the first field of each group and every required one.
+		full := obj{}
+		for i := range c.Params {
+			if p := &c.Params[i]; p.Required && p.In == InBody {
+				full[p.Field] = value(p)
+			}
+		}
+		for _, g := range c.OneOf {
+			full[g[0]] = value(c.Param(g[0]))
+		}
+		for _, g := range c.OneOf {
+			body := maps.Clone(full)
+			delete(body, g[0])
+			var flags []string
+			for _, f := range g {
+				flags = append(flags, "--"+c.Param(f).Name)
+			}
+			_, err := c.Validate(Request{Body: body})
+			if msg := "send one of " + strings.Join(flags, ", "); err == nil || !strings.HasSuffix(err.Error(), ": "+msg) {
+				t.Errorf("%s with none of %v: %v, want %q", c.Name(), g, err, msg)
+			}
+			for _, f := range g {
+				body[f] = value(c.Param(f))
+				if _, err := c.Validate(Request{Body: body}); err != nil {
+					t.Errorf("%s with %s: %v", c.Name(), f, err)
+				}
+				delete(body, f)
+			}
+		}
+	}
+	for name := range want {
+		t.Errorf("no command %s", name)
+	}
+
+	// Image to 3D takes both of its inputs and uses the task, so the CLI does
+	// not refuse them together.
+	i23 := cat.Find([]string{"image-to-3d", "create"})
+	if _, err := i23.Validate(Request{Body: obj{"image_url": "https://x/a.png", "input_task_id": "t0"}}); err != nil {
+		t.Errorf("image-to-3d with both inputs: %v", err)
+	}
+	// Whether Resize takes auto_size beside a size depends on its value, so
+	// that is the API's to say.
+	resize := cat.Find([]string{"resize", "create"})
+	if _, err := resize.Validate(Request{Body: obj{"input_task_id": "t0", "resize_height": 1, "auto_size": false}}); err != nil {
+		t.Errorf("resize with a height and auto_size false: %v", err)
 	}
 }
 

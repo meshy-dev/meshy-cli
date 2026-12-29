@@ -309,6 +309,7 @@ creates, waits and downloads.
 
 - **`--dry-run`** on `make` and on the API commands prints the request and
   sends nothing, without a login; on `make` it also gives `estimated_credits`.
+  The request is checked on your machine only: the API may still refuse it.
 - **`meshy schema`** lists the API commands. `meshy schema <command>` (such as
   `meshy schema rigging create`) shows its flags with their JSON Schemas, the
   OAuth scopes it needs, whether it may spend credits and the shape of its

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -114,42 +115,93 @@ func TestInlineMediaDryRunNamesTheFile(t *testing.T) {
 	}
 }
 
-// The API takes a video of up to 200,000,000 bytes inline; the CLI reads
-// one that size rather than refusing it as too large.
-func TestInlineMediaTakesAVideoTheAPITakes(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "long.mp4")
-	f, err := os.Create(p)
+// A local file of the API's limit for its kind is sent, and one byte more is
+// a usage error that names the limit and what to do instead, in a dry run
+// too.
+func TestInlineMediaHoldsTheAPILimits(t *testing.T) {
+	dir := t.TempDir()
+	cases := map[string]struct {
+		field, file, mime string
+		head              []byte
+		max               int64
+		want              []string
+	}{
+		"an image": {"image_url", "photo.png", "image/png", pngBytes(t), 20_000_000,
+			[]string{"--image-url: ", "20000001 bytes", "limit of 20 MB for an inline image", "the limit is the same for a URL"}},
+		"a model": {"model_url", "car.glb", "model/gltf-binary", []byte("glTF\x02\x00\x00\x00"), 104_857_600,
+			[]string{"--model-url: ", "104857601 bytes", "limit of 100 MB for an inline model", "give a public http(s) URL instead", "400 MB"}},
+		"a video": {"video_url", "long.mp4", "video/mp4", []byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"), 200_000_000,
+			[]string{"--video-url: ", "200000001 bytes", "limit of 200 MB for an inline video", "the limit is the same for a URL"}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(dir, c.file)
+			if err := os.WriteFile(p, c.head, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Truncate(p, c.max); err != nil {
+				t.Fatal(err)
+			}
+			body := map[string]any{c.field: p}
+			if err := InlineMedia(mediaCommand, body, true); err != nil {
+				t.Fatal(err)
+			}
+			if want := "data:" + c.mime + ";base64,<" + strconv.FormatInt(c.max, 10) + " bytes of " + p + ">"; body[c.field] != want {
+				t.Errorf("%s = %q, want %q", c.field, body[c.field], want)
+			}
+			if err := os.Truncate(p, c.max+1); err != nil {
+				t.Fatal(err)
+			}
+			for _, dryRun := range []bool{true, false} {
+				err := InlineMedia(mediaCommand, map[string]any{c.field: p}, dryRun)
+				e, ok := errors.AsType[*output.Error](err)
+				if !ok || e.Code != output.CodeUsage {
+					t.Fatalf("one byte over: %v, want a usage error", err)
+				}
+				for _, want := range c.want {
+					if !strings.Contains(e.Message, want) {
+						t.Errorf("message %q lacks %q", e.Message, want)
+					}
+				}
+			}
+		})
+	}
+}
+
+// The limits are the ones the API reference gives each media flag, so a spec
+// refresh that moves one fails here.
+func TestInlineLimitsAreTheReferences(t *testing.T) {
+	cat, err := catalog.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.Write([]byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"))
-	if err := f.Truncate(200_000_000); err != nil {
-		t.Fatal(err)
+	says := map[string]*regexp.Regexp{
+		catalog.MediaImage: regexp.MustCompile(`(?:up to|at most) 20 MB\b`),
+		catalog.MediaModel: regexp.MustCompile("up to 400 MB from a URL(?:, downloaded within 120 seconds,)? or 100 MB as a `data:` URI"),
+		catalog.MediaVideo: regexp.MustCompile(`at most 200 MB \(200,000,000 bytes\) either way`),
 	}
-	f.Close()
-	body := map[string]any{"video_url": p}
-	if err := InlineMedia(mediaCommand, body, true); err != nil {
-		t.Fatal(err)
+	sameAs := regexp.MustCompile("in the same formats and sizes as `([a-z_]+)`")
+	n := 0
+	for _, c := range cat.Commands {
+		for _, m := range c.Media {
+			n++
+			text := c.Param(m.Field).Description
+			if ref := sameAs.FindStringSubmatch(text); ref != nil {
+				text = c.Param(ref[1]).Description
+			}
+			if re := says[m.Kind]; re == nil || !re.MatchString(text) {
+				t.Errorf("%s --%s (%s): the reference does not give the limit in inlineLimits: %s", c.Name(), c.Param(m.Field).Name, m.Kind, text)
+			}
+		}
 	}
-	if want := "data:video/mp4;base64,<200000000 bytes of " + p + ">"; body["video_url"] != want {
-		t.Errorf("video_url = %q, want %q", body["video_url"], want)
+	if n == 0 {
+		t.Error("no media flags")
 	}
 }
 
 func TestInlineMediaRefuses(t *testing.T) {
 	dir := t.TempDir()
 	text := write(t, "notes.png", []byte("not an image at all"))
-	big := filepath.Join(dir, "big.glb")
-	f, err := os.Create(big)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 200 MiB and one byte: one byte more than the CLI reads.
-	if err := f.Truncate(209_715_201); err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-
 	cases := map[string]struct {
 		body map[string]any
 		want string
@@ -159,7 +211,6 @@ func TestInlineMediaRefuses(t *testing.T) {
 		"a URL scheme the API does not fetch":    {map[string]any{"image_url": "ftp://h.test/a.png"}, "a ftp: URL cannot be sent"},
 		"a directory":                            {map[string]any{"model_url": dir}, "is not a regular file"},
 		"an image field given something else":    {map[string]any{"image_url": text}, "is not an image the CLI recognizes"},
-		"a file larger than any inline request":  {map[string]any{"model_url": big}, "more than the CLI sends inline (209715200)"},
 		"the item of a list, named by its place": {map[string]any{"image_urls": []any{"https://h.test/a.png", text}}, "--image-urls (item 2):"},
 	}
 	for name, c := range cases {
@@ -171,4 +222,110 @@ func TestInlineMediaRefuses(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A media field that the v2 API explicitly ignores when input_task_id is set
+// is omitted without reading, uploading or size-checking local files; active
+// media fields (missing/blank input_task_id, or non-shadowed fields such as
+// texture_image_url) still enforce the 20 MB image limit, and an explicit
+// empty list [] is preserved for server validation.
+func TestInlineMediaPrecedenceShadowedAndActive(t *testing.T) {
+	dir := t.TempDir()
+	over := filepath.Join(dir, "huge.png")
+	if err := os.WriteFile(over, pngBytes(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(over, 20_000_001); err != nil {
+		t.Fatal(err)
+	}
+
+	cat, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmdOf := func(path ...string) *catalog.Command {
+		t.Helper()
+		c := cat.Find(path)
+		if c == nil {
+			t.Fatalf("catalog lacks %v", path)
+		}
+		return c
+	}
+
+	// Shadowed group: non-blank input_task_id overrides the primary image input.
+	for name, tc := range map[string]struct {
+		cmd   *catalog.Command
+		field string
+		val   any
+	}{
+		"image-to-image reference_image_urls": {cmdOf("image-to-image", "create"), "reference_image_urls", []any{over}},
+		"image-to-3d image_url":               {cmdOf("image-to-3d", "create"), "image_url", over},
+		"multi-image-to-3d image_urls":        {cmdOf("multi-image-to-3d", "create"), "image_urls", []any{over}},
+	} {
+		for _, dryRun := range []bool{true, false} {
+			t.Run("shadowed/"+name, func(t *testing.T) {
+				body := map[string]any{"input_task_id": "0193a1b2-0000-7000-8000-0000000000aa", tc.field: tc.val}
+				if err := InlineMedia(tc.cmd, body, dryRun); err != nil {
+					t.Fatalf("dryRun=%v: shadowed oversized image rejected: %v", dryRun, err)
+				}
+				if _, kept := body[tc.field]; kept {
+					t.Errorf("dryRun=%v: shadowed field %s was not omitted: %v", dryRun, tc.field, body)
+				}
+			})
+		}
+	}
+
+	// Active group: limit still enforced when input_task_id is absent/blank,
+	// or on non-shadowed texture_image_url; explicit empty [] is kept intact.
+	for name, tc := range map[string]struct {
+		cmd  *catalog.Command
+		body map[string]any
+	}{
+		"image-to-image without input_task_id":             {cmdOf("image-to-image", "create"), map[string]any{"reference_image_urls": []any{over}}},
+		"image-to-image with blank input_task_id":          {cmdOf("image-to-image", "create"), map[string]any{"input_task_id": "   ", "reference_image_urls": []any{over}}},
+		"image-to-3d without input_task_id":                {cmdOf("image-to-3d", "create"), map[string]any{"image_url": over}},
+		"image-to-3d non-shadowed texture_image_url":       {cmdOf("image-to-3d", "create"), map[string]any{"input_task_id": "0193a1b2-0000-7000-8000-0000000000aa", "texture_image_url": over}},
+		"multi-image-to-3d non-shadowed texture_image_url": {cmdOf("multi-image-to-3d", "create"), map[string]any{"input_task_id": "0193a1b2-0000-7000-8000-0000000000aa", "texture_image_url": over}},
+	} {
+		t.Run("active/"+name, func(t *testing.T) {
+			err := InlineMedia(tc.cmd, tc.body, true)
+			e, ok := errors.AsType[*output.Error](err)
+			if !ok || e.Code != output.CodeUsage || !strings.Contains(e.Message, "limit of 20 MB") {
+				t.Fatalf("got %v, want usage error for 20 MB limit", err)
+			}
+		})
+	}
+
+	t.Run("explicit empty reference_image_urls is preserved", func(t *testing.T) {
+		body := map[string]any{"input_task_id": "0193a1b2-0000-7000-8000-0000000000aa", "reference_image_urls": []any{}}
+		if err := InlineMedia(cmdOf("image-to-image", "create"), body, true); err != nil {
+			t.Fatal(err)
+		}
+		if v, ok := body["reference_image_urls"].([]any); !ok || len(v) != 0 {
+			t.Errorf("reference_image_urls = %#v, want preserved empty []", body["reference_image_urls"])
+		}
+	})
+
+	t.Run("malformed shadowed image list with non-string entry is preserved without reading files", func(t *testing.T) {
+		for name, list := range map[string][]any{
+			"single null":        {nil},
+			"string and null":    {"https://example.com/a.png", nil},
+			"oversized and null": {over, nil},
+			"integer item":       {123},
+		} {
+			t.Run(name, func(t *testing.T) {
+				body := map[string]any{
+					"input_task_id": "0193a1b2-0000-7000-8000-0000000000aa",
+					"image_urls":    list,
+				}
+				if err := InlineMedia(cmdOf("multi-image-to-3d", "create"), body, false); err != nil {
+					t.Fatalf("unexpected inline error (should defer malformed list to request validation without reading files): %v", err)
+				}
+				got, ok := body["image_urls"].([]any)
+				if !ok || len(got) != len(list) {
+					t.Fatalf("image_urls = %#v, want malformed list preserved for request validation", body["image_urls"])
+				}
+			})
+		}
+	})
 }
