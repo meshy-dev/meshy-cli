@@ -45,6 +45,23 @@ each platform, one npm package per platform, and the release archives with
 `checksums.txt`. The version comes from `package.json`, whose
 `optionalDependencies` must name every platform package at that same version.
 
+Before a release builds anything, `release.yml` checks that the embedded copy
+of the API spec, `spec/openapi.v2.json`, is the spec the docs site publishes
+now. When it is not, refresh it as [spec/README.md](../spec/README.md) says,
+merge that and release from the new commit. A version of the spec that
+changes nothing but its `info.version` needs no refresh. To run the check
+locally, which sends no credential:
+
+```bash
+go run ./cmd/check-spec
+```
+
+The release also stops when the published spec cannot be read; start it again
+once the docs site answers. For a release that cannot wait, tick
+`allow-stale-spec` when you start the workflow: in either case the run then
+warns and goes on (D-122). A run that resumes a release whose tag exists only
+warns, without the input.
+
 After npm publication, the `mirror` job in `release.yml` checks `meshy-cli`,
 `@meshy-ai/cli` and all platform pins on npm and npmmirror while the GitHub
 release proceeds independently. It reads full metadata, including the
@@ -67,6 +84,7 @@ meshy-cli/
 ├── cmd/
 │   ├── meshy/          # the CLI's main package
 │   ├── catalog-gen/    # writes internal/catalog/catalog.json
+│   ├── check-spec/     # fails a release whose copy of the API spec is stale
 │   └── dist/           # builds the binaries, npm packages and archives
 ├── internal/
 │   ├── catalog/        # the command catalog generated from the API spec
