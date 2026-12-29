@@ -76,6 +76,9 @@ func (x *Executor) create(ctx context.Context, c *catalog.Command, call Call, cr
 	localIO := func(err error) error {
 		if e, ok := errors.AsType[*output.Error](err); ok && e.Code == output.CodeLocalIO {
 			e.Message += "; nothing was submitted"
+			if errors.Is(err, operations.ErrNoAccess) {
+				e.Hint = noJournalHint(operationID, operationID == "" || store.Lacks(operationID))
+			}
 		}
 		return err
 	}
@@ -272,6 +275,21 @@ func resolveHint(list, id, startedAt string) string {
 		"Release the id with `meshy operations resolve %s --not-created` only if, several minutes after it was sent, "+
 		"a fresh look paged back the same way still shows no such task. "+
 		"While you cannot tell, leave the operation as it is and do not create again.", startedAt, list, id, id)
+}
+
+// noJournalHint is the way on for a create whose journal cannot be written,
+// as in a sandbox that blocks the configuration directory: another directory
+// for the journal. unrecorded is whether the journal has no record of the
+// create. When it may have one, moving the journal would lose it, and the
+// same --operation-id would create, and charge, again.
+func noJournalHint(operationID string, unrecorded bool) string {
+	if !unrecorded {
+		return fmt.Sprintf("That journal may already have a record of operation %s, and a journal elsewhere would send this create again: do not set another %s for it. "+
+			"Run this command where that journal can be written (outside the sandbox, if one blocks it).", operationID, operations.StateDirEnv)
+	}
+	return "Set " + operations.StateDirEnv + " to a directory this shell can write, by its absolute path, for new creates and keep it the same for them " +
+		"(a journal knows only the creates recorded in it; keep earlier recorded operation IDs on the original journal, running outside the sandbox when it needs write access, so replaying them does not charge again), then run this command again. " +
+		"Or run it outside the sandbox, if one blocks that path."
 }
 
 func journalWarning(err error) output.Warning {

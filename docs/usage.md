@@ -101,7 +101,28 @@ in `DSH_MESHY_CREDENTIAL` (used as is, never refreshed or stored), with
 `DSH_MESHY_REGION` (its site) and `DSH_MESHY_SUBJECT` (the account it belongs
 to). A host whose shell cannot write `MESHY_CONFIG_DIR` sets
 `DSH_MESHY_STATE_DIR` to a writable directory for the operations journal: a
-create sends nothing when its operation cannot be recorded.
+create sends nothing when its operation cannot be recorded. It is the older
+name of `MESHY_STATE_DIR`, which wins when both are set.
+
+**Sandboxed shells:** where a shell cannot write `MESHY_CONFIG_DIR` (an agent's
+sandbox that allows writes in the project only), every create stops with exit 11
+before it is sent, since its operation cannot be recorded. Give the journal a
+directory the shell can write:
+
+```bash
+export MESHY_STATE_DIR="$PWD/.meshy"    # the records go to .meshy/operations/
+```
+
+Use an absolute path for new creates and keep it the same for their follow-up
+commands: a journal knows only the creates recorded in it. Keep any operation
+already recorded in another journal on that original journal (run outside the
+sandbox when it needs write access): `--operation-id` returns a recorded
+outcome, and `meshy operations` finds a record, only in the journal that has
+it, so a create repeated with an earlier `--operation-id` under another
+`MESHY_STATE_DIR` is sent, and charged, again. The records hold no key; keep
+the directory out of version control. Only the journal moves: an OAuth login due
+for a refresh still needs to write `MESHY_CONFIG_DIR`. The CLI up to 1.2.0 reads
+only `DSH_MESHY_STATE_DIR`, and its error has no hint.
 
 ## One model, one command
 
@@ -481,7 +502,8 @@ this way.
 | `MESHY_API_KEY` | unset: an API key, used ahead of any stored login |
 | `MESHY_REGION` | the stored login's site, else `global`; `cn` is the China site |
 | `MESHY_BASE_URL_V2` | `https://api.meshy.ai/openapi/v2` (`https://api.meshy.cn/openapi/v2` for `cn`); `--base-url-v2` overrides it |
-| `MESHY_CONFIG_DIR` | `~/.config/meshy`: credentials, the operations journal (unless `DSH_MESHY_STATE_DIR` names another directory), the update check, the copy of the API reference |
+| `MESHY_CONFIG_DIR` | `~/.config/meshy`: credentials, the operations journal (unless `MESHY_STATE_DIR` or its `DSH_MESHY_STATE_DIR` alias names another directory), the update check, the copy of the API reference |
+| `MESHY_STATE_DIR` | unset: the directory whose `operations/` holds the operations journal, in place of `MESHY_CONFIG_DIR`; `DSH_MESHY_STATE_DIR`, its alias, is read when it is unset |
 | `MESHY_CREDENTIALS_PATH` | `<MESHY_CONFIG_DIR>/credentials.v2.json` (`credentials.v2.dev.json` for a non-production API base); when set, used for every API base |
 | `MESHY_KEYRING` | unset: the OS key store; `file` keeps the key in a `0600` file |
 | `MESHY_CLI_NO_BROWSER` | unset; any value: `auth login` and `view` never open a browser |

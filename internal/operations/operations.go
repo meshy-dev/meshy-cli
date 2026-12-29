@@ -7,11 +7,12 @@
 // (it was sent and nothing proves what happened). Reusing an operation id
 // replays the record instead of sending again, when the request is the same.
 //
-// Records live in <config dir>/operations/<operation id>.json, one file each,
-// in the format the 0.x releases write, under the same lock, so either
-// version can list and resolve the other's records. They hold no secret:
-// the credential and the request are kept only as one-way digests, and a
-// failure keeps the error message it ended with.
+// Records live under <state dir>/operations/ when MESHY_STATE_DIR (or its
+// alias) is set, or under <config dir>/operations/ otherwise. Each
+// operation has one file in the format the 0.x releases write, under the same
+// lock, so either version can list and resolve the other's records. They hold
+// no secret: the credential and the request are kept only as one-way digests,
+// and a failure keeps the error message it ended with.
 //
 // It is a local record, not a server-side idempotency key: it cannot tell
 // whether the server created a task whose response was lost.
@@ -111,17 +112,23 @@ type Store struct {
 	beforeCreate func()
 }
 
-// StateDirEnv names the directory a host app gives the journal. DeepSeek
-// Harness runs its shell in a sandbox that cannot write the configuration
-// directory, and lets its plugin set only DSH_* variables; a create whose
-// operation cannot be recorded sends nothing, so the host points this at a
-// writable directory.
-const StateDirEnv = "DSH_MESHY_STATE_DIR"
+// StateDirEnv names the base directory for the operations journal.
+const StateDirEnv = "MESHY_STATE_DIR"
 
-// Dir is the journal directory: operations under the host app's state
-// directory when it names one, else under the configuration directory.
+// hostStateDirEnv is the older name, read when StateDirEnv is not set. A
+// host app still needs it: DeepSeek Harness runs its shell in a sandbox that
+// cannot write the configuration directory, and lets its plugin set only
+// DSH_* variables.
+const hostStateDirEnv = "DSH_MESHY_STATE_DIR"
+
+// Dir is the journal directory: operations under MESHY_STATE_DIR, then its
+// alias, else under the configuration directory. A relative value is
+// relative to the working directory, as config.Dir takes its own.
 func Dir(getenv func(string) string) (string, error) {
 	if dir := strings.TrimSpace(getenv(StateDirEnv)); dir != "" {
+		return filepath.Join(dir, "operations"), nil
+	}
+	if dir := strings.TrimSpace(getenv(hostStateDirEnv)); dir != "" {
 		return filepath.Join(dir, "operations"), nil
 	}
 	dir, err := config.Dir(getenv)
@@ -129,6 +136,24 @@ func Dir(getenv func(string) string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, "operations"), nil
+}
+
+// ErrNoAccess marks a failure to write the journal, or to look at it: the
+// journal itself, not a record in it, is out of this process's reach.
+var ErrNoAccess = errors.New("operations journal not accessible")
+
+func noAccess(format string, args ...any) error {
+	e := output.Errorf(output.CodeLocalIO, format, args...)
+	e.Err = ErrNoAccess
+	return e
+}
+
+// Lacks reports whether the journal certainly has no record of operation id,
+// without the lock, so it also answers for a journal that cannot be written.
+// A journal that cannot be looked at may have one.
+func (s *Store) Lacks(id string) bool {
+	_, err := os.Lstat(s.path(id))
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // Begin starts operation id for a request, under the journal lock. When a
@@ -336,7 +361,7 @@ func (s *Store) present() (bool, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return false, nil
 	}
-	return false, output.Errorf(output.CodeLocalIO, "cannot read the operations journal %s: %v", s.Root, err)
+	return false, noAccess("cannot read the operations journal %s: %v", s.Root, err)
 }
 
 // reading runs a read of the journal. On Windows it holds the journal lock:
@@ -539,11 +564,11 @@ func (s *Store) publish(path string, rec *Record, exclusive bool) error {
 	b = append(b, '\n')
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return output.Errorf(output.CodeLocalIO, "cannot create %s: %v", dir, err)
+		return noAccess("cannot create %s: %v", dir, err)
 	}
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
-		return output.Errorf(output.CodeLocalIO, "cannot write %s: %v", path, err)
+		return noAccess("cannot write %s: %v", path, err)
 	}
 	defer os.Remove(tmp.Name())
 	_, werr := tmp.Write(b)
@@ -564,7 +589,7 @@ func (s *Store) publish(path string, rec *Record, exclusive bool) error {
 		}
 	}
 	if werr != nil {
-		return output.Errorf(output.CodeLocalIO, "cannot write %s: %v", path, werr)
+		return noAccess("cannot write %s: %v", path, werr)
 	}
 	return nil
 }

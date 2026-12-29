@@ -254,25 +254,25 @@ func TestResolveAfterAnUnknownOutcome(t *testing.T) {
 	}
 }
 
-// A host app's shell may read the configuration directory but not write
-// it. The host names a writable directory for the operations journal in
-// DSH_MESHY_STATE_DIR: a create records its operation there, and meshy
-// operations reads it from there. Without it the create sends nothing,
-// since its operation could not be recorded.
-func TestHostStateDirHoldsTheJournal(t *testing.T) {
+// A sandboxed shell may read the configuration directory but not write it.
+// MESHY_STATE_DIR, or DSH_MESHY_STATE_DIR from a host app, names a writable
+// directory for the operations journal: a create records its operation
+// there, and meshy operations reads it from there. Without either the create
+// sends nothing, since its operation could not be recorded.
+func TestStateDirHoldsTheJournal(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("a read-only directory is not enforced on Windows")
 	}
-	for _, withState := range []bool{true, false} {
-		t.Run(fmt.Sprintf("state dir %v", withState), func(t *testing.T) {
+	for _, name := range []string{"MESHY_STATE_DIR", "DSH_MESHY_STATE_DIR", ""} {
+		t.Run(fmt.Sprintf("state dir %q", name), func(t *testing.T) {
 			a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusAccepted)
 				io.WriteString(w, createdTask)
 			})
 			env := a.env(t)
 			state := t.TempDir()
-			if withState {
-				env["DSH_MESHY_STATE_DIR"] = state
+			if name != "" {
+				env[name] = state
 			}
 			config := env["MESHY_CONFIG_DIR"]
 			if err := os.Chmod(config, 0o500); err != nil {
@@ -281,7 +281,7 @@ func TestHostStateDirHoldsTheJournal(t *testing.T) {
 			t.Cleanup(func() { _ = os.Chmod(config, 0o700) })
 
 			r := runEnv(t, env, append(remesh, "--operation-id", "op-host")...)
-			if !withState {
+			if name == "" {
 				if r.code != output.ExitLocalIO || len(a.requests()) != 0 {
 					t.Errorf("exit %d after %d requests; want local_io and nothing sent\n%s", r.code, len(a.requests()), r.stdout)
 				}

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -402,8 +403,63 @@ func TestCreateRefusedWhenTheJournalCannotBeWritten(t *testing.T) {
 	os.WriteFile(file, nil, 0o600)
 	x, _ := f.executor(t, map[string]string{"MESHY_CONFIG_DIR": file})
 	_, _, err := x.Run(t.Context(), command(t, "rigging", "create"), rigRequest("https://example.com/a.glb"), Options{})
-	if e := asError(t, err); e.Code != output.CodeLocalIO || e.ExitCode() != 11 || !strings.Contains(e.Message, "nothing was submitted") {
+	e := asError(t, err)
+	if e.Code != output.CodeLocalIO || e.ExitCode() != 11 || !strings.Contains(e.Message, "nothing was submitted") {
 		t.Fatalf("error %+v", e)
+	}
+	if !strings.HasPrefix(e.Hint, "Set MESHY_STATE_DIR to a directory") {
+		t.Errorf("hint %q", e.Hint)
+	}
+}
+
+// A journal that cannot be written is moved only when it has no record of
+// the create: a journal elsewhere would not know that the --operation-id was
+// sent, and would send it again.
+func TestHintForAJournalThatCannotBeWritten(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("POSIX permissions as a non-root user")
+	}
+	for name, tc := range map[string]struct {
+		id     string
+		locked string // the directory without access, under the config directory
+		mode   os.FileMode
+		move   bool
+	}{
+		"no --operation-id":                      {"", "operations/locks", 0o500, true},
+		"an id without a record":                 {"op-new", "operations/locks", 0o500, true},
+		"a recorded id":                          {"op-old", "operations/locks", 0o500, false},
+		"an id in a journal not to be looked at": {"op-new", ".", 0o000, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t, func(w http.ResponseWriter, r *http.Request, n int) {
+				w.WriteHeader(http.StatusAccepted)
+				io.WriteString(w, rigTask)
+			})
+			x, _ := f.executor(t, nil)
+			create := func(id string) error {
+				_, _, err := x.Run(t.Context(), command(t, "rigging", "create"), rigRequest("https://example.com/a.glb"), Options{OperationID: id})
+				return err
+			}
+			if err := create("op-old"); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(dirOf(t, x), tc.locked)
+			os.Chmod(dir, tc.mode)
+			defer os.Chmod(dir, 0o700)
+			e := asError(t, create(tc.id))
+			if e.Code != output.CodeLocalIO || len(f.requests()) != 1 {
+				t.Fatalf("error %+v after %d requests; want local_io and nothing sent", e, len(f.requests()))
+			}
+			if move := strings.HasPrefix(e.Hint, "Set MESHY_STATE_DIR to a directory"); move != tc.move {
+				t.Errorf("hint %q; suggests moving the journal: %v, want %v", e.Hint, move, tc.move)
+			}
+			if tc.move && (!strings.Contains(e.Hint, "for new creates") || !strings.Contains(e.Hint, "keep earlier recorded operation IDs on the original journal")) {
+				t.Errorf("hint %q should scope MESHY_STATE_DIR to new creates and keep earlier IDs on the original journal", e.Hint)
+			}
+			if !tc.move && !strings.Contains(e.Hint, "record of operation "+tc.id) {
+				t.Errorf("hint %q does not name the operation", e.Hint)
+			}
+		})
 	}
 }
 

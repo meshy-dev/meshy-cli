@@ -25,7 +25,7 @@ var lockTimeout = 10 * time.Second
 func (s *Store) locked(fn func() error) error {
 	path := filepath.Join(s.Root, "locks", "operations.lock")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return output.Errorf(output.CodeLocalIO, "cannot create the operations journal under %s: %v", s.Root, err)
+		return noAccess("cannot create the operations journal under %s: %v", s.Root, err)
 	}
 	deadline := time.Now().Add(lockTimeout)
 	for {
@@ -36,13 +36,20 @@ func (s *Store) locked(fn func() error) error {
 			return fn()
 		}
 		if !errors.Is(err, fs.ErrExist) {
-			return output.Errorf(output.CodeLocalIO, "cannot take the operations journal lock %s: %v", path, err)
+			return noAccess("cannot take the operations journal lock %s: %v", path, err)
 		}
+		// A stale lock that cannot be removed (the journal is not writable
+		// here) is waited for like a held one, not tried without end.
+		var stuck error
 		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) > lockStale {
-			os.Remove(path)
-			continue
+			if stuck = os.Remove(path); stuck == nil || errors.Is(stuck, fs.ErrNotExist) {
+				continue
+			}
 		}
 		if time.Now().After(deadline) {
+			if stuck != nil {
+				return noAccess("cannot remove the operations journal lock %s, left by a process that died: %v", path, stuck)
+			}
 			return &output.Error{
 				Code:     output.CodeLocalIO,
 				Message:  "timed out after " + lockTimeout.String() + " waiting for the lock " + path + "; if no other meshy process is running, delete that file",

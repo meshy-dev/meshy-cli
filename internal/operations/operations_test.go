@@ -168,21 +168,30 @@ func TestReadAndListRecordsTheZeroXReleasesWrote(t *testing.T) {
 	}
 }
 
-// The journal is under a host app's state directory when it names one, as
-// 0.8 has it, and under the configuration directory otherwise.
+// Dir prefers MESHY_STATE_DIR, accepts its alias, and defaults to the
+// configuration directory.
 func TestDir(t *testing.T) {
-	config, state := filepath.Join(t.TempDir(), "config"), filepath.Join(t.TempDir(), "state")
+	config := filepath.Join(t.TempDir(), "config")
+	state, legacyState := filepath.Join(t.TempDir(), "state"), filepath.Join(t.TempDir(), "legacy-state")
 	cases := map[string]struct {
-		state string
-		want  string
+		state       string
+		legacyState string
+		want        string
 	}{
-		"no state directory":    {"", filepath.Join(config, "operations")},
-		"a blank one":           {"  ", filepath.Join(config, "operations")},
-		"a host app's, trimmed": {" " + state + " ", filepath.Join(state, "operations")},
+		"no state directory":                        {"", "", filepath.Join(config, "operations")},
+		"a blank state directory":                   {"  ", "", filepath.Join(config, "operations")},
+		"the state directory, trimmed":              {" " + state + " ", "", filepath.Join(state, "operations")},
+		"the legacy alias, trimmed":                 {"", " " + legacyState + " ", filepath.Join(legacyState, "operations")},
+		"the state directory takes precedence":      {" " + state + " ", legacyState, filepath.Join(state, "operations")},
+		"blank state directory uses the legacy one": {"  ", legacyState, filepath.Join(legacyState, "operations")},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			env := map[string]string{"MESHY_CONFIG_DIR": config, StateDirEnv: c.state}
+			env := map[string]string{
+				"MESHY_CONFIG_DIR":    config,
+				"MESHY_STATE_DIR":     c.state,
+				"DSH_MESHY_STATE_DIR": c.legacyState,
+			}
 			if got, err := Dir(func(k string) string { return env[k] }); err != nil || got != c.want {
 				t.Errorf("Dir = %q, %v; want %q", got, err, c.want)
 			}
@@ -309,6 +318,23 @@ func TestLock(t *testing.T) {
 		}
 		if _, err := os.Stat(lock); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("lock left behind: %v", err)
+		}
+	})
+	t.Run("a dead process's lock in a journal that cannot be written ends the wait", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("POSIX permissions as a non-root user")
+		}
+		defer func(d time.Duration) { lockTimeout = d }(lockTimeout)
+		lockTimeout = 50 * time.Millisecond
+		os.WriteFile(lock, nil, 0o600)
+		defer os.Remove(lock)
+		old := time.Now().Add(-2 * time.Minute)
+		os.Chtimes(lock, old, old)
+		os.Chmod(filepath.Dir(lock), 0o500)
+		defer os.Chmod(filepath.Dir(lock), 0o700)
+		_, _, err := s.Begin("op-stuck", ident)
+		if e := outErr(t, err); e.Code != output.CodeLocalIO || !errors.Is(err, ErrNoAccess) || !strings.Contains(e.Message, lock) {
+			t.Fatalf("error %+v", e)
 		}
 	})
 	t.Run("a held lock times out as local_io", func(t *testing.T) {
