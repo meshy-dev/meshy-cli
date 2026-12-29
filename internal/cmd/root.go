@@ -198,6 +198,7 @@ func RunE(action Action) func(*cobra.Command, []string) error {
 // command or flag that catalog lacks fetches the spec once and, when it is
 // a new one, runs again on its catalog.
 func Execute(ctx context.Context, o Options) int {
+	o.Stderr = guardStderr(o.Stderr)
 	if child(ctx, o) {
 		return output.ExitOK
 	}

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -403,23 +405,63 @@ func TestTasksWaitInterrupted(t *testing.T) {
 	})
 }
 
-func TestTasksWaitShowsProgressOnTerminals(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		m := newMockAPI()
-		m.gets = []reply{{body: task("IN_PROGRESS", 50, ""), retryAfter: "5"}, {body: task("IN_PROGRESS", 50, ""), retryAfter: "5"}, {body: task("SUCCEEDED", 100, "")}}
-		r := runMock(t, t.Context(), m, "tasks", "wait", taskID, "--format", "pretty")
-		want := "task " + taskID + ": IN_PROGRESS 50%\ntask " + taskID + ": SUCCEEDED 100%\n"
-		if r.code != 0 || r.stderr != want {
-			t.Errorf("exit %d, stderr %q, want %q", r.code, r.stderr, want)
+// progressOf are the lines of progress on stderr: those that start with {.
+// The error line and logs do not.
+func progressOf(stderr string) string {
+	var b strings.Builder
+	for l := range strings.Lines(stderr) {
+		if strings.HasPrefix(l, "{") {
+			b.WriteString(l)
 		}
-		// Scripts see no progress.
-		m = newMockAPI()
-		m.gets = []reply{{body: task("IN_PROGRESS", 50, ""), retryAfter: "5"}, {body: task("SUCCEEDED", 100, "")}}
-		r = runMock(t, t.Context(), m, "tasks", "wait", taskID, "--format", "json")
-		if r.stderr != "" {
-			t.Errorf("json run wrote %q on stderr", r.stderr)
-		}
-	})
+	}
+	return b.String()
+}
+
+// statusLine and acceptedLine are lines of progress as docs/scripting.md
+// gives them.
+func statusLine(id, status string) string {
+	return fmt.Sprintf(`{"event":"status","task_id":%q,"status":%q}`+"\n", id, status)
+}
+
+func acceptedLine(id string) string {
+	return fmt.Sprintf(`{"event":"accepted","task_id":%q}`+"\n", id)
+}
+
+// A wait says on stderr how the task moves: in pretty, each new status or
+// percentage; in json and ndjson, a JSON line per status and nothing for a
+// percentage or a read that failed. stdout stays one envelope.
+func TestTasksWaitShowsProgress(t *testing.T) {
+	cases := map[string]struct {
+		format string
+		want   string
+	}{
+		"pretty": {"pretty", "task " + taskID + ": PENDING 0%\ntask " + taskID + ": IN_PROGRESS 50%\ntask " + taskID + ": IN_PROGRESS 80%\ntask " + taskID + ": SUCCEEDED 100%\n"},
+		"json":   {"json", statusLine(taskID, "PENDING") + statusLine(taskID, "IN_PROGRESS") + statusLine(taskID, "SUCCEEDED")},
+		"ndjson": {"ndjson", statusLine(taskID, "PENDING") + statusLine(taskID, "IN_PROGRESS") + statusLine(taskID, "SUCCEEDED")},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newMockAPI()
+				m.gets = []reply{
+					{body: task("PENDING", 0, "")}, {body: task("IN_PROGRESS", 50, "")}, {body: task("IN_PROGRESS", 50, "")},
+					{status: 503, body: `{"type":"server_error","code":"unavailable","message":"later"}`},
+					{body: task("IN_PROGRESS", 80, "")}, {body: task("SUCCEEDED", 100, "")},
+				}
+				r := runMock(t, t.Context(), m, "tasks", "wait", taskID, "--format", c.format)
+				// pretty also shows the envelope's warnings there.
+				if got, _, _ := strings.Cut(r.stderr, "warning: "); r.code != 0 || got != c.want {
+					t.Errorf("exit %d, stderr %q, want %q", r.code, got, c.want)
+				}
+				if c.format == "pretty" {
+					return
+				}
+				if env := r.envelope(t); field(env, "result.task.status") != "SUCCEEDED" || field(env, "result.wait.polls") != 5.0 {
+					t.Errorf("envelope %v", env)
+				}
+			})
+		})
+	}
 }
 
 // streamHandler answers GET /v2/tasks/{id}/stream with script.
@@ -479,8 +521,31 @@ func TestTasksStreamNDJSON(t *testing.T) {
 			t.Errorf("lines = %v, want %v", events, want)
 		}
 		last := got[len(got)-1]
+		if r.stderr != "" {
+			t.Errorf("stderr %q, want none: the events are on stdout", r.stderr)
+		}
 		if last["ok"] != true || field(last, "result.stream.ended") != "terminal" || field(last, "result.stream.events") != 3.0 || field(last, "result.stream.elapsed_seconds") != 20.0 {
 			t.Errorf("outcome = %v", last)
+		}
+	})
+}
+
+// Outside ndjson the events are not on stdout, so a stream shows its
+// progress as a wait does.
+func TestTasksStreamShowsProgressInJSON(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMockAPI()
+		streamHandler(m, func(ctx context.Context, w io.Writer) {
+			for _, data := range []string{task("IN_PROGRESS", 10, ""), task("IN_PROGRESS", 60, ""), task("SUCCEEDED", 100, "")} {
+				io.WriteString(w, sse("message", data))
+			}
+		})
+		r := runMock(t, t.Context(), m, "tasks", "stream", taskID, "--format", "json")
+		if want := statusLine(taskID, "IN_PROGRESS") + statusLine(taskID, "SUCCEEDED"); r.code != 0 || r.stderr != want {
+			t.Errorf("exit %d, stderr %q, want %q", r.code, r.stderr, want)
+		}
+		if env := r.envelope(t); field(env, "result.task.status") != "SUCCEEDED" {
+			t.Errorf("envelope %v", env)
 		}
 	})
 }
@@ -606,20 +671,21 @@ func TestCreateWait(t *testing.T) {
 		errCode  any
 		status   string
 		requests []string // method @offset
+		statuses []string // the status lines on stderr, after the accepted line
 		check    func(t *testing.T, env map[string]any)
 	}{
 		"SUCCEEDED": {
 			gets:   []reply{inProgress, {body: task("SUCCEEDED", 100, `,"output":{"rigged_character_glb_url":"https://assets.test/r.glb"}`)}},
-			status: "SUCCEEDED", requests: []string{"POST @0s", "GET @0s", "GET @5s"},
+			status: "SUCCEEDED", requests: []string{"POST @0s", "GET @0s", "GET @5s"}, statuses: []string{"IN_PROGRESS", "SUCCEEDED"},
 		},
 		"FAILED": {
 			gets: []reply{inProgress, {body: task("FAILED", 0, `,"task_error":{"message":"no humanoid"}`)}},
-			code: output.ExitGeneric, errCode: "task_failed", status: "FAILED", requests: []string{"POST @0s", "GET @0s", "GET @5s"},
+			code: output.ExitGeneric, errCode: "task_failed", status: "FAILED", requests: []string{"POST @0s", "GET @0s", "GET @5s"}, statuses: []string{"IN_PROGRESS", "FAILED"},
 		},
 		"--timeout is the wait's budget": {
 			gets: []reply{inProgress, inProgress, inProgress, inProgress}, args: []string{"--timeout", "12"},
 			code: output.ExitTimedOut, errCode: "timed_out", status: "IN_PROGRESS",
-			requests: []string{"POST @0s", "GET @0s", "GET @5s", "GET @10s"},
+			requests: []string{"POST @0s", "GET @0s", "GET @5s", "GET @10s"}, statuses: []string{"IN_PROGRESS"},
 			check: func(t *testing.T, env map[string]any) {
 				if field(env, "result.wait.elapsed_seconds") != 12.0 || field(env, "result.next.wait") != mockWait {
 					t.Errorf("result.wait %v, next %v; want the 12s budget spent and the wait command", field(env, "result.wait"), field(env, "result.next"))
@@ -658,11 +724,101 @@ func TestCreateWait(t *testing.T) {
 				if !slices.Equal(requests, c.requests) {
 					t.Errorf("requests = %v, want %v", requests, c.requests)
 				}
+				progress := acceptedLine(taskID)
+				for _, s := range c.statuses {
+					progress += statusLine(taskID, s)
+				}
+				if got := progressOf(r.stderr); got != progress {
+					t.Errorf("progress on stderr %q, want %q", got, progress)
+				}
 				if c.check != nil {
 					c.check(t, env)
 				}
 			})
 		})
+	}
+}
+
+// The task's id is on stderr before the wait reads anything: a command
+// killed while it waits has said which task it paid for.
+func TestCreateWaitShowsTheTaskAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMockAPI()
+		m.mux.HandleFunc("POST /v2/rigging", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, task("PENDING", 0, ""))
+		})
+		args := []string{"rigging", "create", "--model-url", "https://assets.test/m.glb", "--format", "json"}
+		// The first read never answers.
+		m.gets = []reply{{hang: true}}
+		r := runMock(t, t.Context(), m, append(args, "--wait", "--timeout", "5")...)
+		if want := acceptedLine(taskID); r.code != output.ExitTimedOut || progressOf(r.stderr) != want {
+			t.Errorf("exit %d, stderr %q, want the line %q", r.code, r.stderr, want)
+		}
+		// A create that does not wait prints its result at once, and no
+		// progress.
+		if r := runMock(t, t.Context(), m, args...); r.code != 0 || r.stderr != "" {
+			t.Errorf("without --wait: exit %d, stderr %q, want none", r.code, r.stderr)
+		}
+	})
+}
+
+// A reader that closed stderr, such as one that wanted only the task's id,
+// does not end the run: however the wait ends, the envelope still comes on
+// stdout, with the exit code it has otherwise. A failure writes its error
+// line to that stderr before the envelope.
+func TestWaitOutlivesItsProgressReader(t *testing.T) {
+	cases := map[string]struct {
+		task    string
+		timeout string
+		code    int
+		errCode string
+		status  string
+	}{
+		"SUCCEEDED": {task("SUCCEEDED", 100, ""), "60", output.ExitOK, "", "SUCCEEDED"},
+		"FAILED":    {task("FAILED", 0, `,"task_error":{"message":"no humanoid"}`), "60", output.ExitGeneric, "task_failed", "FAILED"},
+		"timed out": {task("IN_PROGRESS", 50, ""), "0", output.ExitTimedOut, "timed_out", "IN_PROGRESS"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			a := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, c.task)
+			})
+			pr, pw, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			pr.Close()
+			defer pw.Close()
+			cmd := osexec.Command(os.Args[0], "tasks", "wait", taskID, "--timeout", c.timeout, "--format", "json")
+			cmd.Env = append(os.Environ(), testAsCLI+"=cli")
+			for k, v := range a.env(t) {
+				cmd.Env = append(cmd.Env, k+"="+v)
+			}
+			var out bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, pw
+			err = cmd.Run()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != c.code {
+				t.Fatalf("%v, want exit %d\n%s", err, c.code, out.String())
+			}
+			env := (run{stdout: out.String()}).envelope(t)
+			if errorCode(env) != c.errCode || field(env, "result.task.status") != c.status {
+				t.Errorf("envelope %v", env)
+			}
+		})
+	}
+}
+
+// A program the CLI runs gets the stderr of the process itself, not a pipe
+// in front of it: npm shows its progress on a terminal alone.
+func TestChildGetsTheStderrFile(t *testing.T) {
+	if got := childStream(guardStderr(os.Stderr)); got != os.Stderr {
+		t.Errorf("a child gets %T, want the file", got)
+	}
+	var b bytes.Buffer
+	if got := childStream(guardStderr(&b)); got != &b {
+		t.Errorf("a child gets %T, want the writer given", got)
 	}
 }
 

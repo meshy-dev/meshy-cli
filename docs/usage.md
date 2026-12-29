@@ -296,6 +296,13 @@ Waiting follows the API's `Retry-After`. A read that fails with a `429`, a
 advises allowing up to 60 minutes. When it runs out the task keeps running,
 the command exits 8, and `tasks wait <id>` picks it up again.
 
+While a command waits, stderr says how the task moves: text in `pretty`, and
+otherwise a JSON line with the task's id as soon as a create or `make` is
+accepted, then one for each new status. If the command is killed before it
+prints its result, take the id from there or from `meshy operations list`, and
+wait with `meshy tasks wait <id>` rather than creating again
+([scripting.md](scripting.md#create-wait-and-money) has the lines).
+
 Deleting is permanent. A `PENDING` task is deleted and refunded; an
 `IN_PROGRESS` task cannot be deleted (exit 14): wait for it, then delete it.
 

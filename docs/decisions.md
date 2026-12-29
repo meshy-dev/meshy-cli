@@ -2813,3 +2813,46 @@ CLI also reads a local media file of up to 200 MiB to send inline.*
 - Reviewer check: `internal/exec` tests a 402 `insufficient_credits` with
   the top-up recovery and a 402 `plan_upgrade_required` with no recovery
   and a hint that names neither the balance nor a credit pack.
+
+## D-118 A wait writes the task's id and status as JSON lines on stderr
+
+- `make`, `create --wait` and `tasks wait` wrote their progress in `pretty`
+  alone. In `json`, what every script and agent reads, they wrote nothing
+  until they exited, though the docs said progress goes to stderr. A create
+  that waits for minutes looked hung, and one killed at a shell's time limit
+  had paid for a task whose id only the local journal knew.
+- In `json` and `ndjson` the same progress now goes to stderr as one compact
+  JSON object per line: `{"event":"accepted","task_id":"…"}` when the API has
+  accepted the create, before the credential of the wait is read and the task
+  polled, then `{"event":"status","task_id":"…","status":"…"}` for the first
+  status read and for each one that differs from the last. `accepted` is the
+  word of `result.submission.state`, and a replayed `--operation-id` has the
+  line too. stdout is unchanged: one envelope.
+- JSON and not the lines of `pretty`: those are a view for a person and may
+  change, and stderr also carries prose (`error:`, `hint:`, logs), from which
+  a line that starts with `{"event":` is easy to tell.
+- No percentage, and nothing for a poll that changed nothing or failed: an
+  agent's shell feeds the output into its context, and a long wait would fill
+  it with lines that ask for no action. `pretty` keeps its percentages.
+- No command to wait with in the `accepted` line: the envelope's
+  `result.next` and `error.recovery` have it, and withhold it when the stored
+  login changed meanwhile, which is known only after the line.
+- `tasks stream` follows the same rule in `json`. In `ndjson` its events are
+  already lines on stdout, so stderr has none.
+- A reader that closes stderr after the line it wanted does not end the run:
+  what it no longer reads is dropped, where Go would end the process with
+  SIGPIPE before the result of a paid task reached stdout. That holds for
+  every write to stderr and not for these lines alone, as a wait that timed
+  out or failed writes its `error:` line before its envelope. A closed stdout
+  still ends the process, and a program the CLI runs (npm) gets the stderr of
+  the process itself, so it still finds a terminal there.
+- No flag for it: `2>/dev/null` silences it, and `2>&1` was never a way to
+  read the envelope, since a failure's `error:` line is on stderr too.
+- What changes for a script: a wait that succeeded wrote nothing to stderr
+  and now writes these lines. One that treats any stderr output as a failure
+  must go by the exit code.
+- Reviewer check: `internal/cmd` tests the lines of `make`, `create --wait`,
+  `tasks wait` and `tasks stream`, with one envelope on stdout; the
+  `accepted` line when no read of the task was answered; no line from a
+  create that does not wait; and, with a stderr nobody reads, the envelope
+  and exit code of a wait that succeeded, failed or timed out.

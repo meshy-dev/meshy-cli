@@ -54,7 +54,8 @@ func newWaitCommand(src *taskSource) *cobra.Command {
 		Short: "Wait for a task to reach a final status",
 		Long: "Get the task until it reaches SUCCEEDED, FAILED or CANCELED, pausing between reads as long as\n" +
 			"the API's Retry-After says. A read that fails with a 429, a 5xx, a read timeout or a dropped\n" +
-			"connection is retried at the next poll; a 401, a 404 or a response that is not a task ends the wait.\n\n" +
+			"connection is retried at the next poll; a 401, a 404 or a response that is not a task ends the wait.\n" +
+			"Each new status is a line on stderr: a JSON object, or text with --format pretty.\n\n" +
 			"Exit codes: 0 when the task SUCCEEDED, 1 when it FAILED or was CANCELED, 8 when --timeout passed\n" +
 			"first (the task keeps running; run this again to keep waiting), 130 on Ctrl-C (nothing is deleted).",
 		Example: "  " + src.group + " wait 0193…\n  " + src.group + " wait 0193… --timeout 3600",
@@ -278,8 +279,9 @@ func newTasksStreamCommand(c *catalog.Command) *cobra.Command {
 		Short: c.Summary,
 		Long: long + "\n\nThe stream is followed until a final status, --timeout (in total) or --idle-timeout (no\n" +
 			"bytes at all; the server's keep-alives count). It is not reopened when it closes early: run\n" +
-			"tasks wait to pick the task up. In ndjson, each task event is a line of its own, and the last\n" +
-			"line is the outcome.\n\n" +
+			"tasks wait to pick the task up. In ndjson, each task event is a line of its own on stdout, and\n" +
+			"the last line is the outcome. In the other formats, each new status is a line on stderr: a\n" +
+			"JSON object, or text with --format pretty.\n\n" +
 			"Exit codes: 0 when the task SUCCEEDED, 1 when it FAILED or was CANCELED, 7 when the stream\n" +
 			"dropped or went silent, 8 when --timeout passed first, 130 on Ctrl-C.",
 		Args: cobra.ExactArgs(len(c.Args)),
@@ -367,7 +369,10 @@ func followTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred cre
 		Timeout:     total,
 		IdleTimeout: silence,
 		OnTask: func(t *tasks.Task) error {
-			progress.show(t)
+			// In ndjson the event itself is a line on stdout.
+			if inv.Format != output.NDJSON {
+				progress.show(t)
+			}
 			return inv.streamEvent("task", taskEvent{Task: t})
 		},
 		OnUnknownEvent: func(name string) {
@@ -428,32 +433,67 @@ func followTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred cre
 	return fail(res.Err)
 }
 
-// progress prints a task's status on stderr as it changes, in the pretty
-// format only: the person at the terminal sees the task move, and no
-// script reads it.
+// progress prints on stderr how a task moves while a command waits for it:
+// a readable line in the pretty format, and otherwise a progressLine for
+// the script or agent that runs the command.
 type progress struct {
-	w    io.Writer
-	id   string
-	on   bool
-	last string
+	w      io.Writer
+	id     string
+	pretty bool
+	last   string
 }
 
 func newProgress(inv *Invocation, id string) *progress {
-	return &progress{w: inv.Stderr, id: id, on: inv.Format == output.Pretty}
+	return &progress{w: inv.Stderr, id: id, pretty: inv.Format == output.Pretty}
 }
 
-func (p *progress) show(t *tasks.Task) {
-	if !p.on {
-		return
+// progressLine is one line of progress in the json and ndjson formats: a
+// JSON object, so that it cannot be taken for the prose stderr also gets.
+type progressLine struct {
+	// Event is accepted, once the API took a create's task, or status, for
+	// each status the task is read in.
+	Event  string `json:"event"`
+	TaskID string `json:"task_id"`
+	// Status is set on a status line.
+	Status string `json:"status,omitempty"`
+}
+
+// accepted says that the API took the task, before the wait for it starts:
+// whoever runs the command knows the id of a paid task even when the
+// command is killed and prints no result. In pretty, the first status line
+// names the task.
+func (p *progress) accepted() {
+	if !p.pretty {
+		p.line(progressLine{Event: "accepted", TaskID: p.id})
 	}
+}
+
+// show prints the task's status when it changed; in pretty, also when its
+// percentage did.
+func (p *progress) show(t *tasks.Task) {
 	line := t.Status
-	if t.Progress != nil {
+	if p.pretty && t.Progress != nil {
 		line += fmt.Sprintf(" %d%%", *t.Progress)
 	}
-	if line != p.last {
-		p.last = line
-		fmt.Fprintf(p.w, "task %s: %s\n", p.id, line)
+	if line == p.last {
+		return
 	}
+	p.last = line
+	if p.pretty {
+		fmt.Fprintf(p.w, "task %s: %s\n", p.id, line)
+		return
+	}
+	p.line(progressLine{Event: "status", TaskID: p.id, Status: t.Status})
+}
+
+// line writes l. A stderr that cannot be written (stderrFile) loses the line
+// and no more.
+func (p *progress) line(l progressLine) {
+	b, err := output.Marshal(l, output.NDJSON)
+	if err != nil {
+		return
+	}
+	_, _ = p.w.Write(b)
 }
 
 // taskResult is the result of tasks get: the task object under task.
@@ -575,6 +615,7 @@ func createAndWait(ctx context.Context, inv *Invocation, x *exec.Executor, src *
 	}
 	sub := created.Submission
 	id := *sub.TaskID
+	newProgress(inv, id).accepted()
 	cred, err := x.Credential(ctx)
 	if err != nil {
 		// The task exists: keep its id, the submission and the commands

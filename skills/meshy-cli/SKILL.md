@@ -122,7 +122,10 @@ meshy download TASK_ID --list --format json
   with the task and its error in `result`.
 - Keep a command that waits running in this turn, and read it with the host's tool for a
   running command until it exits. Do not detach it or end the turn while it runs: nobody would
-  read its result.
+  read its result. Where the shell stops commands after a time limit, pass a `--timeout` well
+  below it, as it covers the wait alone, not the create or the save. If the task is not final by
+  then (exit 8), repeat `tasks wait`. A create or `make` killed while it waited still made its
+  task: never run it again, [find the task](references/troubleshooting.md) and wait for it.
 - A save is done when `result.downloads.state` is `completed` and each file you need is in
   `files[]` with `status: "written"`. `partial` (the command failed): report only the written files and
   repeat the failed step ([Troubleshooting](references/troubleshooting.md)). `not_ready`:

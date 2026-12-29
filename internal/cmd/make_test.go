@@ -146,6 +146,9 @@ func TestMakeTextRunsOneTaskAndSaves(t *testing.T) {
 	if got := savedNames(t, env); !slices.Equal(got, []string{"model.glb", "thumbnail.png"}) {
 		t.Errorf("saved %q", got)
 	}
+	if want := acceptedLine(textTaskID) + statusLine(textTaskID, "SUCCEEDED"); r.stderr != want {
+		t.Errorf("stderr %q, want %q", r.stderr, want)
+	}
 }
 
 // An image, a local file or a URL, runs one textured image-to-3d task.
@@ -469,6 +472,14 @@ func TestMakeReportsTheTaskWhenItStops(t *testing.T) {
 			}
 			if c.status != "" && field(out, "result.task.status") != c.status {
 				t.Errorf("task %v, want %s", field(out, "result.task"), c.status)
+			}
+			// stderr names the task only once the API accepted it.
+			progress := ""
+			if c.taskID != nil {
+				progress = acceptedLine(textTaskID) + statusLine(textTaskID, c.status)
+			}
+			if got := progressOf(r.stderr); got != progress {
+				t.Errorf("progress on stderr %q, want %q", got, progress)
 			}
 			if c.recovery != nil && field(out, "error.recovery.command") != c.recovery {
 				t.Errorf("recovery %v, want %v", field(out, "error.recovery"), c.recovery)
