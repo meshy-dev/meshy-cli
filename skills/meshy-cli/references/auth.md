@@ -30,10 +30,10 @@ call, so it says whether a credential exists, not whether the site still accepts
 meshy balance get --format json
 ```
 
-Exit 0 means the session works: continue with this account. **No new login.** An exit 3 whose
-`error.message` starts `The stored login cannot be read`, from any command, is no refusal: start no
-login; follow its reason ([troubleshooting.md](troubleshooting.md), *Sign-in and connectivity*).
-Any other exit 3 means the site refused the credential; `auth status` says which kind:
+Exit 0 means the session works: continue with this account. **No new login.** An exit 3, from any
+command, is not always an expired login. When `error.http_status` is 403, or `error.message` starts
+`The stored login cannot be read`, follow [troubleshooting.md](troubleshooting.md), *Sign-in and
+connectivity*, and start no login unless it says to. Otherwise `auth status` says what was refused:
 
 - Not a refusal: a stored login due for a refresh, in a shell that cannot write the credentials
   file (a sandbox), also exits 3, with an `error.message` saying the refresh needs to write the

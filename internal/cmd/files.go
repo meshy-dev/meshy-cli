@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -127,10 +127,13 @@ func (s saveFiles) link(x *exec.Executor, id, rerun string) func(ctx context.Con
 		switch {
 		case resp.Status == http.StatusNotFound, code == "input_task_unsupported":
 			return "", files.ErrNoGate
-		case code == "plan_upgrade_required":
-			e.Code, e.Recovery = output.CodeCredit, nil
+		case code == output.APIPlanUpgradeRequired:
 			e.Hint = fmt.Sprintf("Task %s SUCCEEDED and stays in the account, but the account's plan does not download this file: credits do not lift that (plans: https://www.meshy.ai/pricing). "+
 				"Once the plan allows, save its files with: %s", id, rerun)
+		case code == output.APIScopeNotGranted:
+			e.Hint += fmt.Sprintf(" Then save the files of task %s with: %s", id, rerun)
+		case strings.HasPrefix(code, output.APIModerationBlocked):
+			e.Hint = fmt.Sprintf("Content moderation withholds the files of task %s; the task SUCCEEDED and stays in the account.", id)
 		case code == "task_in_progress":
 			e.Hint = fmt.Sprintf("The API is still finishing the files of task %s: run the same command again in a moment: %s", id, rerun)
 		case code == "parameter_invalid_value":
@@ -303,35 +306,48 @@ func credentialFlags(inv *Invocation) []string {
 	return flags
 }
 
-// plainWindowsBase is an API base that cmd and PowerShell both read as it
-// is: letters, digits, _ . / : ~ - %, and the brackets of an IPv6 host. A %
-// stays as typed at a cmd prompt unless it and the next one name a variable
-// that is set.
-var plainWindowsBase = regexp.MustCompile(`^[A-Za-z0-9_./:~%\[\]-]+$`)
+// baseWord formats an API base for a printed command line using the shared
+// shell-safe formatter (bare IPv6 and double-quoted cmd-safe bases on Windows).
+func baseWord(base string) string { return files.BaseWord(base) }
 
-// cmdVariable is a % pair around a variable every cmd prompt sets, which cmd
-// reads as its value inside double quotes too: %CD%81, an escape of a base,
-// would become the current directory and 81.
-var cmdVariable = regexp.MustCompile(`(?i)%(cd|date|time|random|errorlevel|cmdextversion|cmdcmdline|highestnumanodenumber)(:[^%]*)?%`)
-
-// baseWord is base as a printed command carries it: as files.ShellWord
-// writes it, except on Windows, where the PowerShell quotes ShellWord adds
-// would reach the CLI from cmd as part of the value. There a base
-// plainWindowsBase matches stays bare, and one with & ' ( ) , ; or the like
-// goes in double quotes, which cmd and PowerShell both keep it whole in and
-// the CLI's argument parser takes off. A base with a $ or a backtick, which
-// PowerShell expands in double quotes, with a " or \, which end or escape
-// them, with one PowerShell takes for a " (“ ” „), or with a cmdVariable
-// keeps the PowerShell quotes: no quoting carries it in both.
-func baseWord(base string) string {
-	switch {
-	case filepath.Separator != '\\' || cmdVariable.MatchString(base):
-	case plainWindowsBase.MatchString(base):
-		return base
-	case !strings.ContainsAny(base, "$`\"\\\u201c\u201d\u201e"):
-		return `"` + base + `"`
+// sanitizeBaseURL strips embedded URL userinfo, query parameters and
+// fragments before printing an API base in a lookup or help command.
+func sanitizeBaseURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
 	}
-	return files.ShellWord(base)
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	return strings.TrimRight(u.String(), "/")
+}
+
+// lookupSiteFlags are the shell-safe site selection flags (--base-url-v2 and
+// --profile) that chose rc's catalog, without any credential or key-file
+// flags. Printed lookup commands carry them so help and schema target the
+// same site the failing invocation used.
+func lookupSiteFlags(rc *runCatalog) []string {
+	if rc == nil {
+		return nil
+	}
+	var flags []string
+	if rc.siteErr == nil && rc.site != nil {
+		switch rc.site.From {
+		case auth.BaseURLFlag, auth.BaseURLEnv, auth.RegionEnv:
+			if clean := sanitizeBaseURL(rc.site.BaseURL); clean != "" {
+				flags = append(flags, auth.BaseURLFlag, baseWord(clean))
+			}
+		}
+	}
+	if p := strings.TrimSpace(rc.siteFlags.profile); p != "" {
+		flags = append(flags, "--profile", files.ShellWord(p))
+	}
+	return flags
 }
 
 // reconcileCommand is the list a create of src whose outcome is unknown is

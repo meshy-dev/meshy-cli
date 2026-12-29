@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -12,6 +14,9 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
+
+	"github.com/meshy-dev/meshy-cli/internal/auth"
 )
 
 // A command printed with a base MESHY_BASE_URL_V2 chose runs as printed in
@@ -113,5 +118,102 @@ func TestAPrintedBaseRunsInCmdAndPowerShell(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A catalog refresh command printed for a 403 permission refusal on an IPv6
+// API base runs as printed in both cmd and PowerShell without failing base
+// URL parsing: cmd receives the IPv6 brackets bare, never wrapped in
+// PowerShell single quotes.
+func TestPrintedRefreshCommandRunsInCmdAndPowerShell(t *testing.T) {
+	l, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("no IPv6 loopback on the CI runner, so this would pass unseen: %v", err)
+		}
+		t.Skipf("no IPv6 loopback: %v", err)
+	}
+	const body = `{"type":"permission_denied","code":"scope_not_granted","message":"lacks","doc_url":null,"required_scopes":["task:task:read"]}`
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, body)
+	}))
+	srv.Listener = l
+	srv.Start()
+	t.Cleanup(srv.Close)
+
+	base := srv.URL + "/openapi/v2"
+	e := newAuthEnv(t)
+	e["MESHY_BASE_URL_V2"] = base
+	now := time.Now()
+	if _, err := e.store(t).SaveProfile(t.Context(), "default", auth.Profile{
+		Kind: auth.KindOAuth, AccessToken: "at_1", RefreshToken: "rt_1",
+		LoginID: "login-1", UserID: "user-1", IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(time.Hour).UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r, env := e.run(t, "tasks", "list")
+	if r.code == 0 {
+		t.Fatalf("expected 403 error, got exit 0\n%s", r.stdout)
+	}
+	hint, _ := field(env, "error.hint").(string)
+	_, afterRun, ok := strings.Cut(hint, "Run ")
+	if !ok {
+		t.Fatalf("error.hint = %q, want catalog refresh command", hint)
+	}
+	printed, _, ok := strings.Cut(afterRun, ", so that")
+	if !ok {
+		t.Fatalf("error.hint = %q, want catalog refresh command before ', so that'", hint)
+	}
+	if want := "meshy catalog refresh --base-url-v2 " + base; printed != want {
+		t.Fatalf("printed refresh command = %q, want %q", printed, want)
+	}
+
+	bin, args := os.Args[0], strings.TrimPrefix(printed, "meshy ")+" --format json"
+	var childEnv []string
+	for _, kv := range os.Environ() {
+		if k := strings.ToUpper(kv); !strings.HasPrefix(k, "MESHY_") && !strings.HasPrefix(k, "DSH_") {
+			childEnv = append(childEnv, kv)
+		}
+	}
+	for k, v := range e {
+		if k != "MESHY_BASE_URL_V2" {
+			childEnv = append(childEnv, k+"="+v)
+		}
+	}
+	childEnv = append(childEnv, testAsCLI+"=cli")
+
+	comspec := cmp.Or(os.Getenv("ComSpec"), "cmd.exe")
+	inCmd := osexec.Command(comspec)
+	inCmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `"` + comspec + `" /d /s /c ""` + bin + `" ` + args + `"`}
+	inPowerShell := osexec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "& '"+bin+"' "+args)
+	for shell, cmd := range map[string]*osexec.Cmd{"cmd": inCmd, "PowerShell": inPowerShell} {
+		var stdout, stderr bytes.Buffer
+		cmd.Env = childEnv
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		runErr := cmd.Run()
+		if runErr == nil {
+			t.Fatalf("%s unexpectedly exited 0 under no-network test guard:\nstdout=%s\nstderr=%s", shell, stdout.String(), stderr.String())
+		}
+		var gotEnv map[string]any
+		if err := json.Unmarshal(stdout.Bytes(), &gotEnv); err != nil {
+			t.Fatalf("%s did not print a JSON envelope (%v):\nstdout=%s\nstderr=%s", shell, err, stdout.String(), stderr.String())
+		}
+		if gotCmd := field(gotEnv, "command"); gotCmd != "catalog.refresh" {
+			t.Errorf("%s command = %v, want catalog.refresh\nstdout=%s\nstderr=%s", shell, gotCmd, stdout.String(), stderr.String())
+		}
+		if okField := field(gotEnv, "ok"); okField != false {
+			t.Errorf("%s ok = %v, want false\nstdout=%s", shell, okField, stdout.String())
+		}
+		if code := field(gotEnv, "error.code"); code != "network" {
+			t.Errorf("%s error.code = %v, want network (not a base URL usage error)\nstdout=%s\nstderr=%s", shell, code, stdout.String(), stderr.String())
+		}
+		msg, _ := field(gotEnv, "error.message").(string)
+		const wantBlocked = "fetching the spec failed: https://docs.meshy.ai/api/v2/openapi.json: docs.meshy.ai: no network in tests"
+		if !strings.Contains(msg, wantBlocked) {
+			t.Errorf("%s error.message = %q, want expected no-network spec fetch guard %q\nstdout=%s\nstderr=%s", shell, msg, wantBlocked, stdout.String(), stderr.String())
+		}
 	}
 }

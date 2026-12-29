@@ -25,6 +25,9 @@ type APIError struct {
 	Message string
 	// DocURL is the body's doc_url, nil when it is null or missing.
 	DocURL *string
+	// RequiredScopes are the permissions the credential lacks, which a 403
+	// scope_not_granted names; nil when the body has none.
+	RequiredScopes []string
 	// RetryAfter is the Retry-After header, when HasRetryAfter.
 	RetryAfter    time.Duration
 	HasRetryAfter bool
@@ -57,16 +60,24 @@ func ParseError(resp *Response) *APIError {
 		Code    string  `json:"code"`
 		Message string  `json:"message"`
 		DocURL  *string `json:"doc_url"`
+		// Raw, so that a list of another shape does not make the body less
+		// of a v2 error body.
+		RequiredScopes json.RawMessage `json:"required_scopes"`
 	}
 	err := json.Unmarshal(resp.Body, &body)
+	var scopes []string
+	if json.Unmarshal(body.RequiredScopes, &scopes) != nil {
+		scopes = nil
+	}
 	e := &APIError{
-		Status:  resp.Status,
-		Type:    body.Type,
-		Code:    body.Code,
-		Message: body.Message,
-		DocURL:  body.DocURL,
-		Body:    resp.Body,
-		v2:      err == nil && body.Type != "" && body.Code != "",
+		Status:         resp.Status,
+		Type:           body.Type,
+		Code:           body.Code,
+		Message:        body.Message,
+		DocURL:         body.DocURL,
+		RequiredScopes: scopes,
+		Body:           resp.Body,
+		v2:             err == nil && body.Type != "" && body.Code != "",
 	}
 	e.RetryAfter, e.HasRetryAfter = RetryAfter(resp.Header)
 	return e

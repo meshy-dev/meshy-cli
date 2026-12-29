@@ -106,9 +106,11 @@ Errors are envelopes too:
 
 `error.code` is one of the names in the exit-code table below, and decides the
 exit code. When the API answered with an error, `error.message` carries its
-message and `error.details` its own `code`, `type` and `doc_url`. `error.recovery.action` says what to do next (`login`,
-`retry`, `wait`, `reconcile`, …) and `error.recovery.command` gives the command
-when there is one; `error.hint` says the same for a person.
+message and `error.details` its own `code`, `type` and `doc_url` (and
+`required_scopes`, the permissions a refused credential lacks).
+`error.recovery.action` says what to do next (`login`, `retry`, `wait`,
+`reconcile`, …) and `error.recovery.command` gives the command when there is
+one; `error.hint` says the same for a person.
 
 ## Create, wait and money
 
@@ -383,20 +385,38 @@ meshy inspect model chair.glb --format json |
 |---|---|---|
 | 0 | | success: also a `get` of any status, an empty list, a check that passes |
 | 1 | `task_failed`, `server`, … | the task ended FAILED or CANCELED while waiting, or an unclassified error |
-| 2 | `usage`, `operation_conflict` | a flag or argument problem; an operation id reused for another request |
-| 3 | `auth` | no usable credential, or the API refused it (`401`); a login without a permission the command needs |
-| 4 | `validation` | the API refused the request (`400`, `422`), or the CLI did before sending it |
+| 2 | `usage`, `operation_conflict` | a flag or argument problem (for an unknown command or flag, `error.hint` says where to look it up); an operation id reused for another request |
+| 3 | `auth` | no usable credential, or the API refused it (`401`); a login or an API key without a permission the command needs, or an account or credential the API does not let make the request (`403`) |
+| 4 | `validation` | the API refused the request (`400`, `422`; content moderation also `403`), or the CLI did before sending it |
 | 5 | `not_found` | `404` |
 | 6 | `rate_limit` | `429` |
 | 7 | `network` | the request or a download failed on the network |
 | 8 | `timed_out` | the wait or stream ran out of time, or `download` found the task not finished; the task keeps running |
-| 9 | `credit` | not enough credits (`402`), or the plan does not cover this create (`402`) or download (`error.details.code: plan_upgrade_required`; a `403` with that code from another endpoint is `server`, exit 1) |
+| 9 | `credit` | not enough credits (`402`), or the plan does not cover this request (`402` or `403`, `error.details.code: plan_upgrade_required`) |
 | 10 | `submission_unknown` | a create was sent, but whether it created a task is unknown |
 | 11 | `local_io` | a local file problem: a refused overwrite, a path outside `--workspace`, the journal |
 | 12 | `check_failed` | `inspect faces` over the limit |
 | 13 | `check_unknown` | `inspect faces` without a usable face count |
 | 14 | `conflict` | `409`, such as deleting an `IN_PROGRESS` task |
 | 130 | `interrupted` | Ctrl-C or a terminate signal; nothing was deleted on the server |
+
+A `403` is sorted by what the API says it refused, in `error.details`:
+
+| `error.details.code` | `error.code` (exit) | What to do |
+|---|---|---|
+| `scope_not_granted` | `auth` (3) | The credential lacks the permissions in `error.details.required_scopes`: sign in again and approve them, or use an API key that has them ([Scopes](usage.md#log-in)). On a Creative Lab command, which takes an API key with full access only, there is no such list, and to a login the recovery is `use_api_key`. |
+| `ip_not_authorized` | `auth` (3) | The address is not in the API key's IP allowlist: add it, or run from one that is. |
+| `team_access_denied`, `access_denied`, any other of type `permission_denied` | `auth` (3) | The account or credential may not make this request, for the reason in `error.message`. A new login does not change that by itself. |
+| `moderation_blocked`, `moderation_blocked_nsfw`, `moderation_blocked_ip`, `moderation_blocked_public_figure` | `validation` (4) | Content moderation refused the prompt, image or video in the request: change it. Some endpoints answer `400` instead, with the same class and hint. From a download, it withholds the task's files. |
+| `moderation_blocked_ip_filtering` | `validation` (4) | The organization's IP filtering refused the input or a task's files: change the input, or ask its administrator about the IP whitelist. |
+| no code, from a Creative Lab command, with a message such as `Content flagged for intellectual property violation` or `prohibited content` | `validation` (4) | The team has IP Filtering turned on, and Meshy flagged the image, or the task's, for third-party intellectual property: start again from an image you have the rights to use. |
+| any other of type `invalid_input` | `validation` (4) | Correct the input `error.message` names. |
+| `plan_upgrade_required` | `credit` (9) | This request needs a higher plan; credits do not lift that. |
+| none of these | `server` (1) | `error.message` is all the API said. |
+
+Only `scope_not_granted` has an `error.recovery` (`login` or `use_api_key`,
+and none for an API key); the others have at most an `error.hint`. None is
+`retryable`.
 
 ## Agent skill
 

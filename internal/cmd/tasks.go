@@ -382,7 +382,7 @@ func followTask(ctx context.Context, inv *Invocation, x *exec.Executor, cred cre
 			}
 		},
 		ErrorEvent: func(status int, body []byte) *output.Error {
-			return exec.ResponseError(call, &exec.Response{Status: status, Header: http.Header{}, Body: body}, cred, exec.SpecRoute)
+			return x.ResponseError(call, &exec.Response{Status: status, Header: http.Header{}, Body: body}, cred, exec.SpecRoute)
 		},
 	})
 	view := &streamResult{TaskID: id, Task: res.Task, Stream: streamInfo{Events: res.Events, Ended: res.End, ElapsedSeconds: elapsedSeconds(start)}}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/meshy-dev/meshy-cli/internal/catalog"
 	"github.com/meshy-dev/meshy-cli/internal/credential"
+	"github.com/meshy-dev/meshy-cli/internal/files"
 	"github.com/meshy-dev/meshy-cli/internal/operations"
 	"github.com/meshy-dev/meshy-cli/internal/output"
 )
@@ -575,7 +577,20 @@ func TestResponseErrors(t *testing.T) {
 		{"plan", `{"type":"permission_denied","code":"plan_upgrade_required","message":"upgrade your plan","doc_url":null}`, 402, output.CodeCredit, "plan_upgrade_required", "needs a higher plan, and credits do not lift that (plans: https://www.meshy.ai/pricing)"},
 		{"rate", `{"type":"rate_limited","code":"rate_limit_exceeded","message":"slow down","doc_url":null}`, 429, output.CodeRateLimit, "rate_limit_exceeded", "wait before retrying"},
 		{"conflict", `{"type":"conflict","code":"task_in_progress","message":"running","doc_url":null}`, 409, output.CodeConflict, "task_in_progress", "still running"},
-		{"forbidden", `{"type":"permission_denied","code":"ip_not_authorized","message":"ip","doc_url":null}`, 403, output.CodeServer, "ip_not_authorized", ""},
+		{"address", `{"type":"permission_denied","code":"ip_not_authorized","message":"ip","doc_url":null}`, 403, output.CodeAuth, "ip_not_authorized", "not in the API key's IP allowlist"},
+		{"scope", `{"type":"permission_denied","code":"scope_not_granted","message":"lacks","doc_url":null,"required_scopes":["task:task:create"]}`, 403, output.CodeAuth, "scope_not_granted",
+			"The API key lacks a permission this request needs (task:task:create): use a key with that access, or give it to this one with Edit access"},
+		{"scopes", `{"type":"permission_denied","code":"scope_not_granted","message":"lacks","doc_url":null,"required_scopes":["task:task:create","task:task:read"]}`, 403, output.CodeAuth, "scope_not_granted",
+			"The API key lacks permissions this request needs (task:task:create, task:task:read)"},
+		{"team", `{"type":"permission_denied","code":"team_access_denied","message":"team","doc_url":null}`, 403, output.CodeAuth, "team_access_denied", "not a member of the team"},
+		{"account", `{"type":"permission_denied","code":"access_denied","message":"banned","doc_url":null}`, 403, output.CodeAuth, "access_denied", "sending the same request again does not change that"},
+		{"plan, a 403", `{"type":"permission_denied","code":"plan_upgrade_required","message":"upgrade your plan","doc_url":null}`, 403, output.CodeCredit, "plan_upgrade_required", "needs a higher plan, and credits do not lift that"},
+		{"moderation", `{"type":"invalid_input","code":"moderation_blocked","message":"blocked","doc_url":null}`, 400, output.CodeValidation, "moderation_blocked", "change the prompt, image or video in the request"},
+		{"moderation, a 403", `{"type":"invalid_input","code":"moderation_blocked_nsfw","message":"blocked","doc_url":null}`, 403, output.CodeValidation, "moderation_blocked_nsfw", "change the prompt, image or video in the request"},
+		{"IP filtering", `{"type":"invalid_input","code":"moderation_blocked_ip_filtering","message":"blocked","doc_url":null}`, 403, output.CodeValidation, "moderation_blocked_ip_filtering", "ask your organization's administrator"},
+		{"input task, a 403", `{"type":"invalid_input","code":"input_task_unsupported","message":"task","doc_url":null}`, 403, output.CodeValidation, "input_task_unsupported", ""},
+		{"a 403 that names nothing", `{"message":"Account is banned"}`, 403, output.CodeServer, "", ""},
+		{"a 403 with a code alone", `{"message":"limited","code":"scope_not_granted"}`, 403, output.CodeAuth, "scope_not_granted", "The API key lacks a permission this request needs: "},
 		{"message only", `{"message":"Invalid API key"}`, 401, output.CodeAuth, "", "MESHY_API_KEY was rejected"},
 		{"not json", `<html>bad gateway</html>`, 400, output.CodeValidation, "", ""},
 	}
@@ -607,7 +622,12 @@ func TestResponseErrors(t *testing.T) {
 				if e.Recovery == nil || e.Recovery.Action != "top_up" || e.Recovery.Command != "meshy balance get" {
 					t.Errorf("recovery %+v, want top_up with meshy balance get", e.Recovery)
 				}
-			case "plan":
+			case "scope", "scopes", "address", "team", "account", "moderation", "moderation, a 403", "IP filtering":
+				// Neither signing in nor trying again helps an API key.
+				if e.Recovery != nil || e.Retryable {
+					t.Errorf("recovery %+v, retryable %v; want neither", e.Recovery, e.Retryable)
+				}
+			case "plan", "plan, a 403":
 				// Credits do not lift a plan's limit: neither a top-up nor
 				// the balance is suggested.
 				if e.Recovery != nil || strings.Contains(e.Hint, "balance") || strings.Contains(e.Hint, "credit pack") {
@@ -615,6 +635,10 @@ func TestResponseErrors(t *testing.T) {
 				}
 			}
 		})
+	}
+	scoped := ResponseError(Call{Method: "POST", Path: "/v2/remesh"}, &Response{Status: 403, Body: []byte(`{"type":"permission_denied","code":"scope_not_granted","message":"lacks","required_scopes":["task:task:create"]}`)}, credentialFromEnv(), SpecRoute)
+	if d, _ := scoped.Details.(map[string]any); fmt.Sprint(d["required_scopes"]) != "[task:task:create]" {
+		t.Errorf("details %v, want the missing permissions in required_scopes", scoped.Details)
 	}
 	typed := ResponseError(Call{Method: "GET", Path: "/v2/nope"}, &Response{Status: 404, Body: []byte(`{"type":"not_found","code":"route_not_found","message":"x","doc_url":null}`)}, credentialFromEnv(), TypedRoute)
 	if typed.Hint != "No such v2 route: check the method and path against the API reference." {
@@ -625,6 +649,12 @@ func TestResponseErrors(t *testing.T) {
 	typedTask := ResponseError(Call{Method: "GET", Path: "/v2/tasks/x"}, &Response{Status: 404, Body: []byte(`{"type":"not_found","code":"task_not_found","message":"x","doc_url":null}`)}, credentialFromEnv(), TypedRoute)
 	if typedTask.Hint != "" {
 		t.Errorf("typed task_not_found hint %q, want none", typedTask.Hint)
+	}
+	if got := catalogRefreshCommand("https://user:secret@api.meshy.cn/openapi/v2?token=tok", "work 'cn'", "work 'cn'"); strings.Contains(got, "secret") || strings.Contains(got, "tok") || !strings.Contains(got, "--base-url-v2 https://api.meshy.cn/openapi/v2 --profile ") {
+		t.Errorf("catalogRefreshCommand = %q; want sanitized base and quoted profile without secrets", got)
+	}
+	if want := "meshy catalog refresh --base-url-v2 " + files.BaseWord("http://[::1]:8080/openapi/v2"); catalogRefreshCommand("http://[::1]:8080/openapi/v2", "", "") != want {
+		t.Errorf("IPv6 refresh command = %q, want %q", catalogRefreshCommand("http://[::1]:8080/openapi/v2", "", ""), want)
 	}
 }
 

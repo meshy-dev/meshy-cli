@@ -52,8 +52,12 @@ Creative Lab takes an API key only.
 **Scopes:** a browser login asks for the OAuth scopes the API commands need,
 as the reference of the site it signs in on lists them (the CLI's copy, else
 the one this release was built with). The API refuses a command whose scope
-the login lacks (`scope_not_granted`): run `meshy catalog refresh`, so the
-copy has that command, then log in again. Should the list
+the login lacks (`scope_not_granted`, exit 3, with the missing scopes in
+`error.details.required_scopes`): run `meshy catalog refresh`, so the
+copy has that command, then log in again and approve every permission. An
+API key limited to some permissions is refused the same way: use a key that
+has them, or give them to this one with **Edit access** in its menu on the
+[API Keys page](https://www.meshy.ai/developers/keys). Should the list
 grow past the 512 characters the sign-in server keeps, the login asks for the
 scopes of the built-in commands and warns which it left out.
 
@@ -72,7 +76,7 @@ account id (`sub`), a login's `name` and `email`, and the account's `plan` once
 the site reports it. An API key gets the account id and plan alone. A line the
 site does not send is left out (`null` in JSON). It spends no credits. A key
 restricted to some permissions, or used from an address outside its IP
-allowlist, is refused (exit 1) with a hint saying which.
+allowlist, is refused (exit 3) with a hint saying which.
 
 **Profiles:** `auth login --profile work` stores a second login and makes it
 the active one; `--profile <name>` picks one for a single command;

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -534,6 +535,19 @@ func TestParseError(t *testing.T) {
 		}
 		if e.HasRetryAfter {
 			t.Errorf("%s: a Retry-After that was not sent", tc.name)
+		}
+	}
+	// The permissions a 403 names; a list of another shape is left out and
+	// the body stays a v2 error body.
+	for list, want := range map[string][]string{
+		`["task:task:create","task:task:read"]`: {"task:task:create", "task:task:read"},
+		`"task:task:create"`:                    nil,
+		`[1]`:                                   nil,
+		`null`:                                  nil,
+	} {
+		e := ParseError(&Response{Status: 403, Body: []byte(`{"type":"permission_denied","code":"scope_not_granted","message":"m","required_scopes":` + list + `}`)})
+		if !slices.Equal(e.RequiredScopes, want) || !e.V2() || e.Code != "scope_not_granted" {
+			t.Errorf("required_scopes %s: %+v, want %q", list, e, want)
 		}
 	}
 	e := ParseError(&Response{Status: 429, Header: http.Header{"Retry-After": {"12"}}, Body: []byte(`{}`)})

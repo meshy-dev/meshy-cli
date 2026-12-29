@@ -46,6 +46,9 @@ var newExecutor = func(inv *Invocation) *exec.Executor {
 		return s.BaseURL, nil
 	}
 	x.Credentials = storedCredentials{inv.Auth(), site}
+	x.Relogin = func(base, profile string) (command, hint string) {
+		return inv.Auth().Relogin(base, profile, &auth.Profile{Region: string(auth.RegionOf(base))})
+	}
 	x.OnSend = func() { inv.calledAPI.Store(true) }
 	return x
 }

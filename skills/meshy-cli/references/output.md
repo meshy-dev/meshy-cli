@@ -150,13 +150,13 @@ built-in ones, and `meshy catalog status --format json` says which one a run use
 | 0 | | success: also a `get` of a task in any status, an empty list, a check that passes |
 | 1 | `task_failed`, `server`, `protocol`, `internal` | the task ended `FAILED` or `CANCELED` while waiting; a server error; a response the CLI could not read; an unclassified error |
 | 2 | `usage`, `operation_conflict` | a flag or argument problem; an operation id reused for another request |
-| 3 | `auth` | no usable credential, or the API refused it (`401`); a login without a permission the command needs |
-| 4 | `validation` | the API refused the request (`400`, `422`), or the CLI did before sending it; or saving a task's files failed: the file host refused the link (`401`, `403`, `410`, often an expired link) or sent a file that is not a model. Only a create refused before the API accepted it made no task |
+| 3 | `auth` | no usable credential, or the API refused it (`401`); a login or an API key without a permission the command needs, or an account or credential the API does not let make the request (`403`) |
+| 4 | `validation` | the API refused the request (`400`, `422`; content moderation also `403`), or the CLI did before sending it; or saving a task's files failed: the file host refused the link (`401`, `403`, `410`, often an expired link) or sent a file that is not a model. Only a create refused before the API accepted it made no task |
 | 5 | `not_found` | `404`: no such task for this account on this site, or no such route |
 | 6 | `rate_limit` | `429` |
 | 7 | `network` | the request or a download failed on the network |
 | 8 | `timed_out` | the wait or stream ran out of time, or `download` found the task not finished; the task keeps running. On `auth login`: the sign-in code expired |
-| 9 | `credit` | the account cannot pay for this (`402`), or its plan does not cover this create (`402`) or download (`plan_upgrade_required`; a `403` with that code from another endpoint is `server`, exit 1) |
+| 9 | `credit` | the account cannot pay for this (`402`), or its plan does not cover this request (`402` or `403`, `plan_upgrade_required`) |
 | 10 | `submission_unknown` | a create was sent, but whether it created a task is unknown |
 | 11 | `local_io` | a local file problem: a refused overwrite, a path outside `--workspace`, the journal |
 | 12 | `check_failed` | `inspect faces` over the limit |

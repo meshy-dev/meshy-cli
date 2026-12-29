@@ -37,7 +37,7 @@ func (x *Executor) Open(ctx context.Context, cred credential.Credential, c Call)
 		if err != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, ResponseError(c, &Response{Status: resp.StatusCode, Header: resp.Header, Body: b}, cred, SpecRoute)
+		return nil, x.ResponseError(c, &Response{Status: resp.StatusCode, Header: resp.Header, Body: b}, cred, SpecRoute)
 	}
 	x.answer(cred, resp.StatusCode)
 	return resp, nil

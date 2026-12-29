@@ -197,8 +197,9 @@ has no v2), so these follow:
   0.8's own fields (`task_id`, `resource`, a normalized `face_count`) are gone.
 - **Lists** are `{"data": [...], "has_more": ...}`: read `result.data`.
   There is no total count; ask for the next page while `has_more` is `true`.
-- **Errors.** `error.code` keeps the CLI's names, so exit codes do not change;
-  the API's own code (such as `parameter_invalid_value`) is in
+- **Errors.** `error.code` keeps the CLI's names, so exit codes do not change,
+  except a `403`'s, which goes by what the API refused
+  ([exit codes](scripting.md#exit-codes)); the API's own code (such as `parameter_invalid_value`) is in
   `error.details`.
 - **Fewer files by default.** Leaving out `--target-formats` gives a GLB only
   on image-to-3d, multi-image-to-3d, retexture, remesh, relief and print split
