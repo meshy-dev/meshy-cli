@@ -1,7 +1,7 @@
 {
-  "sha256": "962cc74bf47ac9a9a75075ac5ee9605f4c16db9937de7abdd7041c415c547022",
+  "sha256": "b5c3c85816be053abb1a34c3eefbcad63ce40040fddfcd8b4e3fe4b6fb0c941d",
   "sources": {
     "published": "https://docs.meshy.ai/api/v2/openapi.json"
   },
-  "version": "v0.597.0+208903237"
+  "version": "v0.607.0+208903237"
 }
