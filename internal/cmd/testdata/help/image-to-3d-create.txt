@@ -1,5 +1,5 @@
       --add-low-poly[=true|false]              Also make a low-poly model of the result, returned in output.low_poly. (default false)
-      --ai-model string                        Pick the model from what the user is making. (one of: latest, meshy-standard-latest, meshy-7.5, meshy-7.1, meshy-6, meshy-6-lite, meshy-t2.5, meshy-t2, meshy-t3-preview, meshy-smart-topology-latest; default latest)
+      --ai-model string                        Pick the model from what the user is making. (one of: latest, meshy-standard-latest, meshy-7.5, meshy-7.1, meshy-6, meshy-6-lite, meshy-t2.5, meshy-t2, meshy-t3, meshy-t3-preview, meshy-smart-topology-latest; default latest)
       --auto-polycount[=true|false]            Let Meshy choose the face count from the input image, within the model's range. (default false)
       --auto-size[=true|false]                 Estimate the object's real-world height and scale the model to it. (default false)
       --decimation-mode int                    Adaptive face count, from 1 (ultra) to 4 (low). (one of: 1, 2, 3, 4)
@@ -31,5 +31,5 @@
       --texture-resolution string              Base color texture size. (one of: 2k, 4k, 8k; default 2k)
       --thumbnail-resolution int               The width and height, in pixels, of the task's preview images: 512 or 1024. (one of: 512, 1024; default 512)
       --timeout float                          with --wait: seconds to wait (0 = a single query); the task keeps running after it, and the API advises allowing up to 60 min (default 600)
-      --topology string                        Mesh topology of the remeshed model, or of the meshy-t3-preview mesh. (one of: triangle, quad)
+      --topology string                        Mesh topology of the remeshed model, or of the Meshy T3 mesh. (one of: triangle, quad)
       --wait[=true|false]                      after the create, wait for the task to reach a final status (as tasks wait does)
